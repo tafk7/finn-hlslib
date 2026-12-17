@@ -21,6 +21,10 @@ arguments to Vivado unread, so the reader refuses it, naming the file and line.
 `abc.tcl` keeps them out of synthesis and implementation; the synthesis view of a
 closure leaves them out.
 
+`components()` returns the packaged IPs a closure declares with `component <dir>
+<vlnv>`: an integrator adds each directory to its IP repositories and
+instantiates the VLNV.
+
 Usage: abc_reader.py files [--view synthesis|simulation] <group>/<module>
        (prints the sources, one per line; all of them without --view)
 """
@@ -161,6 +165,7 @@ class _Closure:
     seen: set[Path]
     sources: list[Source] = field(default_factory=list)
     configs: dict[str, str] = field(default_factory=dict)
+    components: list[tuple[Path, str]] = field(default_factory=list)
 
 
 def _xdc(frame: _Frame, args: list[str], where: str) -> list[Source]:
@@ -209,6 +214,10 @@ def _read(abc: Path, closure: _Closure, top: bool) -> None:
             if frame.reads:
                 raise ValueError(f"{where}: view simulation follows the module's reads")
             frame.view = args[0]
+        elif cmd == "component":
+            if len(args) != 2 or len(args[1].split(":")) != 4:
+                raise ValueError(f"{where}: component takes a directory and a VLNV")
+            closure.components.append(((frame.here / args[0]).resolve(), args[1]))
         elif cmd == "config":
             if frame.top:
                 closure.configs[args[0]] = args[1]  # the testbench generics
@@ -231,6 +240,11 @@ def sources(module: str, view: str | None = None) -> list[Source]:
         raise ValueError(f"unknown view {view}, not one of {', '.join(VIEWS)}")
     found = _closure(module).sources
     return [s for s in found if not (view == "synthesis" and s.simulation_only)]
+
+
+def components(module: str) -> list[tuple[Path, str]]:
+    """The packaged IPs of `module`'s closure: (directory, VLNV), dependencies' first."""
+    return _closure(module).components
 
 
 def configs(module: str) -> dict[str, str]:

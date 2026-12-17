@@ -172,6 +172,24 @@ namespace eval abc {
 		set view $name
 	}
 
+	# Declare a packaged IP of the importing module: the directory holds an
+	# IP-XACT component.xml of the given VLNV, which an integrator instantiates
+	# from its IP repositories. The project takes the directory as one, and its
+	# catalog must then hold the VLNV.
+	proc component {dir vlnv} {
+		set dir [file normalize $dir]
+		set repos [get_property ip_repo_paths [current_project]]
+		if { $dir ni $repos } {
+			set_property ip_repo_paths [concat $repos [list $dir]] [current_project]
+			update_ip_catalog
+		}
+		if { [llength [get_ipdefs -quiet -all $vlnv]] == 0 } {
+			puts "Error: component $vlnv is not in the IP catalog from $dir."
+			exit 1
+		}
+		puts "abc: component $vlnv from $dir"
+	}
+
 	# Identify top-level import
 	proc is_top {} {
 		variable  lvl

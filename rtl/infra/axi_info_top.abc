@@ -4,5 +4,7 @@
 #
 # @author	Thomas B. Preußer <thomas.preusser@amd.com>
 #############################################################################
-# axi_info/ is a packaged IP (component.xml), also read as an IP repository
+# axi_info/ is a packaged IP, instantiated by its VLNV; its sources are also
+# read, for builds of the RTL itself
+component	axi_info	AMD:user:axi_info_top:1.0
 read_sv axi_info/hdl/axi_info.sv axi_info/hdl/axi_info_top.sv

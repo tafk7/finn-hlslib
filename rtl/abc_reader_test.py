@@ -16,8 +16,10 @@ import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
+from xml.etree import ElementTree
 
 HERE = Path(__file__).resolve().parent
+SPIRIT = "http://www.spiritconsortium.org/XMLSchema/SPIRIT/1685-2009"
 _spec = importlib.util.spec_from_file_location("abc_reader", HERE / "abc_reader.py")
 abc_reader = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(abc_reader)
@@ -100,6 +102,20 @@ class LibraryTree(unittest.TestCase):
             check=True,
         )
         self.assertEqual([Path(p).name for p in run.stdout.split()], ["fifo.sv", "fifo_axi.sv"])
+
+    def test_components_match_their_packages(self):
+        """Each component directory holds a component.xml of the stated VLNV."""
+        found = set()
+        for p in sorted(HERE.glob("**/*.abc")):
+            for directory, vlnv in abc_reader.components(str(p.relative_to(HERE).with_suffix(""))):
+                with self.subTest(component=vlnv):
+                    xml = ElementTree.parse(directory / "component.xml").getroot()
+                    ns = {"spirit": SPIRIT}
+                    tags = ("vendor", "library", "name", "version")
+                    stated = ":".join(xml.find(f"spirit:{t}", ns).text for t in tags)
+                    self.assertEqual(stated, vlnv)
+                    found.add((directory.relative_to(HERE), vlnv))
+        self.assertIn((Path("infra/axi_info"), "AMD:user:axi_info_top:1.0"), found)
 
     def test_constraint_steps_and_scope(self):
         xdc = [s for s in abc_reader.sources("infra/clk2x_domain") if s.kind == "xdc"]
@@ -191,6 +207,27 @@ class View(Case):
     def test_unknown_view_requested(self):
         files = {"g/m.abc": "read_sv m.sv\n", "g/m.sv": ""}
         self.assertRefused(files, "g/m", "unknown view implementation", view="implementation")
+
+
+class Component(Case):
+    """`component <directory> <vlnv>`: a packaged IP."""
+
+    def test_closure(self):
+        files = {
+            "g/top.abc": "import ip lib\nread_sv top.sv\n",
+            "g/ip.abc": "component pkg v:l:ip:1.0\nread_sv pkg/ip.sv\n",
+            "g/lib.abc": "import ip\n",
+            "g/top.sv": "",
+            "g/pkg/ip.sv": "",
+        }
+        with Tree(files) as root:
+            self.assertEqual(abc_reader.components("g/top"), [(root / "g/pkg", "v:l:ip:1.0")])
+            self.assertEqual(names(abc_reader.sources("g/top")), ["ip.sv", "top.sv"])
+
+    def test_malformed_refused(self):
+        self.assertRefused({"g/m.abc": "component pkg\n"}, "g/m", "{root}/g/m.abc:1: component")
+        files = {"g/m.abc": "\ncomponent pkg ip:1.0\n"}
+        self.assertRefused(files, "g/m", "{root}/g/m.abc:2: component takes")
 
 
 if __name__ == "__main__":
