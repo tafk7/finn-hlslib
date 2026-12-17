@@ -17,10 +17,11 @@ shopt -s nullglob globstar
 # Limit the number of parallel worker processes for simulation.
 ((${MAX_WORKERS:=6}))
 
-# Choose between simulating testbench or synthesis validation
+# Choose between simulating testbench or synthesis validation, or listing the
+# project's files
 mode=sim
 case "$1" in
-sim|postsim|synth|impl|time)
+sim|postsim|synth|impl|time|files)
 	mode="$1";
 	shift
 	;;
@@ -66,9 +67,11 @@ function run_test {
 }
 
 # Whether an .abc file is a test target of the mode: discovery skips modules that
-# only provide sources for others (named explicitly, they still report the gap)
+# only provide sources for others (named explicitly, they still report the gap);
+# every module has files
 function accept_spec {
 	case "$mode" in
+	files)  true ;;
 	sim)  grep -qE '^[[:space:]]*setup_tb[[:space:]]' "$1" ;;
 	postsim)  grep -qE '^[[:space:]]*setup_(netlist_)?tb[[:space:]]' "$1" && grep -qE '^[[:space:]]*setup_top[[:space:]]' "$1" ;;
 	*)  grep -qE '^[[:space:]]*setup_top[[:space:]]' "$1" ;;

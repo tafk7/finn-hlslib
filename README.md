@@ -158,7 +158,12 @@ projects go to `build/rtl/<group>/<module>[@<config>].vivado/`, kept logs (`KEEP
 ./run_tests.sh impl linalg/dotp         # place & route
 ./run_tests.sh sim linalg               # the test targets of a group
 ./run_tests.sh sim                      # all test targets, sim mode
+./run_tests.sh files infra/fifo_axi     # the project's files, no simulation or synthesis
 ```
+
+The `files` mode takes every module: it builds the project as the other modes do, with its
+imports, configuration and generators, and lists its files, `ABC_FILE <path>` per line, in the
+log (kept with `KEEP_LOG=1`).
 
 A test fails on a non-zero Vivado exit code or any line starting with `Error:` or
 `Fatal:` (`$error`/`$fatal` in a testbench).
