@@ -32,3 +32,12 @@ repos:
     rev: v0.10.0.1
     hooks:
       - id: shellcheck
+
+  - repo: local
+    hooks:
+      - id: abc-reader
+        name: abc_reader.py tests
+        entry: python3 rtl/abc_reader_test.py
+        language: system
+        files: ^rtl/(.*\.abc|abc_reader.*\.py)$
+        pass_filenames: false

@@ -186,7 +186,11 @@ take effect. Part precedence: target `:<part>`, then configuration, then `part`,
 
 `abc_reader.py` reads the same files without Vivado: `abc_reader.py files <group>/<module>`
 lists a module's sources, its dependencies' first, as `abc.tcl` adds them. Tools that build
-IPs from the library (the FINN compiler) use it for their file lists.
+IPs from the library (the FINN compiler) use it for their file lists. In Python, `sources()`
+returns each file as a `Source`: its path and kind (`sv`, `vhdl2019`, `xdc`), and for a
+constraint the steps it serves (`steps`) and the module it is scoped to (`ref`, `None` under
+`-top`). The reader refuses `read_xdc --`, whose arguments are Vivado's, naming the file and
+line. `python3 rtl/abc_reader_test.py` tests the reader, without Vivado.
 
 ### HLS: the HBC flow
 
@@ -235,7 +239,7 @@ Kernels include each other relative to `hls/` (`#include "tensor.hpp"`,
 
 ## Developer setup
 
-Install the pre-commit hooks (whitespace, EOF, shellcheck, ruff) once:
+Install the pre-commit hooks (whitespace, EOF, shellcheck, ruff, the `abc_reader.py` tests) once:
 
 ```bash
 pip install pre-commit && pre-commit install

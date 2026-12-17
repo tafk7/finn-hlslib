@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+# @author	Thomas Keller <github@tafk.dev>
+"""Tests of abc_reader.py: on the library's own .abc files, and on small trees
+written for a case. Standard library only, no Vivado.
+
+Usage: python3 rtl/abc_reader_test.py [-v]
+"""
+
+import importlib.util
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location("abc_reader", HERE / "abc_reader.py")
+abc_reader = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(abc_reader)
+
+
+def names(srcs: list) -> list[str]:
+    return [s.path.name for s in srcs]
+
+
+class Tree:
+    """A temporary rtl/ tree as the reader's root: .abc files with the given text,
+    and an empty file for every other name given."""
+
+    def __init__(self, files: dict[str, str]):
+        self.files = files
+
+    def __enter__(self) -> Path:
+        self._dir = tempfile.TemporaryDirectory()
+        root = Path(self._dir.name).resolve()
+        for name, text in self.files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(textwrap.dedent(text))
+        self._root = mock.patch.object(abc_reader, "ROOT", root)
+        self._root.start()
+        return root
+
+    def __exit__(self, *exc) -> None:
+        self._root.stop()
+        self._dir.cleanup()
+
+
+class Case(unittest.TestCase):
+    def assertRefused(self, files: dict[str, str], module: str, message: str, **kw) -> None:
+        """Reading `module` of a tree of `files` raises a ValueError whose message
+        starts with `message`, `{root}` replaced by the tree's root."""
+        with Tree(files) as root, self.assertRaises(ValueError) as caught:
+            abc_reader.sources(module, **kw)
+        self.assertTrue(
+            str(caught.exception).startswith(message.format(root=root)), str(caught.exception)
+        )
+
+
+class LibraryTree(unittest.TestCase):
+    """Every module of the library reads, and the constraints keep their qualifiers."""
+
+    def test_every_module_reads(self):
+        modules = sorted(p.relative_to(HERE).with_suffix("") for p in HERE.glob("**/*.abc"))
+        self.assertGreater(len(modules), 0)
+        for m in modules:
+            with self.subTest(module=str(m)):
+                srcs = abc_reader.sources(str(m))
+                self.assertTrue(all(s.path.is_file() for s in srcs), names(srcs))
+                abc_reader.configs(str(m))
+
+    def test_constraint_steps_and_scope(self):
+        xdc = [s for s in abc_reader.sources("infra/clk2x_domain") if s.kind == "xdc"]
+        self.assertEqual(names(xdc), ["clk2x_domain.xdc"])
+        self.assertEqual(xdc[0].steps, ("implementation",))
+        self.assertEqual(xdc[0].ref, "clk2x_domain")
+
+    def test_sources_carry_no_constraint_fields(self):
+        for s in abc_reader.sources("infra/clk2x_domain"):
+            if s.kind != "xdc":
+                self.assertEqual((s.steps, s.ref), ((), None))
+
+
+class Constraints(Case):
+    """`read_xdc [synth|impl] [-top] <file>...`, as abc.tcl reads it."""
+
+    def read(self, line: str) -> list:
+        with Tree(
+            {"g/m.abc": f"read_sv m.sv\n{line}\n", "g/m.sv": "", "g/a.xdc": "", "g/b.xdc": ""}
+        ):
+            return [s for s in abc_reader.sources("g/m") if s.kind == "xdc"]
+
+    def test_default(self):
+        (s,) = self.read("read_xdc a.xdc")
+        self.assertEqual((s.steps, s.ref), (("synthesis", "implementation"), "m"))
+
+    def test_qualified(self):
+        self.assertEqual(self.read("read_xdc synth a.xdc")[0].steps, ("synthesis",))
+        self.assertEqual(self.read("read_xdc impl a.xdc")[0].steps, ("implementation",))
+
+    def test_top(self):
+        (s,) = self.read("read_xdc impl -top a.xdc")
+        self.assertEqual((s.steps, s.ref), (("implementation",), None))
+        (s,) = self.read("read_xdc -top a.xdc")
+        self.assertEqual((s.steps, s.ref), (("synthesis", "implementation"), None))
+
+    def test_several_files(self):
+        srcs = self.read("read_xdc impl a.xdc b.xdc")
+        self.assertEqual(names(srcs), ["a.xdc", "b.xdc"])
+        self.assertEqual({(s.steps, s.ref) for s in srcs}, {(("implementation",), "m")})
+
+    def test_scope_is_the_reading_module(self):
+        with Tree({"g/top.abc": "import m\n", "g/m.abc": "read_xdc a.xdc\n", "g/a.xdc": ""}):
+            (s,) = abc_reader.sources("g/top")
+            self.assertEqual(s.ref, "m")
+
+    def test_vivado_arguments_refused_with_file_and_line(self):
+        text = "# header\nread_sv m.sv \\\n\tn.sv\nread_xdc -- -quiet a.xdc\n"
+        files = {"g/m.abc": text, "g/m.sv": "", "g/n.sv": "", "g/a.xdc": ""}
+        self.assertRefused(files, "g/m", "{root}/g/m.abc:4: read_xdc --")
+
+    def test_vivado_option_refused(self):
+        files = {"g/m.abc": "\n\nread_xdc impl -quiet a.xdc\n", "g/a.xdc": ""}
+        self.assertRefused(files, "g/m", "{root}/g/m.abc:3: read_xdc -quiet")
+
+    def test_unknown_directive_names_file_and_line(self):
+        files = {"g/m.abc": "read_sv m.sv\nconfig c {A=1\n  B=2}\nbogus x\n", "g/m.sv": ""}
+        self.assertRefused(files, "g/m", "{root}/g/m.abc:4: unknown directive bogus")
+
+
+if __name__ == "__main__":
+    unittest.main()
