@@ -7,3 +7,5 @@
 #############################################################################
 
 read_vhdl	schedule_core.vhdl
+# schedule_core.vhdl reads its schedule cache and files with VHDL file I/O
+opens	beside schedule_core.vhdl

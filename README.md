@@ -178,6 +178,7 @@ ABC file directives (processed as Tcl by `abc.tcl`):
 | `read_xdc [synth\|impl] [-top] <file>` | Add XDC constraints (defaults: `-unmanaged -ref $ref`). `--` bypasses to Vivado's own semantics. |
 | `view simulation` | Before the module's reads: its sources serve simulation only (`USED_IN simulation`), as a simulation model does. A module without it serves both. |
 | `component <dir> <vlnv>` | A packaged IP: `<dir>` holds an IP-XACT `component.xml` of the VLNV, which an integrator instantiates from its IP repositories. The project takes `<dir>` as an IP repository; a VLNV its catalog lacks is an error. |
+| `opens beside\|listed <file> ...` | The module's sources `<file>` open data files by name when elaborated; a bare name is found beside the source (`beside`, VHDL file I/O) or among the synthesis sources (`listed`, `$readmem`). It changes no build; each `<file>` must be one the module reads. |
 | `setup_tb <module> [<deps>]` | Register the testbench for `sim` mode (and `postsim`) |
 | `setup_netlist_tb <module> [<deps>]` | Register a testbench of the synthesized netlist, for `postsim` mode only |
 | `setup_top <module>` | Register the top module for `synth`/`impl`/`postsim` modes (reads `<module>.sv` unless already read) |
@@ -198,8 +199,9 @@ each file as a `Source`: its path and kind (`sv`, `vhdl2019`, `xdc`), and for a 
 steps it serves (`steps`) and the module it is scoped to (`ref`, `None` under `-top`); a source
 of a `view simulation` module is `simulation_only`. `sources(module, view="synthesis")` and
 `abc_reader.py files --view synthesis <group>/<module>` leave those out. `components(module)`
-returns the packaged IPs of a module and its imports as (directory, VLNV). The reader refuses
-`read_xdc --`, whose arguments are Vivado's, naming the file and line.
+returns the packaged IPs of a module and its imports as (directory, VLNV). A source named by
+`opens` carries `opens`, `beside` or `listed`. The reader refuses `read_xdc --`, whose arguments
+are Vivado's, naming the file and line.
 `python3 rtl/abc_reader_test.py` tests the reader, without Vivado.
 
 ### HLS: the HBC flow

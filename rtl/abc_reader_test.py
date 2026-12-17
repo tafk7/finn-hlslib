@@ -117,6 +117,14 @@ class LibraryTree(unittest.TestCase):
                     found.add((directory.relative_to(HERE), vlnv))
         self.assertIn((Path("infra/axi_info"), "AMD:user:axi_info_top:1.0"), found)
 
+    def test_data_openers(self):
+        def opening(module: str) -> list[tuple[str, str]]:
+            return [(s.path.name, s.opens) for s in abc_reader.sources(module) if s.opens]
+
+        self.assertEqual(opening("infra/memstream_axi_ap"), [("memstream.sv", "listed")])
+        self.assertEqual(opening("nonlin/thresholding_axi"), [("thresholding.sv", "listed")])
+        self.assertEqual(opening("arith/add_multi_comp"), [("schedule_core.vhdl", "beside")])
+
     def test_constraint_steps_and_scope(self):
         xdc = [s for s in abc_reader.sources("infra/clk2x_domain") if s.kind == "xdc"]
         self.assertEqual(names(xdc), ["clk2x_domain.xdc"])
@@ -228,6 +236,29 @@ class Component(Case):
         self.assertRefused({"g/m.abc": "component pkg\n"}, "g/m", "{root}/g/m.abc:1: component")
         files = {"g/m.abc": "\ncomponent pkg ip:1.0\n"}
         self.assertRefused(files, "g/m", "{root}/g/m.abc:2: component takes")
+
+
+class Opens(Case):
+    """`opens beside|listed <file>...`: sources that open data files by name."""
+
+    def test_marks_the_module_sources(self):
+        files = {
+            "g/top.abc": "import m\nread_sv a.sv\n",
+            "g/m.abc": "read_sv a.sv b.sv\nread_vhdl c.vhdl\nopens listed b.sv\nopens beside c.vhdl\n",
+        }
+        files.update({f"g/{f}": "" for f in ("a.sv", "b.sv", "c.vhdl")})
+        with Tree(files):
+            srcs = abc_reader.sources("g/top")
+        self.assertEqual(names(srcs), ["a.sv", "b.sv", "c.vhdl", "a.sv"])
+        self.assertEqual([s.opens for s in srcs], [None, "listed", "beside", None])
+
+    def test_a_file_the_module_does_not_read_refused(self):
+        files = {"g/top.abc": "import m\nread_sv a.sv\n", "g/m.abc": "opens listed a.sv\n"}
+        self.assertRefused(files, "g/top", "{root}/g/m.abc:1: opens a.sv, which the module")
+
+    def test_unknown_placement_refused(self):
+        files = {"g/m.abc": "read_sv a.sv\nopens nearby a.sv\n", "g/a.sv": ""}
+        self.assertRefused(files, "g/m", "{root}/g/m.abc:2: opens takes beside or listed")
 
 
 if __name__ == "__main__":

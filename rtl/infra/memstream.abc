@@ -6,4 +6,6 @@
 #############################################################################
 
 read_sv  memstream.sv
+# memstream.sv reads INIT_FILE with $readmemh
+opens	listed memstream.sv
 setup_tb memstream_tb

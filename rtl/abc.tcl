@@ -190,6 +190,22 @@ namespace eval abc {
 		puts "abc: component $vlnv from $dir"
 	}
 
+	# Declare that sources the importing module has read open data files by name
+	# when they are elaborated, and where the tool finds a bare name: beside the
+	# source (VHDL file I/O) or among the synthesis sources (listed, Verilog
+	# $readmem). A build is unchanged; the files named must be the module's reads.
+	proc opens {how args} {
+		if { $how ni {beside listed} } { error "abc: opens $how: not beside or listed" }
+		upvar reads reads
+		foreach f $args {
+			set f [file normalize $f]
+			if { ![info exists reads] || $f ni $reads } {
+				error "abc: opens $f, which the module does not read"
+			}
+			puts "abc: $f opens data files ($how)"
+		}
+	}
+
 	# Identify top-level import
 	proc is_top {} {
 		variable  lvl

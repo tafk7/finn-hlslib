@@ -25,6 +25,10 @@ closure leaves them out.
 <vlnv>`: an integrator adds each directory to its IP repositories and
 instantiates the VLNV.
 
+`opens beside|listed <file>...` marks sources the module has read as opening data
+files by name: the tool finds a bare name beside the source (VHDL file I/O) or
+among the synthesis sources (listed, Verilog `$readmem`).
+
 Usage: abc_reader.py files [--view synthesis|simulation] <group>/<module>
        (prints the sources, one per line; all of them without --view)
 """
@@ -56,7 +60,8 @@ class Source:
     A constraint (xdc) also carries the steps it is used in, synthesis and
     implementation unless `read_xdc` names one, and `ref`, the module it is scoped
     to (the module whose .abc reads it), None under `-top`. A source of a module
-    with `view simulation` is `simulation_only`.
+    with `view simulation` is `simulation_only`. A source that opens data files by
+    name says where the tool finds them, `opens` `beside` or `listed`.
     """
 
     path: Path
@@ -64,6 +69,7 @@ class Source:
     steps: tuple[str, ...] = ()
     ref: str | None = None
     simulation_only: bool = False
+    opens: str | None = None
 
 
 def _words(text: str, line: int = 1) -> list[tuple[int, list[str]]]:
@@ -214,6 +220,15 @@ def _read(abc: Path, closure: _Closure, top: bool) -> None:
             if frame.reads:
                 raise ValueError(f"{where}: view simulation follows the module's reads")
             frame.view = args[0]
+        elif cmd == "opens":
+            if not args or args[0] not in ("beside", "listed"):
+                raise ValueError(f"{where}: opens takes beside or listed, then files")
+            for f in args[1:]:
+                path = (frame.here / f).resolve()
+                if path not in frame.reads:
+                    raise ValueError(f"{where}: opens {f}, which the module does not read")
+                i = max(i for i, s in enumerate(closure.sources) if s.path == path)
+                closure.sources[i] = replace(closure.sources[i], opens=args[0])
         elif cmd == "component":
             if len(args) != 2 or len(args[1].split(":")) != 4:
                 raise ValueError(f"{where}: component takes a directory and a VLNV")
