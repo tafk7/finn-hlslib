@@ -162,8 +162,8 @@ projects go to `build/rtl/<group>/<module>[@<config>].vivado/`, kept logs (`KEEP
 ```
 
 The `files` mode takes every module: it builds the project as the other modes do, with its
-imports, configuration and generators, and lists its files, `ABC_FILE <path>` per line, in the
-log (kept with `KEEP_LOG=1`).
+imports, configuration and generators, and lists its files, `ABC_FILE <path>` per line (with
+` simulation` for a simulation-only file), in the log (kept with `KEEP_LOG=1`).
 
 A test fails on a non-zero Vivado exit code or any line starting with `Error:` or
 `Fatal:` (`$error`/`$fatal` in a testbench).
@@ -176,6 +176,7 @@ ABC file directives (processed as Tcl by `abc.tcl`):
 | `read_sv <file> ...` | Add SystemVerilog sources to the project |
 | `read_vhdl <file> ...` | Add VHDL sources to the project (read as VHDL-2019) |
 | `read_xdc [synth\|impl] [-top] <file>` | Add XDC constraints (defaults: `-unmanaged -ref $ref`). `--` bypasses to Vivado's own semantics. |
+| `view simulation` | Before the module's reads: its sources serve simulation only (`USED_IN simulation`), as a simulation model does. A module without it serves both. |
 | `setup_tb <module> [<deps>]` | Register the testbench for `sim` mode (and `postsim`) |
 | `setup_netlist_tb <module> [<deps>]` | Register a testbench of the synthesized netlist, for `postsim` mode only |
 | `setup_top <module>` | Register the top module for `synth`/`impl`/`postsim` modes (reads `<module>.sv` unless already read) |
@@ -190,12 +191,14 @@ take effect. Part precedence: target `:<part>`, then configuration, then `part`,
 `xcvc1902-vsva2197-2MP-e-S`.
 
 `abc_reader.py` reads the same files without Vivado: `abc_reader.py files <group>/<module>`
-lists a module's sources, its dependencies' first, as `abc.tcl` adds them. Tools that build
-IPs from the library (the FINN compiler) use it for their file lists. In Python, `sources()`
-returns each file as a `Source`: its path and kind (`sv`, `vhdl2019`, `xdc`), and for a
-constraint the steps it serves (`steps`) and the module it is scoped to (`ref`, `None` under
-`-top`). The reader refuses `read_xdc --`, whose arguments are Vivado's, naming the file and
-line. `python3 rtl/abc_reader_test.py` tests the reader, without Vivado.
+lists a module's sources, its dependencies' first, as `abc.tcl` adds them. Tools that build IPs
+from the library (the FINN compiler) use it for their file lists. In Python, `sources()` returns
+each file as a `Source`: its path and kind (`sv`, `vhdl2019`, `xdc`), and for a constraint the
+steps it serves (`steps`) and the module it is scoped to (`ref`, `None` under `-top`); a source
+of a `view simulation` module is `simulation_only`. `sources(module, view="synthesis")` and
+`abc_reader.py files --view synthesis <group>/<module>` leave those out. The reader refuses
+`read_xdc --`, whose arguments are Vivado's, naming the file and line.
+`python3 rtl/abc_reader_test.py` tests the reader, without Vivado.
 
 ### HLS: the HBC flow
 

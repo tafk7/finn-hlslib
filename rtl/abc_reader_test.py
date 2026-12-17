@@ -9,6 +9,8 @@ Usage: python3 rtl/abc_reader_test.py [-v]
 """
 
 import importlib.util
+import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -71,6 +73,34 @@ class LibraryTree(unittest.TestCase):
                 self.assertTrue(all(s.path.is_file() for s in srcs), names(srcs))
                 abc_reader.configs(str(m))
 
+    def test_views_of_every_module(self):
+        for p in sorted(HERE.glob("**/*.abc")):
+            m = str(p.relative_to(HERE).with_suffix(""))
+            with self.subTest(module=m):
+                every = abc_reader.sources(m)
+                self.assertEqual(abc_reader.sources(m, view="simulation"), every)
+                self.assertEqual(
+                    abc_reader.sources(m, view="synthesis"),
+                    [s for s in every if not s.simulation_only],
+                )
+
+    def test_gauge_is_simulation_only(self):
+        every = abc_reader.sources("infra/fifo_axi")
+        self.assertEqual(names(every), ["fifo.sv", "fifo_gauge.sv", "fifo_axi.sv"])
+        self.assertEqual([s.simulation_only for s in every], [False, True, False])
+        synthesis = abc_reader.sources("infra/fifo_axi", view="synthesis")
+        self.assertEqual(names(synthesis), ["fifo.sv", "fifo_axi.sv"])
+
+    def test_files_of_a_view(self):
+        run = subprocess.run(
+            [sys.executable, "-I", str(HERE / "abc_reader.py"), "files", "--view", "synthesis"]
+            + ["infra/fifo_axi"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual([Path(p).name for p in run.stdout.split()], ["fifo.sv", "fifo_axi.sv"])
+
     def test_constraint_steps_and_scope(self):
         xdc = [s for s in abc_reader.sources("infra/clk2x_domain") if s.kind == "xdc"]
         self.assertEqual(names(xdc), ["clk2x_domain.xdc"])
@@ -128,6 +158,39 @@ class Constraints(Case):
     def test_unknown_directive_names_file_and_line(self):
         files = {"g/m.abc": "read_sv m.sv\nconfig c {A=1\n  B=2}\nbogus x\n", "g/m.sv": ""}
         self.assertRefused(files, "g/m", "{root}/g/m.abc:4: unknown directive bogus")
+
+
+class View(Case):
+    """`view simulation`: a module whose sources serve simulation only."""
+
+    def test_reads_after_view(self):
+        files = {
+            "g/top.abc": "import sim\nread_sv top.sv\n",
+            "g/sim.abc": "import lib\nview simulation\nread_sv a.sv b.sv\nread_vhdl c.vhdl\n",
+            "g/lib.abc": "read_sv lib.sv\n",
+        }
+        files.update({f"g/{f}": "" for f in ("top.sv", "a.sv", "b.sv", "c.vhdl", "lib.sv")})
+        with Tree(files):
+            every = abc_reader.sources("g/top")
+            self.assertEqual(names(every), ["lib.sv", "a.sv", "b.sv", "c.vhdl", "top.sv"])
+            self.assertEqual([s.simulation_only for s in every], [False, True, True, True, False])
+            synthesis = abc_reader.sources("g/top", view="synthesis")
+            self.assertEqual(names(synthesis), ["lib.sv", "top.sv"])
+
+    def test_view_after_a_read_refused(self):
+        files = {"g/m.abc": "read_sv m.sv\nview simulation\n", "g/m.sv": ""}
+        self.assertRefused(files, "g/m", "{root}/g/m.abc:2: view simulation follows")
+
+    def test_unknown_view_refused(self):
+        self.assertRefused({"g/m.abc": "view synthesis\n"}, "g/m", "{root}/g/m.abc:1: unknown view")
+
+    def test_constraint_of_a_simulation_module_refused(self):
+        files = {"g/m.abc": "view simulation\nread_xdc a.xdc\n", "g/a.xdc": ""}
+        self.assertRefused(files, "g/m", "{root}/g/m.abc:2: read_xdc: a simulation-only")
+
+    def test_unknown_view_requested(self):
+        files = {"g/m.abc": "read_sv m.sv\n", "g/m.sv": ""}
+        self.assertRefused(files, "g/m", "unknown view implementation", view="implementation")
 
 
 if __name__ == "__main__":

@@ -17,15 +17,22 @@ A constraint keeps what its `read_xdc` states: the steps it serves and the modul
 is scoped to (`-ref`), as `abc.tcl` passes them to Vivado. A `read_xdc --` hands its
 arguments to Vivado unread, so the reader refuses it, naming the file and line.
 
-Usage: abc_reader.py files <group>/<module>   (prints the sources, one per line)
+`view simulation`, before a module's reads, makes its sources simulation-only, as
+`abc.tcl` keeps them out of synthesis and implementation; the synthesis view of a
+closure leaves them out.
+
+Usage: abc_reader.py files [--view synthesis|simulation] <group>/<module>
+       (prints the sources, one per line; all of them without --view)
 """
 
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+
+VIEWS = ("synthesis", "simulation")
 
 _TEST_DIRECTIVES = {
     "setup_tb",
@@ -44,13 +51,15 @@ class Source:
 
     A constraint (xdc) also carries the steps it is used in, synthesis and
     implementation unless `read_xdc` names one, and `ref`, the module it is scoped
-    to (the module whose .abc reads it), None under `-top`.
+    to (the module whose .abc reads it), None under `-top`. A source of a module
+    with `view simulation` is `simulation_only`.
     """
 
     path: Path
     kind: str
     steps: tuple[str, ...] = ()
     ref: str | None = None
+    simulation_only: bool = False
 
 
 def _words(text: str, line: int = 1) -> list[tuple[int, list[str]]]:
@@ -126,10 +135,40 @@ def _abc_file(dep: Path) -> Path:
     return path
 
 
-def _xdc(here: Path, ref: str, args: list[str], where: str) -> list[Source]:
+@dataclass
+class _Frame:
+    """A module's .abc as it is read: the module (the `ref` of abc.tcl), its view
+    and the files it has read."""
+
+    abc: Path
+    top: bool
+    view: str | None = None
+    reads: list[Path] = field(default_factory=list)
+
+    @property
+    def here(self) -> Path:
+        return self.abc.parent
+
+    @property
+    def ref(self) -> str:
+        return os.path.splitext(self.abc.name)[0]
+
+
+@dataclass
+class _Closure:
+    """What the reading of a module and its imports collects."""
+
+    seen: set[Path]
+    sources: list[Source] = field(default_factory=list)
+    configs: dict[str, str] = field(default_factory=dict)
+
+
+def _xdc(frame: _Frame, args: list[str], where: str) -> list[Source]:
     """The constraints of a `read_xdc`, with the qualifiers abc.tcl gives them."""
+    if frame.view:
+        raise ValueError(f"{where}: read_xdc: a simulation-only module reads no constraints")
     steps: tuple[str, ...] = ("synthesis", "implementation")
-    scope: str | None = ref
+    scope: str | None = frame.ref
     while args and args[0] in ("-top", "synth", "impl"):
         qualifier, *args = args
         if qualifier == "-top":
@@ -141,49 +180,74 @@ def _xdc(here: Path, ref: str, args: list[str], where: str) -> list[Source]:
             raise ValueError(
                 f"{where}: read_xdc {a}: Vivado's own arguments, which the reader cannot interpret"
             )
-    return [Source((here / f).resolve(), "xdc", steps, scope) for f in args]
+    return [Source((frame.here / f).resolve(), "xdc", steps, scope) for f in args]
 
 
-def _read(abc: Path, seen: set[Path], out: list[Source], configs: dict[str, str] | None) -> None:
-    here = abc.parent
-    ref = os.path.splitext(abc.name)[0]
+def _read(abc: Path, closure: _Closure, top: bool) -> None:
+    frame = _Frame(abc, top)
     for line, (cmd, *args) in _words(abc.read_text()):
         where = f"{abc}:{line}"
         if cmd == "import":
-            for dep in _resolve(here, args):
-                if dep not in seen:
-                    seen.add(dep)
-                    _read(_abc_file(dep), seen, out, None)
+            for dep in _resolve(frame.here, args):
+                if dep not in closure.seen:
+                    closure.seen.add(dep)
+                    _read(_abc_file(dep), closure, False)
         elif cmd in ("read_sv", "read_vhdl"):
             kind = "sv" if cmd == "read_sv" else "vhdl2019"
-            out.extend(Source((here / f).resolve(), kind) for f in args)
+            read = [Source((frame.here / f).resolve(), kind) for f in args]
+            if frame.view:
+                read = [replace(s, simulation_only=True) for s in read]
+            closure.sources.extend(read)
+            frame.reads.extend(s.path for s in read)
         elif cmd == "read_xdc":
-            out.extend(_xdc(here, ref, args, where))
+            read = _xdc(frame, args, where)
+            closure.sources.extend(read)
+            frame.reads.extend(s.path for s in read)
+        elif cmd == "view":
+            if args != ["simulation"]:
+                raise ValueError(f"{where}: unknown view {' '.join(args)}")
+            if frame.reads:
+                raise ValueError(f"{where}: view simulation follows the module's reads")
+            frame.view = args[0]
         elif cmd == "config":
-            if configs is not None:
-                configs[args[0]] = args[1]  # the testbench generics
+            if frame.top:
+                closure.configs[args[0]] = args[1]  # the testbench generics
         elif cmd not in _TEST_DIRECTIVES:
             raise ValueError(f"{where}: unknown directive {cmd}")
 
 
-def sources(module: str) -> list[Source]:
-    """The sources of `module` (`<group>/<name>`), its dependencies' first."""
+def _closure(module: str) -> _Closure:
     top = (ROOT / module).resolve()
-    out: list[Source] = []
-    _read(_abc_file(top), {top}, out, None)
-    return out
+    closure = _Closure({top})
+    _read(_abc_file(top), closure, True)
+    return closure
+
+
+def sources(module: str, view: str | None = None) -> list[Source]:
+    """The sources of `module` (`<group>/<name>`), its dependencies' first: all of
+    them, or those of a view, `synthesis` (without the simulation-only sources) or
+    `simulation`."""
+    if view is not None and view not in VIEWS:
+        raise ValueError(f"unknown view {view}, not one of {', '.join(VIEWS)}")
+    found = _closure(module).sources
+    return [s for s in found if not (view == "synthesis" and s.simulation_only)]
 
 
 def configs(module: str) -> dict[str, str]:
     """The named test configurations of `module` and their testbench generics."""
-    top = (ROOT / module).resolve()
-    found: dict[str, str] = {}
-    _read(_abc_file(top), {top}, [], found)
-    return found
+    return _closure(module).configs
+
+
+def _main(argv: list[str]) -> None:
+    usage = __doc__.split("Usage: ")[1]
+    view = None
+    if argv[1:2] == ["--view"] and len(argv) == 4:
+        view, argv = argv[2], argv[:1] + argv[3:]
+    if len(argv) != 2 or argv[0] != "files" or (view is not None and view not in VIEWS):
+        sys.exit(usage)
+    for s in sources(argv[1], view):
+        print(s.path)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] != "files":
-        sys.exit(__doc__.split("Usage: ")[1])
-    for s in sources(sys.argv[2]):
-        print(s.path)
+    _main(sys.argv[1:])

@@ -5,6 +5,9 @@
 # @author	Thomas B. Preußer <thomas.preusser@amd.com>
 #############################################################################
 
+# A simulation model (fifo_axi with GAUGE): its source stays out of synthesis
+# and implementation.
+view	simulation
 read_sv  fifo_gauge.sv
 # fifo_gauge_trace_tb runs fifo_gauge_tb and compares the logged trace with
 # its reference (formerly fifo/sim.sh).

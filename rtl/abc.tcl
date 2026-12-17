@@ -6,17 +6,26 @@
 # @brief	Custom Tcl for RTL dependency management.
 # @author	Thomas B. Preußer <thomas.preusser@amd.com>
 # @author	Matthias Gehre <matthias.gehre@amd.com>
+# @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
 #############################################################################
 # Global Commands
 
 # Designated read for SystemVerilog sources
-proc read_sv {args} { read_verilog -sv {*}$args }
+proc read_sv {args} {
+	set files [read_verilog -sv {*}$args]
+	abc::note_reads $args
+	return $files
+}
 
 # VHDL sources are read as VHDL-2019, the library's only VHDL standard
 rename read_vhdl _vivado_read_vhdl
-proc read_vhdl {args} { _vivado_read_vhdl -vhdl2019 $args }
+proc read_vhdl {args} {
+	set files [_vivado_read_vhdl -vhdl2019 $args]
+	abc::note_reads $args
+	return $files
+}
 
 # Designated read for XDC constraints
 rename read_xdc _vivado_read_xdc
@@ -24,7 +33,10 @@ proc read_xdc {args} {
 	if { [lindex $args 0] eq "--" } {
 		return [_vivado_read_xdc {*}[lrange $args 1 end]]
 	}
-	upvar ref ref
+	upvar ref ref view view
+	if { [info exists view] && $view eq "simulation" } {
+		error "abc: read_xdc: a simulation-only module reads no constraints"
+	}
 	set used "synthesis implementation"
 	set reff "-ref $ref"
 	while {[llength $args] > 0} {
@@ -35,6 +47,7 @@ proc read_xdc {args} {
 			default {
 				set_property USED_IN "$used" \
 					[get_files [_vivado_read_xdc {*}[concat -unmanaged $reff $args]]]
+				abc::note_reads $args
 				return
 			}
 		}
@@ -122,15 +135,41 @@ namespace eval abc {
 					error [import_resolution_error $dep "file does not exist: $abc_file"]
 				}
 
-				# Import
+				# Import: the module's name (`ref`), its view and the files it reads
 				set save_dir [pwd]
 				set ref [file tail [file rootname $dep]]
+				set view {}
+				set reads {}
 				cd $dir
 				source [file tail $abc_file]
 				cd $save_dir
 			}
 		}
 		incr lvl -1
+	}
+
+	# Account for the files a module reads (`reads` in the frame of its import),
+	# and keep them out of synthesis and implementation after `view simulation`.
+	# Reads outside a module, of generated sources or a `setup_top`, have no frame.
+	proc note_reads {files} {
+		upvar 2 view view reads reads
+		if { ![info exists reads] } { return }
+		foreach f [concat {*}$files] {
+			set f [file normalize $f]
+			lappend reads $f
+			if { $view eq "simulation" } {
+				set_property USED_IN simulation [get_files $f]
+			}
+		}
+	}
+
+	# Declare the importing module simulation-only: the sources it reads after
+	# this directive stay out of synthesis and implementation (USED_IN simulation).
+	proc view {name} {
+		if { $name ne "simulation" } { error "abc: unknown view $name" }
+		upvar view view reads reads
+		if { [llength $reads] } { error "abc: view $name follows the module's reads" }
+		set view $name
 	}
 
 	# Identify top-level import
@@ -363,8 +402,10 @@ namespace eval abc {
 		switch $mode {
 			dry {}
 			files {
+				# a simulation-only file says so
 				foreach f [get_files -of_objects [current_fileset]] {
-					puts "ABC_FILE [file normalize $f]"
+					set sim [expr {"synthesis" in [get_property USED_IN $f] ? "" : " simulation"}]
+					puts "ABC_FILE [file normalize $f]$sim"
 				}
 			}
 			sim {
