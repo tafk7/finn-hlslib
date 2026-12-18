@@ -1950,16 +1950,23 @@ def main(argv: list[str]) -> int:
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
+    log = work / "facts.log"
     try:
         check = Check(module, work)
     except (ValueError, OSError) as error:
-        print(f"Error: facts of {module}: {error}")
+        # a facts file the reader refuses: its one Error line, kept as a check's are
+        line = f"Error: facts of {module}: {error}"
+        log.write_text(line + "\n")
+        print(line)
         return 0
     check.run()
     report = check.finish()
     top = check.facts.top
     if check.tools.incomplete:
-        print(f"abc: facts {top}: the check did not complete: {'; '.join(check.tools.incomplete)}")
+        line = f"abc: facts {top}: the check did not complete: {'; '.join(check.tools.incomplete)}"
+        with log.open("a") as kept:
+            kept.write(line + "\n")
+        print(line)
         return 1
     for line in report:
         print(line)

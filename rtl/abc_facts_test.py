@@ -601,9 +601,28 @@ class Probes(unittest.TestCase):
                 contextlib.redirect_stdout(out),
             ):
                 status = abc_facts.main(["check", "g/top", str(root / "work")])
+            log = (root / "work" / "facts.log").read_text().splitlines()
         self.assertEqual(status, 1)
         self.assertNotRegex(out.getvalue(), r"(?mi)^(error|fatal): ")
         self.assertIn("abc: facts top: the check did not complete: ", out.getvalue())
+        self.assertTrue(log[-1].startswith("abc: facts top: the check did not complete: "))
+
+    def test_refused_file_kept_in_its_log(self):
+        # a facts file the reader refuses: its one Error line, naming the file and line,
+        # goes to the output the runner counts and to facts.log, where it is kept
+        with Tree(FACTS.replace("{W {8}}", "{W=8}")) as root:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                status = abc_facts.main(["check", "g/top", str(root / "work")])
+            log = root / "work" / "facts.log"
+            kept = log.read_text().splitlines() if log.is_file() else []
+        self.assertEqual(status, 0)
+        printed = out.getvalue().splitlines()
+        self.assertEqual(len(printed), 1)
+        self.assertRegex(
+            printed[0], r"^Error: facts of g/top: .*top\.facts:\d+: case base: \{W=8\}"
+        )
+        self.assertEqual(kept, printed)
 
     def test_outside(self):
         p = reader.Param
