@@ -1634,6 +1634,7 @@ class Check:
         facts = self.facts
         shown: set[int] = set()
         witnessed: dict[str, list[str]] = {}
+        unrefused: dict[tuple[str, str], list[str]] = {}
         for key, cases in groups.items():
             sel = self.selections[key]
             designs = self.designs.get(sel.name)
@@ -1673,10 +1674,7 @@ class Check:
                                 )
                             for p in by:
                                 if p.missing == "refused":
-                                    self.fault_param(
-                                        p.name,
-                                        f"stated -missing refused, but case {c.name} elaborates without {file}",
-                                    )
+                                    unrefused.setdefault((p.name, c.name), []).append(file)
                                 else:
                                     witnessed.setdefault(p.name, []).append(f"{c.name} ({file})")
                         continue
@@ -1687,6 +1685,11 @@ class Check:
                             f"a message of {hit.group(1).lower()} severity in {sel.name}: {line.strip()}",
                             c.line,
                         )
+        for (name, case), files in unrefused.items():
+            self.fault_param(
+                name,
+                f"stated -missing refused, but case {case} elaborates without {', '.join(files)}",
+            )
         for p in facts.params:
             if p.missing == "ignored":
                 if p.name in witnessed:
