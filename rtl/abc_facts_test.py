@@ -336,6 +336,24 @@ class Compare(unittest.TestCase):
 
 
 class Probes(unittest.TestCase):
+    def test_vivado_acceptance_by_whole_line(self):
+        # a refused case whose name begins another's, which Vivado accepted
+        with Tree(FACTS) as root:
+            check = abc_facts.Check("g/top", root / "work", None, None, [])
+            sel = abc_facts.Selection(check, "synthesis")
+            printed = (
+                "ABC_FACTS_REFUSED\tabc_facts_vivado_gauge\n"
+                "ABC_FACTS_ACCEPTED\tabc_facts_vivado_gauge_log\n"
+            )
+            with mock.patch.object(check.tools, "run", return_value=(True, printed)):
+                designs, _, _ = abc_facts.vivado(
+                    sel, {"gauge": {"W": 8}, "gauge_log": {"W": 9}}, {}, {}
+                )
+            self.assertEqual(
+                {k: d.accepted for k, d in designs.items()}, {"gauge": False, "gauge_log": True}
+            )
+
+
     def test_refused_file_named_by_readmem(self):
         # Vivado refuses a missing $readmem image with Synth 8-4445, naming the file
         with Tree(

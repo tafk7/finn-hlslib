@@ -946,9 +946,10 @@ def vivado(
     )
     full = log.read_text(errors="replace") if log.is_file() else text
     by_design = designs_of(full)
+    printed = set(text.splitlines())
     designs = {}
     for key, name in wrappers.items():
-        accepted = f"ABC_FACTS_ACCEPTED\t{name}" in text
+        accepted = f"ABC_FACTS_ACCEPTED\t{name}" in printed
         designs[key] = Design(accepted, by_design.get(name, []))
     rows = vivado_rows(
         text, list(wrappers.values()), [p.name for p in selection.check.facts.params]
