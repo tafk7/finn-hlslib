@@ -2017,7 +2017,9 @@ class Check:
 def main(argv: list[str]) -> int:
     """Check a top, printing the report: 0 when the check ran to its end, faults or none
     (its Error lines tell), 1 when a tool could not run or passed its deadline, 2 on a
-    usage error."""
+    usage error. Past a usage error, it first removes the work directory with all it holds
+    and makes it anew, before it reads the facts: what the directory held is lost even when
+    the facts file is refused, so the check takes a directory of its own."""
     usage = __doc__.split("Usage: ")[1]
     if len(argv) != 3 or argv[0] != "check":
         print(usage, file=sys.stderr)
