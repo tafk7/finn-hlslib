@@ -1132,12 +1132,6 @@ class Check:
         """A line of the report that is no fault: what the check did or saw."""
         self.notes.append(f"abc: facts {self.facts.top}: {text}")
 
-    def param(self, name: str) -> "reader.Param":
-        """The stated parameter of that name, which the caller knows the facts state."""
-        p = self.facts.param(name)
-        assert p is not None
-        return p
-
     def fault_param(self, name: str, text: str) -> None:
         """A fault against the parameter `name`, at its line where the facts state it."""
         p = self.facts.param(name)
