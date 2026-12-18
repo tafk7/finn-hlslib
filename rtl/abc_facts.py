@@ -837,32 +837,38 @@ def readout(facts: "reader.Facts", instances: Sequence[str]) -> list[str]:
             )
             if p.type == "string":
                 body.append(
-                    f'\t\t$display("READ\\tSTRING\\t{inst}\\t{p.name}\\t%0d:%h", {ref}.len(), {ref});'
+                    f'\t\t$display("READ\\tSTRING\\t{inst}\\t{p.name}\\t%0d:%h", '
+                    f"{ref}.len(), {ref});"
                 )
                 continue
             element = ref + "[0]" * len(p.dims)
             body.append(
-                f'\t\t$display("READ\\tSIGNED\\t{inst}\\t{p.name}\\t%0d", (({element} - {element}) - 1) < 0);'
+                f'\t\t$display("READ\\tSIGNED\\t{inst}\\t{p.name}\\t%0d", '
+                f"(({element} - {element}) - 1) < 0);"
             )
             if p.type == "untyped":
                 body.append(
-                    f'\t\t$display("READ\\tUNTYPED\\t{inst}\\t{p.name}\\t%0d\'h%h", $bits({ref}), {ref});'
+                    f'\t\t$display("READ\\tUNTYPED\\t{inst}\\t{p.name}\\t%0d\'h%h", '
+                    f"$bits({ref}), {ref});"
                 )
             elif p.type == "shortreal" and p.dims:
                 index = [f"i{k}" for k in range(len(p.dims))]
                 fmt = ",".join(["%0d"] * len(index))
                 at = "".join(f"[{i}]" for i in index)
                 body.append(
-                    f'\t\tforeach ({ref}[{", ".join(index)}]) $display("READ\\tREAL\\t{inst}\\t{p.name}\\t{fmt}\\t%h",'
+                    f'\t\tforeach ({ref}[{", ".join(index)}]) '
+                    f'$display("READ\\tREAL\\t{inst}\\t{p.name}\\t{fmt}\\t%h",'
                     f" {', '.join(index)}, $shortrealtobits({ref}{at}));"
                 )
             elif p.type == "shortreal":
                 body.append(
-                    f'\t\t$display("READ\\tREAL\\t{inst}\\t{p.name}\\t\\t%h", $shortrealtobits({ref}));'
+                    f'\t\t$display("READ\\tREAL\\t{inst}\\t{p.name}\\t\\t%h", '
+                    f"$shortrealtobits({ref}));"
                 )
         for k, text in enumerate(texts):
             body.append(
-                f'\t\t$display("READ\\tBOUND\\t{inst}\\t{k}\\t%0d", {_in_instance(text, inst, names)});'
+                f'\t\t$display("READ\\tBOUND\\t{inst}\\t{k}\\t%0d", '
+                f"{_in_instance(text, inst, names)});"
             )
     body += ["\t\t#1 $finish;", "\tend"]
     return body
@@ -1228,7 +1234,8 @@ class Check:
         if not reference.accepted:
             self.faults.add(
                 ("reference",),
-                f"Vivado's RTL elaboration of a parameterless module failed: {' | '.join(reference.lines[-2:])}",
+                "Vivado's RTL elaboration of a parameterless module failed: "
+                f"{' | '.join(reference.lines[-2:])}",
             )
             return
         self.reference = own
@@ -1273,7 +1280,8 @@ class Check:
         self.note(
             f"{len(cases)} cases read by Vivado's RTL elaboration, each in a process of its own: "
             + ", ".join(
-                f"{c.name} at {self.part(c)} {'accepted' if self.designs[c.name].accepted else 'REFUSED'}"
+                f"{c.name} at {self.part(c)} "
+                f"{'accepted' if self.designs[c.name].accepted else 'REFUSED'}"
                 for c in cases
             )
         )
@@ -1362,7 +1370,8 @@ class Check:
                     e = declared.get(name)
                     self.faults.add(
                         e.key if e else ("pin", name),
-                        f"Vivado reads {name} {v.get(name)}, XSim {x.get(name)} (direction, bits) in {at}",
+                        f"Vivado reads {name} {v.get(name)}, XSim {x.get(name)} (direction, bits) "
+                        f"in {at}",
                         e.line if e else None,
                     )
 
@@ -1411,7 +1420,8 @@ class Check:
             ):
                 self.fault_param(
                     p.name,
-                    f"XSim reads ranges {list(c.ranges)} in {at}, the facts say {list(unpacked)} then {'the value' if packed is None else list(packed)}",
+                    f"XSim reads ranges {list(c.ranges)} in {at}, the facts say {list(unpacked)} "
+                    f"then {'the value' if packed is None else list(packed)}",
                 )
         if c.vivado is not None:
             got = vivado_elements(p, c)
@@ -1491,13 +1501,17 @@ class Check:
                     candidates.append(t)
             ok = typed(p.type, width if p.type in ("bit", "logic") else (), r)
             self.note(
-                f"type of {p.name} in {sel} case {case}: $typename <{r['typename']}>, signed {r['signed']},"
+                f"type of {p.name} in {sel} case {case}: "
+                f"$typename <{r['typename']}>, signed {r['signed']},"
                 f" Vivado {r['vivado_type']}: {' or '.join(candidates) or 'no type'}"
             )
             if not ok or len(candidates) != 1:
                 self.fault_param(
                     p.name,
-                    f"stated {p.type}, but the tools' readings leave {' or '.join(candidates) or 'no type'} ($typename <{r['typename']}>, signed {r['signed']}, listed by XSim {listed}, Vivado {r['vivado_type']} {r['vivado']!r})",
+                    f"stated {p.type}, but the tools' readings leave "
+                    f"{' or '.join(candidates) or 'no type'} ($typename <{r['typename']}>, signed "
+                    f"{r['signed']}, listed by XSim {listed}, Vivado {r['vivado_type']} "
+                    f"{r['vivado']!r})",
                 )
 
     # -- probes
@@ -1582,7 +1596,8 @@ class Check:
                     "ACCEPTED" if d.accepted else "refused: " if d.refused else "NOT COMPLETED: "
                 )
                 self.note(
-                    f"probe {what} in synthesis (Vivado): {outcome}{'' if d.accepted else (severe or [''])[0]}"
+                    f"probe {what} in synthesis (Vivado): "
+                    f"{outcome}{'' if d.accepted else (severe or [''])[0]}"
                 )
                 if d.accepted:
                     self.fault_param(p.name, f"{what}, but Vivado's RTL elaboration accepts it")
@@ -1603,7 +1618,8 @@ class Check:
                 if named is None:
                     self.fault_param(
                         p.name,
-                        "stated -missing refused, but no synthesis case names a file, so no probe shows it",
+                        "stated -missing refused, but no synthesis case names a file, so no probe "
+                        "shows it",
                     )
                     continue
                 missing = "unstaged_" + self.prepared[named.name].values[p.name]
@@ -1624,7 +1640,8 @@ class Check:
         ]
         outcome = "ACCEPTED" if d.accepted else "refused" if d.refused else "NOT COMPLETED"
         self.note(
-            f"probe {name}={what!r}, no file there, in synthesis (Vivado): {outcome}{': ' + naming[0] if naming else ''}"
+            f"probe {name}={what!r}, no file there, in synthesis (Vivado): "
+            f"{outcome}{': ' + naming[0] if naming else ''}"
         )
         if d.accepted:
             self.fault_param(
@@ -1667,12 +1684,15 @@ class Check:
                 )
                 refused = not ok and LOCALPARAM in text
                 self.note(
-                    f"probe override of {name} in {s.name} (XSim): {'refused as a localparam' if refused else 'NOT refused as a localparam'}: {first_lines(text)}"
+                    f"probe override of {name} in {s.name} (XSim): "
+                    f"{'refused as a localparam' if refused else 'NOT refused as a localparam'}: "
+                    f"{first_lines(text)}"
                 )
                 if not refused:
                     self.faults.add(
                         ("constant", name),
-                        f"listed by the tools in {s.name}, not stated, and overriding it is not refused as a localparam",
+                        f"listed by the tools in {s.name}, not stated, and overriding it is not "
+                        "refused as a localparam",
                     )
         # without a default, omitting it is refused for want of a value
         for p in facts.params:
@@ -1684,7 +1704,9 @@ class Check:
             )
             refused = not ok and NO_VALUE in text and p.name in text
             self.note(
-                f"probe {p.name} omitted in {sel.name} (XSim): {'refused for want of a value' if refused else 'NOT refused'}: {first_lines(text)}"
+                f"probe {p.name} omitted in {sel.name} (XSim): "
+                f"{'refused for want of a value' if refused else 'NOT refused'}: "
+                f"{first_lines(text)}"
             )
             if not refused:
                 self.fault_param(
@@ -1701,7 +1723,8 @@ class Check:
                 f"default_{p.name}", {"probe": {k: v for k, v in given.items() if k not in left}}
             )
             self.note(
-                f"probe {p.name} left to its default in {sel.name} (XSim): {'accepted' if ok else 'REFUSED: ' + first_lines(text)}"
+                f"probe {p.name} left to its default in {sel.name} (XSim): "
+                f"{'accepted' if ok else 'REFUSED: ' + first_lines(text)}"
             )
             if not ok:
                 self.fault_param(
@@ -1723,7 +1746,8 @@ class Check:
                 f"given_{p.name}", {"probe": {**given, p.name: reader.render(value)}}
             )
             self.note(
-                f"probe {p.name} given at its default {reader.render(value)} in {sel.name} (XSim): {'accepted' if ok else 'REFUSED: ' + first_lines(text)}"
+                f"probe {p.name} given at its default {reader.render(value)} in {sel.name} "
+                f"(XSim): {'accepted' if ok else 'REFUSED: ' + first_lines(text)}"
             )
             if not ok:
                 self.fault_param(
@@ -1745,7 +1769,8 @@ class Check:
                 )
                 what = f"{p.name}={reader.render(value)} {claim}"
                 self.note(
-                    f"probe {what} in simulation (XSim): {'ACCEPTED' if ok else 'refused: ' + first_lines(text)}"
+                    f"probe {what} in simulation (XSim): "
+                    f"{'ACCEPTED' if ok else 'refused: ' + first_lines(text)}"
                 )
                 if ok:
                     self.fault_param(p.name, f"{what}, but XSim accepts it")
@@ -1763,7 +1788,8 @@ class Check:
             )
             what = f"{p.name}={reader.render(p.alone)} alone, tied to {' '.join(p.tied)}"
             self.note(
-                f"probe {what} in {s.name} (XSim): {'ACCEPTED' if ok else 'refused: ' + first_lines(text)}"
+                f"probe {what} in {s.name} (XSim): "
+                f"{'ACCEPTED' if ok else 'refused: ' + first_lines(text)}"
             )
             if ok:
                 self.fault_param(p.name, f"{what}, but the top accepts it")
@@ -1812,7 +1838,8 @@ class Check:
                     if not by:
                         self.faults.add(
                             ("file", file or "?"),
-                            f"[{message}] in case {c.name}: no parameter stated -opens names it there",
+                            f"[{message}] in case {c.name}: no parameter stated -opens names it "
+                            "there",
                         )
                     for p in by:
                         if p.missing == "refused":
@@ -1823,7 +1850,8 @@ class Check:
                 if hit and not opened and d.accepted:
                     self.faults.add(
                         ("case", c.name),
-                        f"a message of {hit.group(1).lower()} severity in synthesis: {line.strip()}",
+                        f"a message of {hit.group(1).lower()} severity in synthesis: "
+                        f"{line.strip()}",
                         c.line,
                     )
         for (name, case), files in unrefused.items():
@@ -1840,7 +1868,8 @@ class Check:
                 elif "synthesis" in groups:
                     self.fault_param(
                         p.name,
-                        "stated -missing ignored, but no synthesis case names a file that is not there and shows the tool's message",
+                        "stated -missing ignored, but no synthesis case names a file that is not "
+                        "there and shows the tool's message",
                     )
         for i, m in enumerate(facts.mismatches):
             if i not in shown:
