@@ -368,6 +368,45 @@ class Component(Case):
         self.assertRefused(files, "g/m", "{root}/g/m.abc:2: component takes")
 
 
+class Procedures(Case):
+    """`procedures <file>...`: Tcl files with which an integrator builds a module's
+    surroundings."""
+
+    def test_closure(self):
+        files = {
+            "g/top.abc": "import a b\nprocedures top.tcl\n",
+            "g/a.abc": "import b\nprocedures a.tcl b.tcl\n",
+            "g/b.abc": "procedures b.tcl\n",
+            **{f"g/{f}.tcl": "" for f in ("top", "a", "b")},
+        }
+        with Tree(files) as root:
+            found = abc_reader.procedures("g/top")
+            self.assertEqual(found, [root / "g/b.tcl", root / "g/a.tcl", root / "g/top.tcl"])
+            self.assertEqual(abc_reader.sources("g/top"), [])
+
+    def test_follows_the_selection(self):
+        files = {
+            "g/top.abc": "import -option x a\n",
+            "g/a.abc": "procedures a.tcl\n",
+            "g/a.tcl": "",
+        }
+        with Tree(files) as root:
+            self.assertEqual(abc_reader.procedures("g/top"), [root / "g/a.tcl"])
+            self.assertEqual(abc_reader.procedures("g/top", ()), [])
+
+    def test_no_file_refused(self):
+        self.assertRefused(
+            {"g/m.abc": "\nprocedures\n"}, "g/m", "{root}/g/m.abc:2: procedures takes files"
+        )
+
+    def test_a_missing_file_refused(self):
+        self.assertRefused(
+            {"g/m.abc": "procedures gone.tcl\n"},
+            "g/m",
+            "{root}/g/m.abc:1: procedures gone.tcl: {root}/g/gone.tcl does not exist",
+        )
+
+
 class Opens(Case):
     """`opens beside|listed <file>...`: sources that open data files by name."""
 

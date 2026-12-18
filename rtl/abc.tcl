@@ -222,6 +222,21 @@ namespace eval abc {
 		puts "abc: component $vlnv from $dir"
 	}
 
+	# Declare Tcl files of procedures with which an integrator builds the importing
+	# module's surroundings (a block design). A build sources none of them; the
+	# reader returns them.
+	proc procedures {args} {
+		if { [llength $args] == 0 } { error "abc: procedures takes files" }
+		foreach f $args {
+			set f [file normalize $f]
+			if { ![file isfile $f] } {
+				puts "Error: procedures $f does not exist."
+				exit 1
+			}
+			puts "abc: procedures $f"
+		}
+	}
+
 	# Declare that sources the importing module has read open data files by name
 	# when they are elaborated, and where the tool finds a bare name: beside the
 	# source (VHDL file I/O) or among the synthesis sources (listed, Verilog

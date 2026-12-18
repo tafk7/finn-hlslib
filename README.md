@@ -184,6 +184,7 @@ ABC file directives (processed as Tcl by `abc.tcl`):
 | `read_xdc [synth\|impl] [-top \| -ref <module>] <file>` | Add XDC constraints (defaults: `-unmanaged -ref $ref`). `-top` scopes them to the whole design, `-ref <module>` to the named module instead of the reading one. `--` bypasses to Vivado's own semantics. |
 | `view simulation` | Before the module's reads: its sources serve simulation only (`USED_IN simulation`), as a simulation model does. A module without it serves both. |
 | `component <dir> <vlnv>` | A packaged IP: `<dir>` holds an IP-XACT `component.xml` of the VLNV, which an integrator instantiates from its IP repositories. The project takes `<dir>` as an IP repository; a VLNV its catalog lacks is an error. |
+| `procedures <file> ...` | Tcl files of procedures with which an integrator builds the module's surroundings (a block design). A build checks each exists and sources none; `procedures` without a file is an error. |
 | `opens beside\|listed <file> ...` | The module's sources `<file>` open data files by name when elaborated; a bare name is found beside the source (`beside`, VHDL file I/O) or among the synthesis sources (`listed`, `$readmem`). It changes no build; each `<file>` must be one the module reads. |
 | `setup_tb <module> [<deps>]` | Register the testbench for `sim` mode (and `postsim`) |
 | `setup_netlist_tb <module> [<deps>]` | Register a testbench of the synthesized netlist, for `postsim` mode only |
@@ -219,7 +220,9 @@ import of the same module reads it there. Each name of a selection must be reach
 `import -option` line of a module the selection reads; any other is refused by name.
 `options(module)` and `abc_reader.py options <group>/<module>` list the options of a closure in
 the order first declared, and `selection(module, options)` the names a selection takes, in that
-order. `components()` takes the same selection.
+order. `components()` takes the same selection, and so does `procedures(module)` (`abc_reader.py
+procedures <group>/<module>`), which returns the procedure files of a closure, dependencies'
+first, each once; the reader refuses `procedures` without a file and a file that does not exist.
 `python3 rtl/abc_reader_test.py` tests the reader, without Vivado.
 
 #### Facts of a canonical top

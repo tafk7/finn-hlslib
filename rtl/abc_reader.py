@@ -34,6 +34,10 @@ closure, `selection()` the names a selection takes.
 <vlnv>`: an integrator adds each directory to its IP repositories and
 instantiates the VLNV.
 
+`procedures()` returns the Tcl files a closure declares with `procedures <file>...`:
+procedures with which an integrator builds a module's surroundings (a block design).
+A build sources none of them.
+
 `opens beside|listed <file>...` marks sources the module has read as opening data
 files by name: the tool finds a bare name beside the source (VHDL file I/O) or
 among the synthesis sources (listed, Verilog `$readmem`).
@@ -54,6 +58,8 @@ Usage: abc_reader.py files [--view synthesis|simulation] [--options <name>,...] 
        option without --options, none with --options '')
        abc_reader.py options <group>/<module>
        (prints the options of the module's closure, one per line)
+       abc_reader.py procedures [--options <name>,...] <group>/<module>
+       (prints the procedure files of the module's closure, one per line)
 """
 
 import argparse
@@ -90,6 +96,7 @@ _ABC_DIRECTIVES = _TEST_DIRECTIVES | {
     "view",
     "opens",
     "component",
+    "procedures",
     "config",
 }
 
@@ -217,6 +224,7 @@ class _Closure:
     sources: list[Source] = field(default_factory=list)
     configs: dict[str, str] = field(default_factory=dict)
     components: list[tuple[Path, str]] = field(default_factory=list)
+    procedures: list[Path] = field(default_factory=list)
     declared: list[str] = field(default_factory=list)
 
 
@@ -304,6 +312,15 @@ def _read(abc: Path, closure: _Closure, top: bool) -> None:
             if len(args) != 2 or len(args[1].split(":")) != 4:
                 raise ValueError(f"{where}: component takes a directory and a VLNV")
             closure.components.append(((frame.here / args[0]).resolve(), args[1]))
+        elif cmd == "procedures":
+            if not args:
+                raise ValueError(f"{where}: procedures takes files")
+            for f in args:
+                path = (frame.here / f).resolve()
+                if not path.is_file():
+                    raise ValueError(f"{where}: procedures {f}: {path} does not exist")
+                if path not in closure.procedures:
+                    closure.procedures.append(path)
         elif cmd == "config":
             if frame.top:
                 closure.configs[args[0]] = args[1]  # the testbench generics
@@ -365,6 +382,12 @@ def selection(module: str, options: Iterable[str] | None = None) -> tuple[str, .
 def components(module: str, options: Iterable[str] | None = None) -> list[tuple[Path, str]]:
     """The packaged IPs of `module`'s closure: (directory, VLNV), dependencies' first."""
     return _closure(module, options).components
+
+
+def procedures(module: str, options: Iterable[str] | None = None) -> list[Path]:
+    """The Tcl files of procedures `module`'s closure declares for its integrators,
+    dependencies' first, each once."""
+    return _closure(module, options).procedures
 
 
 def configs(module: str) -> dict[str, str]:
@@ -1186,17 +1209,22 @@ def facts(module: str) -> Facts:
 def _main(argv: list[str]) -> None:
     usage = __doc__.split("Usage: ")[1].rstrip()
     parser = argparse.ArgumentParser(prog="abc_reader.py", usage=usage, add_help=False)
-    parser.add_argument("command", choices=("files", "options"))
+    parser.add_argument("command", choices=("files", "options", "procedures"))
     parser.add_argument("--view", choices=VIEWS)
     parser.add_argument("--options")
     parser.add_argument("module")
     a = parser.parse_args(argv)
-    if a.command != "files" and (a.view or a.options is not None):
-        parser.error(f"{a.command} takes the module only")
+    if (a.command != "files" and a.view) or (a.command == "options" and a.options is not None):
+        parser.error(f"{a.command}: no such option")
     selected = None if a.options is None else tuple(n for n in a.options.split(",") if n)
     try:
-        found = sources(a.module, a.view, selected) if a.command == "files" else None
-        for line in [s.path for s in found] if found is not None else options(a.module):
+        if a.command == "files":
+            lines = [s.path for s in sources(a.module, a.view, selected)]
+        elif a.command == "procedures":
+            lines = procedures(a.module, selected)
+        else:
+            lines = list(options(a.module))
+        for line in lines:
             print(line)
     except (ValueError, FileNotFoundError) as refusal:
         sys.exit(f"abc_reader.py: {refusal}")
