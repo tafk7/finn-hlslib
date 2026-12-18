@@ -406,6 +406,19 @@ class Procedures(Case):
             "{root}/g/m.abc:1: procedures gone.tcl: {root}/g/gone.tcl does not exist",
         )
 
+    def test_clock_generator(self):
+        """clk2x_domain states the generator's procedures; its test is not among them."""
+        self.assertEqual(
+            abc_reader.procedures("infra/clk2x_domain"), [HERE / "infra/clk2x_gen.tcl"]
+        )
+        run = subprocess.run(
+            [sys.executable, "-I", str(HERE / "abc_reader.py"), "procedures", "infra/clk2x_domain"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(run.stdout, f"{HERE / 'infra/clk2x_gen.tcl'}\n")
+
 
 class Opens(Case):
     """`opens beside|listed <file>...`: sources that open data files by name."""

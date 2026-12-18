@@ -2,15 +2,49 @@
 # Copyright Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 #
-# @brief Standalone block-design regression of gates through hierarchy pins.
+# @brief Standalone block-design regression of clk2x_domain's procedures.
 # @author Thomas Keller <github@tafk.dev>
 #
 # Run from a writable build directory:
 # vivado -mode batch -source <rtl>/infra/clk2x_gate_test.tcl
 # An optional first Tcl argument selects the part.
+#
+# The procedures come from the reader, as an integrator takes them: the files
+# `abc_reader.py procedures infra/clk2x_domain` lists, sourced in this session,
+# must define clk2x_gen_create and clk2x_gate. The test creates the clock
+# generator with them, gates streams through hierarchy pins and checks a
+# refusal; its last line, after every call, is RESULT PASS or RESULT FAIL. The
+# reader runs in the caller's Python: ABC_PYTHON, else the first python3 of
+# 3.10 or later on PATH (Vivado puts its own, older one first).
 #############################################################################
 
-set source_dir [file dirname [file normalize [info script]]]
+# Sourced from within itself (a procedures declaration that names this test):
+# return, so that the run that sourced it finds no entry points and says so
+if {[info exists ::clk2x_gate_test]} { return }
+set ::clk2x_gate_test 1
+
+set rtl_dir [file dirname [file dirname [file normalize [info script]]]]
+
+proc gate_test_python {} {
+    if {[info exists ::env(ABC_PYTHON)]} { return $::env(ABC_PYTHON) }
+    foreach d [split $::env(PATH) :] {
+        set p [file join $d python3]
+        if {[file executable $p]
+            && ![catch {exec $p -I -c {import sys; sys.exit(sys.version_info < (3, 10))}}]} {
+            return $p
+        }
+    }
+    error "no python3 of 3.10 or later on PATH; set ABC_PYTHON"
+}
+
+# What the reader states of infra/clk2x_domain: a line per file
+proc gate_test_reader {rtl_dir args} {
+    set python [gate_test_python]
+    if {[catch {exec $python -I -B $rtl_dir/abc_reader.py {*}$args infra/clk2x_domain} out]} {
+        error "the reader refused infra/clk2x_domain: $out"
+    }
+    return [split [string trim $out] \n]
+}
 
 proc gate_test_hierarchy {path} {
     create_bd_cell -type hier $path
@@ -18,7 +52,22 @@ proc gate_test_hierarchy {path} {
     create_bd_intf_pin -mode Master -vlnv xilinx.com:interface:axis_rtl:1.0 $path/m_axis_output
 }
 
-proc gate_test_run {source_dir part} {
+proc gate_test_run {rtl_dir part} {
+    # The procedures, from the reader, sourced as an integrator sources them
+    set procedures [gate_test_reader $rtl_dir procedures]
+    if {[llength $procedures] == 0} {
+        error "infra/clk2x_domain declares no procedures"
+    }
+    foreach f $procedures {
+        uplevel #0 [list source $f]
+    }
+    foreach entry {clk2x_gen_create clk2x_gate} {
+        if {[info procs ::$entry] eq ""} {
+            error "the procedures of infra/clk2x_domain ([join $procedures {, }]) define no $entry"
+        }
+    }
+    puts "PROCEDURES PASS [join $procedures { }]"
+
     # An on-disk project lets Vivado resolve module references automatically.
     set out [file normalize clk2x_gate_test]
     file mkdir $out
@@ -49,14 +98,38 @@ endmodule
     close $fp
     create_project -force gated $out/project -part $part
     add_files -norecurse $out/leaf.v
-    source $source_dir/clk2x_gen.tcl
+    # The generator's HDL, from the reader
+    set hdl [lsearch -all -inline -not [gate_test_reader $rtl_dir files] *.xdc]
+    add_files -norecurse $hdl
     create_bd_design gated
 
-    # Supply exactly the clock and reset pins that clk2x_gate connects to.
-    create_bd_cell -type hier clk2x_domain
-    create_bd_pin -dir O -type clk clk2x_domain/clk
-    create_bd_pin -dir O -type rst clk2x_domain/rst_n
+    # Creation: the clock generator and its ports, at 100 MHz
+    clk2x_gen_create 100.0 $out/clk2x.json
+    set dom [get_bd_cells -quiet clk2x_domain]
+    if {$dom eq ""} {
+        error "clk2x_gen_create made no cell clk2x_domain"
+    }
+    set fp [open $out/clk2x.json]
+    set json [read $fp]
+    close $fp
+    set p [clk2x_mmcm_params $part 100.0]
+    foreach key {M D O1 O2} {
+        set stated [get_property CONFIG.$key $dom]
+        if {$stated != [dict get $p $key] || ![regexp "\"$key\": $stated\\M" $json]} {
+            error "clk2x_domain's $key is $stated; the MMCM settings give [dict get $p $key]: $json"
+        }
+    }
+    set family [get_property CONFIG.FAMILY $dom]
+    if {$family ne [clk2x_mmcm_family $part]} {
+        error "clk2x_domain's FAMILY is $family on $part"
+    }
+    foreach port {ap_clk ap_rst_n} {
+        if {[get_bd_ports $port] eq ""} { error "clk2x_gen_create made no port $port" }
+    }
+    puts "CREATE PASS [get_property VLNV $dom] FAMILY=$family\
+        [join [lmap k {M D O1 O2} {string cat $k= [dict get $p $k]}] { }]"
 
+    # Gating: streams through one and two levels of hierarchy
     gate_test_hierarchy one
     create_bd_cell -type module -reference leaf one/leaf
     gate_test_hierarchy two
@@ -87,6 +160,12 @@ endmodule
                 error "gate width: $pin/$signal must be $expected bits; got $widths"
             }
         }
+        foreach {gpin source} {clk clk2x_domain/clk rst_n clk2x_domain/rst_n} {
+            set net [get_bd_nets -of_objects [get_bd_pins $gate/$gpin]]
+            if {[lsearch [get_bd_pins -of_objects $net] [get_bd_pins $source]] < 0} {
+                error "gate $gate: $gpin is not driven by $source"
+            }
+        }
         puts "GATE PASS $pin $widths"
     }
 
@@ -97,14 +176,16 @@ endmodule
     }
     puts "REFUSAL PASS $msg"
     close_project
+    return [llength $procedures]
 }
 
 set part xczu3eg-sbva484-1-e
 if {[llength $argv] > 0} { set part [lindex $argv 0] }
-if {[catch {gate_test_run $source_dir $part} msg options]} {
-    puts "RESULT FAIL $msg"
+if {[catch {gate_test_run $rtl_dir $part} found options]} {
+    puts "RESULT FAIL $found"
     puts [dict get $options -errorinfo]
     exit 1
 }
-puts "RESULT PASS top=clk2x_gate_test stage=block_design part=$part gates=4 signals=12 data_width_checks=4 refusals=1"
+puts "RESULT PASS top=clk2x_gate_test stage=block_design part=$part procedures=$found\
+    created=1 gates=4 signals=12 data_width_checks=4 refusals=1"
 exit 0

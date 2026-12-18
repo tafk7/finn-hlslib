@@ -307,17 +307,22 @@ reading in `readings.json` and every tool's transcript in `logs/`, under
 check incomplete: it exits non-zero, saying why. `python3 rtl/abc_facts_test.py` tests the check
 without the tools.
 
-The hierarchy pin regression for `clk2x_gate` runs as a standalone Vivado
-block-design test. From the repository root, with Vivado on `PATH`:
+The regression of `clk2x_domain`'s procedures runs as a standalone Vivado block-design test.
+From the repository root, with Vivado on `PATH`:
 
 ```bash
 mkdir -p build/clk2x_gate
 (cd build/clk2x_gate && vivado -mode batch -source ../../rtl/infra/clk2x_gate_test.tcl)
 ```
 
-It checks 32-bit streams through one and two hierarchy levels and refuses an
-unconnected hierarchy pin. Its last line is `RESULT PASS` or `RESULT FAIL`.
-The command can be rerun in the same directory; it replaces the test project.
+It takes the procedure files from the reader (`abc_reader.py procedures infra/clk2x_domain`, in
+`ABC_PYTHON`, else the first `python3` of 3.10 or later on `PATH`), sources them, and requires
+`clk2x_gen_create` and `clk2x_gate` among them. It creates the clock generator from the reader's
+`clk2x_domain` sources and checks its MMCM settings and family, checks 32-bit streams gated
+through one and two hierarchy levels, each gate driven by the generator's clock and reset, and
+refuses an unconnected hierarchy pin. Its last line, after every call, is `RESULT PASS` or
+`RESULT FAIL`; a run without it did not complete. The command can be rerun in the same
+directory; it replaces the test project.
 This standalone regression is not run by `rtl/run_tests.sh` or the Jenkins CI job.
 
 ### HLS: the HBC flow
