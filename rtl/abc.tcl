@@ -125,8 +125,21 @@ namespace eval abc {
 		return [join $lines "\n"]
 	}
 
-	# `import` Command for Dependency Traversal
+	# `import` Command for Dependency Traversal. `-option <name>` before the
+	# dependencies: they serve only the instances that select the option, which
+	# an instantiator names to the reader. A build takes every option.
 	proc import {args} {
+		if { [lindex $args 0] eq "-option" } {
+			set name [lindex $args 1]
+			if { [llength $args] < 3 || ![regexp {^[A-Za-z_][A-Za-z0-9_]*$} $name] } {
+				error "abc: import -option takes a name, then modules"
+			}
+			set args [lrange $args 2 end]
+			if { [llength [resolve {*}$args]] == 0 } {
+				error "abc: import -option $name resolves no module"
+			}
+			puts "abc: option $name imports $args"
+		}
 		variable  lvl
 		incr lvl
 

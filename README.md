@@ -178,6 +178,7 @@ ABC file directives (processed as Tcl by `abc.tcl`):
 | Directive | Purpose |
 |-----------|---------|
 | `import <dep> ...` | Recursively source dependency `.abc` files (deduplicating). `@group/mod` anchors at `rtl/`; bare names resolve relative to the importer. `:` pops the preceding path as a prefix. |
+| `import -option <name> <dep> ...` | An option: the dependencies serve only the instances that select `<name>` (an identifier, global over a closure; several lines may name it). A build takes every option; an instantiator names its selection to the reader. A qualifier whose dependencies resolve to no module is an error. |
 | `read_sv <file> ...` | Add SystemVerilog sources to the project |
 | `read_vhdl <file> ...` | Add VHDL sources to the project (read as VHDL-2019) |
 | `read_xdc [synth\|impl] [-top \| -ref <module>] <file>` | Add XDC constraints (defaults: `-unmanaged -ref $ref`). `-top` scopes them to the whole design, `-ref <module>` to the named module instead of the reading one. `--` bypasses to Vivado's own semantics. |
@@ -208,6 +209,17 @@ steps it serves (`steps`) and the module it is scoped to (`ref`: the reading mod
 returns the packaged IPs of a module and its imports as (directory, VLNV). A source named by
 `opens` carries `opens`, `beside` or `listed`. The reader refuses `read_xdc --`, whose arguments
 are Vivado's, naming the file and line.
+
+The reader takes every option, as a build does, unless its caller names a selection:
+`sources(module, view, options)` with `options=()` takes none, `("compressor",)` the one named,
+and `abc_reader.py files --options <name>,... <group>/<module>` the same (`--options ''`: none).
+The default lists everything a module may need; an instantiator names its selection, empty for an
+instance that selects none. An import under an option not taken is skipped, so a later plain
+import of the same module reads it there. Each name of a selection must be reached, on an
+`import -option` line of a module the selection reads; any other is refused by name.
+`options(module)` and `abc_reader.py options <group>/<module>` list the options of a closure in
+the order first declared, and `selection(module, options)` the names a selection takes, in that
+order. `components()` takes the same selection.
 `python3 rtl/abc_reader_test.py` tests the reader, without Vivado.
 
 #### Facts of a canonical top

@@ -22,6 +22,14 @@ to Vivado unread, so the reader refuses it, naming the file and line.
 `abc.tcl` keeps them out of synthesis and implementation; the synthesis view of a
 closure leaves them out.
 
+`import -option <name> <dep>...` imports modules only the instances that select the
+option need. A build takes every option, and so does the reader unless its caller names
+a selection: `sources(module, options=())` takes none, `options=("name", ...)` those
+named. An import under an option not taken is skipped, its dependencies not visited, so
+a later plain import reads them there. Each name of a selection must be reached, on an
+`import -option` line of a module the selection reads; `options()` lists the names of a
+closure, `selection()` the names a selection takes.
+
 `components()` returns the packaged IPs a closure declares with `component <dir>
 <vlnv>`: an integrator adds each directory to its IP repositories and
 instantiates the VLNV.
@@ -39,13 +47,18 @@ intended (`mismatch`). A braced word is taken verbatim; a case's values are name
 braced-value pairs, each a SystemVerilog literal (`literal()`, `render()`). Builds do
 not read them; `./run_tests.sh facts <group>/<top>` holds them to the tools.
 
-Usage: abc_reader.py files [--view synthesis|simulation] <group>/<module>
-       (prints the sources, one per line; all of them without --view)
+Usage: abc_reader.py files [--view synthesis|simulation] [--options <name>,...] <group>/<module>
+       (prints the sources, one per line; all of them without --view, with every
+       option without --options, none with --options '')
+       abc_reader.py options <group>/<module>
+       (prints the options of the module's closure, one per line)
 """
 
+import argparse
 import os
 import re
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import ClassVar
@@ -53,6 +66,9 @@ from typing import ClassVar
 ROOT = Path(__file__).resolve().parent
 
 VIEWS = ("synthesis", "simulation")
+
+#: the name of an option, as `abc.tcl` accepts it
+_OPTION = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 _TEST_DIRECTIVES = {
     "setup_tb",
@@ -154,7 +170,7 @@ def _resolve(base: Path, args: list[str]) -> list[Path]:
     prefix: Path = base
     for dep in args:
         if dep == ":":
-            prefix = deps.pop()
+            prefix = deps.pop() if deps else base
         elif dep.startswith("@"):
             deps.append((ROOT / dep[1:]).resolve())
         else:
@@ -190,12 +206,16 @@ class _Frame:
 
 @dataclass
 class _Closure:
-    """What the reading of a module and its imports collects."""
+    """What the reading of a module and its imports collects, under a selection of
+    options (`selected`, None for every option): the options declared by the modules
+    read, in the order first met, whether taken or not."""
 
     seen: set[Path]
+    selected: frozenset[str] | None = None
     sources: list[Source] = field(default_factory=list)
     configs: dict[str, str] = field(default_factory=dict)
     components: list[tuple[Path, str]] = field(default_factory=list)
+    declared: list[str] = field(default_factory=list)
 
 
 def _xdc(frame: _Frame, args: list[str], where: str) -> list[Source]:
@@ -232,7 +252,23 @@ def _read(abc: Path, closure: _Closure, top: bool) -> None:
     for line, (cmd, *args) in _words(abc.read_text()):
         where = f"{abc}:{line}"
         if cmd == "import":
-            for dep in _resolve(frame.here, args):
+            option = None
+            if args[:1] == ["-option"]:
+                if len(args) < 3 or not _OPTION.fullmatch(args[1]):
+                    raise ValueError(f"{where}: import -option takes a name, then modules")
+                option, args = args[1], args[2:]
+            for a in args:
+                if a.startswith("-"):
+                    raise ValueError(f"{where}: import {a}: no module (-option qualifies, first)")
+            deps = _resolve(frame.here, args)
+            if option is not None:
+                if not deps:
+                    raise ValueError(f"{where}: import -option {option} resolves no module")
+                if option not in closure.declared:
+                    closure.declared.append(option)
+                if closure.selected is not None and option not in closure.selected:
+                    continue
+            for dep in deps:
                 if dep not in closure.seen:
                     closure.seen.add(dep)
                     _read(_abc_file(dep), closure, False)
@@ -275,26 +311,58 @@ def _read(abc: Path, closure: _Closure, top: bool) -> None:
             raise ValueError(f"{where}: unknown directive {cmd}")
 
 
-def _closure(module: str) -> _Closure:
+def _closure(module: str, options: Iterable[str] | None = None) -> _Closure:
+    """The reading of `module` and its imports under a selection of options: every
+    option where None; else each name must be reached, by an `import -option` of a
+    module the selection reads."""
+    if isinstance(options, str):
+        raise TypeError(f"options: a collection of names, not the string {options!r}")
     top = (ROOT / module).resolve()
-    closure = _Closure({top})
+    selected = None if options is None else frozenset(options)
+    closure = _Closure({top}, selected)
     _read(_abc_file(top), closure, True)
+    for name in sorted(set() if selected is None else selected - set(closure.declared)):
+        declared = _closure(module).declared
+        raise ValueError(
+            f"{module}: option {name} is reached on no import -option of its closure as"
+            f" selected; it declares {', '.join(declared) or 'none'}"
+        )
     return closure
 
 
-def sources(module: str, view: str | None = None) -> list[Source]:
+def sources(
+    module: str, view: str | None = None, options: Iterable[str] | None = None
+) -> list[Source]:
     """The sources of `module` (`<group>/<name>`), its dependencies' first: all of
     them, or those of a view, `synthesis` (without the simulation-only sources) or
-    `simulation`."""
+    `simulation`; with every option (`options` None, as a build), or with the options
+    named (`()`, none)."""
     if view is not None and view not in VIEWS:
         raise ValueError(f"unknown view {view}, not one of {', '.join(VIEWS)}")
-    found = _closure(module).sources
+    found = _closure(module, options).sources
     return [s for s in found if not (view == "synthesis" and s.simulation_only)]
 
 
-def components(module: str) -> list[tuple[Path, str]]:
+def options(module: str) -> tuple[str, ...]:
+    """The options `module`'s closure declares, with every option taken, in the order
+    first declared."""
+    return tuple(_closure(module).declared)
+
+
+def selection(module: str, options: Iterable[str] | None = None) -> tuple[str, ...]:
+    """The options a selection takes, checked as `sources()` checks it, in the order of
+    `options(module)`: all of them where None."""
+    every = tuple(_closure(module).declared)
+    if options is None:
+        return every
+    taken = set(options)
+    _closure(module, taken)
+    return tuple(o for o in every if o in taken)
+
+
+def components(module: str, options: Iterable[str] | None = None) -> list[tuple[Path, str]]:
     """The packaged IPs of `module`'s closure: (directory, VLNV), dependencies' first."""
-    return _closure(module).components
+    return _closure(module, options).components
 
 
 def configs(module: str) -> dict[str, str]:
@@ -1088,14 +1156,22 @@ def facts(module: str) -> Facts:
 
 
 def _main(argv: list[str]) -> None:
-    usage = __doc__.split("Usage: ")[1]
-    view = None
-    if argv[1:2] == ["--view"] and len(argv) == 4:
-        view, argv = argv[2], argv[:1] + argv[3:]
-    if len(argv) != 2 or argv[0] != "files" or (view is not None and view not in VIEWS):
-        sys.exit(usage)
-    for s in sources(argv[1], view):
-        print(s.path)
+    usage = __doc__.split("Usage: ")[1].rstrip()
+    parser = argparse.ArgumentParser(prog="abc_reader.py", usage=usage, add_help=False)
+    parser.add_argument("command", choices=("files", "options"))
+    parser.add_argument("--view", choices=VIEWS)
+    parser.add_argument("--options")
+    parser.add_argument("module")
+    a = parser.parse_args(argv)
+    if a.command != "files" and (a.view or a.options is not None):
+        parser.error(f"{a.command} takes the module only")
+    selected = None if a.options is None else tuple(n for n in a.options.split(",") if n)
+    try:
+        found = sources(a.module, a.view, selected) if a.command == "files" else None
+        for line in [s.path for s in found] if found is not None else options(a.module):
+            print(line)
+    except (ValueError, FileNotFoundError) as refusal:
+        sys.exit(f"abc_reader.py: {refusal}")
 
 
 if __name__ == "__main__":

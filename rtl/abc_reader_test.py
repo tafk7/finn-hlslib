@@ -305,6 +305,128 @@ class Opens(Case):
         self.assertRefused(files, "g/m", "{root}/g/m.abc:2: opens takes beside or listed")
 
 
+class Options(Case):
+    """`import -option <name> <dep>...`: modules only the instances selecting the option need."""
+
+    FILES: ClassVar[dict[str, str]] = {
+        "g/top.abc": "import -option x a\nimport b\nread_sv top.sv\n",
+        "g/a.abc": "import -option y c\nread_sv a.sv\n",
+        "g/b.abc": "read_sv b.sv\n",
+        "g/c.abc": "read_sv c.sv\n",
+        **{f"g/{f}.sv": "" for f in ("top", "a", "b", "c")},
+    }
+
+    def test_taken_where_selected(self):
+        with Tree(self.FILES):
+            every = names(abc_reader.sources("g/top"))
+            self.assertEqual(every, ["c.sv", "a.sv", "b.sv", "top.sv"])
+            self.assertEqual(names(abc_reader.sources("g/top", options=["x", "y"])), every)
+            self.assertEqual(names(abc_reader.sources("g/top", options=())), ["b.sv", "top.sv"])
+            self.assertEqual(
+                names(abc_reader.sources("g/top", options={"x"})), ["a.sv", "b.sv", "top.sv"]
+            )
+
+    def test_options_and_selection(self):
+        with Tree(self.FILES):
+            self.assertEqual(abc_reader.options("g/top"), ("x", "y"))
+            self.assertEqual(abc_reader.options("g/b"), ())
+            self.assertEqual(abc_reader.selection("g/top"), ("x", "y"))
+            self.assertEqual(abc_reader.selection("g/top", ["y", "x"]), ("x", "y"))
+            self.assertEqual(abc_reader.selection("g/top", ["x"]), ("x",))
+            self.assertEqual(abc_reader.selection("g/top", ()), ())
+            self.assertEqual(abc_reader.selection("g/b", ()), ())
+
+    def test_skipped_module_read_by_a_later_import(self):
+        files = {
+            "g/top.abc": "import -option x a\nimport b\nimport a\n",
+            "g/a.abc": "read_sv a.sv\n",
+            "g/b.abc": "read_sv b.sv\n",
+        }
+        with Tree(files):
+            self.assertEqual(names(abc_reader.sources("g/top")), ["a.sv", "b.sv"])
+            self.assertEqual(names(abc_reader.sources("g/top", options=())), ["b.sv", "a.sv"])
+
+    def test_a_name_on_several_lines(self):
+        files = {
+            "g/top.abc": "import -option x a\nimport b\n",
+            "g/a.abc": "read_sv a.sv\n",
+            "g/b.abc": "import -option x c\nread_sv b.sv\n",
+            "g/c.abc": "read_sv c.sv\n",
+        }
+        with Tree(files):
+            self.assertEqual(abc_reader.options("g/top"), ("x",))
+            self.assertEqual(names(abc_reader.sources("g/top", options=())), ["b.sv"])
+            self.assertEqual(
+                names(abc_reader.sources("g/top", options=["x"])), ["a.sv", "c.sv", "b.sv"]
+            )
+
+    def test_components_follow_the_selection(self):
+        files = {
+            "g/top.abc": "import -option x ip\n",
+            "g/ip.abc": "component pkg v:l:ip:1.0\n",
+        }
+        with Tree(files) as root:
+            self.assertEqual(abc_reader.components("g/top"), [(root / "g/pkg", "v:l:ip:1.0")])
+            self.assertEqual(abc_reader.components("g/top", ()), [])
+
+    def test_an_undeclared_name_refused(self):
+        self.assertRefused(
+            self.FILES,
+            "g/top",
+            "g/top: option z is reached on no import -option of its closure as selected;"
+            " it declares x, y",
+            options=["x", "z"],
+        )
+
+    def test_a_name_inside_an_option_not_taken_refused(self):
+        """y is declared only in a, which only x imports."""
+        self.assertRefused(self.FILES, "g/top", "g/top: option y is reached on no", options=["y"])
+        with Tree(self.FILES), self.assertRaises(ValueError):
+            abc_reader.selection("g/top", ["y"])
+
+    def test_resolving_no_module_refused(self):
+        files = {"g/top.abc": "\nimport -option fabric @g :\n"}
+        self.assertRefused(files, "g/top", "{root}/g/top.abc:2: import -option fabric resolves")
+
+    def test_malformed_refused(self):
+        for line in (
+            "import -option",
+            "import -option x",
+            "import -option 1x a",
+            "import -option -x a",
+        ):
+            with self.subTest(line=line):
+                files = {"g/top.abc": line + "\n", "g/a.abc": ""}
+                self.assertRefused(files, "g/top", "{root}/g/top.abc:1: import -option takes")
+        for line in ("import a -option x b", "import -opt x a"):
+            with self.subTest(line=line):
+                files = {"g/top.abc": line + "\n", "g/a.abc": "", "g/b.abc": ""}
+                self.assertRefused(files, "g/top", "{root}/g/top.abc:1: import -")
+
+    def test_a_string_is_no_selection(self):
+        with Tree(self.FILES), self.assertRaises(TypeError):
+            abc_reader.sources("g/top", options="x")
+
+    def test_command_line(self):
+        def run(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                [sys.executable, "-I", str(HERE / "abc_reader.py"), *args],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        every = run("files", "infra/fifo_axi")
+        self.assertEqual(every.returncode, 0)
+        self.assertEqual(run("files", "--options", "", "infra/fifo_axi").stdout, every.stdout)
+        found = run("options", "infra/fifo_axi")
+        self.assertEqual((found.returncode, found.stdout), (0, ""))
+        refused = run("files", "--options", "x", "infra/fifo_axi")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("infra/fifo_axi: option x is reached on no import -option", refused.stderr)
+        self.assertEqual(run("options", "--view", "synthesis", "infra/fifo_axi").returncode, 2)
+
+
 class Facts(unittest.TestCase):
     """`<top>.facts`: the parameters, pins, cases and mismatches of a canonical top."""
 
