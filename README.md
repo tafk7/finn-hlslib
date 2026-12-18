@@ -212,34 +212,60 @@ are Vivado's, naming the file and line.
 #### Facts of a canonical top
 
 A canonical top that tools instantiate states, in `<top>.facts` beside its `.abc`, what an
-instantiator relies on and the HDL states only to a tool: each parameter it may bind, the pins
-the canonical convention does not fix, the cases at which the tools elaborate it, and the width
-mismatches inside it that are intended. The file has the `.abc` command syntax (words, braces for
-lists, `#` comments); its values are SystemVerilog literals (`16`, `8'hff`, `1.5`, `"block"`,
-`'{1, 2}`), a string braced where it stands alone (`-alone {"x"}`). Builds do not read it.
+instantiator relies on and the HDL states only to a tool: each parameter it may bind, every pin,
+the cases at which the tools elaborate it, and the width mismatches inside it that are intended.
+Builds do not read it.
+
+The file has the `.abc`'s commands, read by a parser of the reader's own. A command ends at a
+newline outside braces (`\` before the newline continues it), its words are separated by blanks
+outside braces, and `#` starts a comment where a command starts. A braced word loses its outer
+braces and keeps everything inside verbatim; braces balance inside it, and a `"` is an ordinary
+character. A list (`-values`, `-dims`, `-omit`, ...) is split the same way, a braced item unbraced
+once. A case's values and its `-widths` are name and braced-value pairs, `{DEPTH {16} RAM_STYLE
+{"block"}}`. Every value is a SystemVerilog literal as it stands in a parameter override, `16`,
+`8'hff`, `1.5`, `"block"`, `'{1, 2}`, `'{'{1.0, 2.0}}`: quotes stay part of it, so an untyped
+parameter's `"1"` and `1` differ, and a value or extent with blanks is braced whole.
 
 | Command | States |
 |---------|--------|
-| `param <NAME> <type> [<options>]` | A parameter an instantiator may bind (a localparam is not stated), of type `{int unsigned}`, `int`, `bit`, `logic`, `shortreal`, `string` or `untyped` (declared without one). `-packed {<extent> ...}`, `-dims {<extent> ...}`: a vector's packed and an array's unpacked extents, each a number, a parameter or an expression the tools evaluate. `-default`: the top gives it a default. `-values {<v> ...}`, `-min <n>`, `-max <n>`: the values it accepts, where fewer than its type holds; `-synthesis {<v> ...}`: those synthesis accepts, where fewer still (a simulation-only value). `-tied {<NAME> ...} -alone <v>`: the top's own check ties it to those parameters and refuses it moved alone to `<v>`. `-opens file\|prefix -missing ignored\|refused`: the value is the name, or the beginning of the names, of files the top opens when elaborated, and the top elaborates without a missing one or refuses it. |
-| `pin <name> in\|out [-clock <pin>] [-tie <v>]` | A pin outside the canonical names (a side-band signal), the clock it is synchronous to and, for an input, the value an unused one is tied to |
-| `stream <prefix> receiver\|transmitter [-clock <pin>]` | An AXI stream outside the canonical names: pins `<prefix>_tdata`, `_tvalid`, `_tready`, with `_tlast`, `_tkeep` |
-| `case <name> {NAME=v ...} [<options>]` | Values at which the tools elaborate the top, every parameter without a default among them. `-from <case>` starts from an earlier case's values, views and part; `-omit {<NAME> ...}` drops values. `-views {synthesis simulation}` (both by default), `-part <part>`, and `-widths {<pin>=<bits> ...}`, pin widths the case expects |
+| `param <NAME> <type> [<options>]` | A parameter an instantiator may bind (a localparam is not stated), of type `{int unsigned}`, `int`, `bit`, `logic`, `shortreal`, `string` or `untyped` (declared without one). `-packed {<extent> ...}`, `-dims {<extent> ...}`: a vector's packed and an array's unpacked extents, each a number, a parameter or an expression the tools evaluate. `-default`: the top gives it a default. `-values {<v> ...}`, `-min <n>`, `-max <n>`: the values it accepts, where fewer than its type holds; `-synthesis {<v> ...}`: those synthesis accepts, where fewer still (a simulation-only value). `-tied {<NAME> ...} -alone {<v>}`: the top's own check ties it to those parameters and refuses it moved alone to `<v>`. `-opens file\|prefix -missing ignored\|refused`: the value is the name, or the beginning of the names, of files the top opens when elaborated, and the top elaborates without a missing one or refuses it. |
+| `clock <pin>` | A clock: a 1-bit input |
+| `reset <pin> [-clock <pin>]` | A reset: a 1-bit input, active low as `ap_rst_n`, synchronous to its clock |
+| `stream <prefix> receiver\|transmitter [-with {tlast tkeep}] [-clock <pin>]` | An AXI stream: `<prefix>_tdata` and `_tvalid` (inputs of a receiver, outputs of a transmitter) and `_tready` (the other way), with `_tlast` (1 bit) and `_tkeep` (a bit per byte of `tdata`) in `tdata`'s direction |
+| `axilite [-prefix <prefix>] [-absent {<SIGNAL> ...}] [-clock <pin>]` | An AXI-Lite subordinate: the specification's 19 signals after `s_axilite_` (or `<prefix>_`), with their directions and fixed widths (`*VALID`, `*READY` 1, `*PROT` 3, `*RESP` 2, `WSTRB` a bit per byte of `WDATA`), less those `-absent` names |
+| `aximm <name> [-prefix <prefix>] [-read\|-write] [-absent {<SIGNAL> ...}] [-clock <pin>]` | An AXI4 manager after `m_axi_<name>_` (or `<prefix>_`): its read channels, its write channels, or both, with the signals the library's managers carry (`ID`, `ADDR`, `LEN` 8, `SIZE` 3, `BURST` 2, `LOCK` 1, `CACHE` 4, `PROT` 3, `VALID`, `READY` on `AW` and `AR`; `DATA`, `STRB`, `LAST`, `VALID`, `READY` on `W`; `ID`, `RESP` 2, `VALID`, `READY` on `B`; `ID`, `DATA`, `RESP`, `LAST`, `VALID`, `READY` on `R`), less those `-absent` names |
+| `pin <name> in\|out [-clock <pin>] [-tie {<v>}]` | A side-band pin, the clock it is synchronous to and, for an input, the value an unused one is tied to |
+| `case <name> {<NAME> {<v>} ...} [<options>]` | Values at which the tools elaborate the top, every parameter without a default among them. `-from <case>` starts from an earlier case's values, views, part and `-generate`; `-omit {<NAME> ...}` drops values. `-views {synthesis simulation}` (both by default), `-part <part>` (the library's default part otherwise), `-widths {<pin> {<bits>} ...}`, pin widths the case expects, and `-generate {<command>}`, below |
 | `mismatch <module> <port> {<file>:<line> ...} <reason>` | A connection inside the top to `<module>`'s `<port>` whose ends differ in width, at those sites, intended for the reason given |
 
+Every pin of the top belongs to one line. A `-clock` (`ap_clk` where a line names none) names a
+pin a `clock` line declares.
+
+A case's `-generate {<command>}` runs before its elaborations as an `.abc`'s `generate` runs:
+`@python@` stands for the caller's Python, `@src@` for the top's directory, `@gen@` for the
+case's own directory, where the command runs, and `ABC_GENERICS` holds the case's values. The
+`*.sv` and `*.vhdl` files it writes join the case's sources ahead of the top's; other files are
+data a value names under `@gen@` (a file the top refuses to miss).
+
 `abc_reader.facts("<group>/<top>")` returns them. The reader refuses a build directive in a
-facts file, a facts directive in an `.abc`, and a facts file that contradicts itself (a case
-outside a stated domain, or without a parameter that has no default).
+facts file, a facts directive in an `.abc`, a facts file that contradicts itself (a case outside
+a stated domain, or without a parameter that has no default, a `-clock` no `clock` line
+declares), and malformed text (braces that do not balance, a value without its braces, an option
+without its `-`), each naming the file and line.
 
 `./run_tests.sh facts <group>/<top>` (every top with a facts file, without a target) holds the
-file to the tools, both ways, through `rtl/abc_facts.py`. Each case is an instance of the top,
-elaborated in each of its views from the sources the reader selects (the synthesis view leaves
-the simulation-only ones out): XSim lists its pins and parameters, a short simulation of the
-wrapper reads what the listing does not state exactly, and in the synthesis view Vivado's RTL
-elaboration reads each case as a design of its own. Each claim that a tool must refuse something
-is probed by an elaboration of its own:
+file to the tools, both ways: the runner runs `rtl/abc_facts.py` in `build/rtl/`, and each tool
+runs in a process of its own. Each case is elaborated in each of its views from the sources the
+reader selects (the synthesis view leaves the simulation-only ones out), with the files its
+`-generate` wrote ahead of them: XSim analyses a view's sources once and, per case, lists the
+pins and parameters of an instance in a wrapper of its own and reads, in a one-step simulation,
+what the listing does not state exactly; in the synthesis view, Vivado's RTL elaboration reads a
+reference design, then each case, each in a process of its own. Each claim that a tool must
+refuse something is probed by an elaboration of its own:
 
-- every pin the tools list is canonical (its direction and the protocol's widths by its name) or
-  stated, every stated pin exists, each `-widths` holds, and Vivado reads the pins XSim reads;
+- every pin the tools list belongs to a line, and every pin a line expands to is listed, with
+  its direction and the protocol's width; each `-widths` holds; a tie fits its pin; Vivado reads
+  the pins XSim reads;
 - every parameter stated is one of the top with the stated type and extents, each case's values
   read back, and Vivado reads the values XSim reads; every other constant the tools list is a
   localparam (overriding it is refused); omitting a parameter without `-default` is refused, and
@@ -248,14 +274,17 @@ is probed by an elaboration of its own:
   synthesis, and a `-tied` parameter moved alone by the top's own check in simulation;
 - every file a design could not open (`Synth 8-4445`, `8-3302`) is named by the value of an
   `-opens` parameter; a `-missing ignored` one has a case showing it, a `-missing refused` one is
-  refused without its file;
+  refused without its file, by a message naming it;
 - a width mismatch (`Synth 8-689`) at a case's binding to the top fails, one inside it unless a
   `mismatch` names its module, port and site, and each `mismatch` is shown by some case; any other
   critical warning or error in a case's design fails.
 
-The check prints one `Error:` line per contradicted fact, and an `abc: facts` line for each
-reading and probe with its outcome; its work, with every tool's transcript, is kept under
-`build/rtl/<group>/<top>.vivado/facts/`. `python3 rtl/abc_facts_test.py` tests the comparison
+The check prints one `Error:` line per contradicted fact, an `abc: facts` line for each reading
+and probe with its outcome, and last a line naming the part, the pins and parameters compared,
+the readings, cases and probes, and the facts contradicted. It keeps them in `facts.log`, every
+reading in `readings.json` and every tool's transcript in `logs/`, under
+`build/rtl/<group>/<top>.facts/`. A tool that cannot start or passes its deadline leaves the
+check incomplete: it exits non-zero, saying why. `python3 rtl/abc_facts_test.py` tests the check
 without the tools.
 
 ### HLS: the HBC flow
