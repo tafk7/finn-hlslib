@@ -4,35 +4,37 @@
 # @author	Thomas Keller <github@tafk.dev>
 """The facts check: a canonical top's facts file (`<top>.facts`, read by
 abc_reader.facts()) held to what XSim and Vivado's RTL elaboration read of the top,
-both ways. abc.tcl runs it in the facts mode, `./run_tests.sh facts <group>/<top>`.
+both ways. `./run_tests.sh facts <group>/<top>` runs it in the build tree, its work
+directory `<group>/<top>.facts`.
 
-Each case is elaborated in each view it is taken in, from the
-sources the reader selects for them (the synthesis view leaves the simulation-only
-ones out); the cases of one selection are instances of the top in one wrapper:
-- XSim (`xelab --debug typical`) lists each instance's pins and constants, and the
-  wrapper's simulation prints what the listing does not state exactly: a string's
-  bytes, an untyped parameter's bits, a shortreal's bits, each extent expression
-  evaluated in the instance, each parameter's $typename and signedness.
-- In the synthesis view, Vivado's RTL elaboration (`synth_design -rtl`) reads each
-  case as a design of its own: the cell's parameters (`report_property`,
-  `get_property`) and its pins, beside a reference cell whose properties are the
-  tool's own; its log holds the messages of each design.
+Each case runs its -generate first, if it has one, in a directory of its own. Each
+case is then elaborated in each view it is taken in, from the sources the reader
+selects for the view (the synthesis view leaves the simulation-only ones out), with
+the files its -generate wrote ahead of them; every tool runs in a process of its own:
+- XSim analyses a view's sources once; per case, a wrapper instantiating the top at
+  the case's values is elaborated (`xelab --debug typical`) and its instance's pins
+  and constants listed, and its simulation, one step, prints what the listing does
+  not state exactly: a string's bytes, an untyped parameter's bits, a shortreal's
+  bits, each extent expression evaluated in the instance, each parameter's $typename
+  and signedness.
+- In the synthesis view, Vivado's RTL elaboration (`synth_design -rtl`) reads a
+  reference design with no parameters, whose cell's properties are the tool's own,
+  then each case in a process of its own: the cell's parameters (`report_property`,
+  `get_property`) and its pins.
 - Probes, each an elaboration of its own that the tool must refuse or accept: a
   localparam overridden, a parameter without default omitted, one with a default
   omitted, a value outside a stated domain, a tied parameter moved alone, a file a
   top refuses to miss not there.
 
-Every elaboration runs in a process of its own and keeps its transcript under
-`<work>/logs`, so that a refusal a probe expects never reaches the runner's count.
-The check prints one `Error:` line per fact the tools contradict (all its findings
-in that line), and `abc: facts` lines naming each probe and its outcome, so that
-the log shows each check reached.
+Each transcript is kept under `<work>/logs`, so that a refusal a probe expects never
+reaches the runner's count. The check prints one `Error:` line per fact the tools
+contradict (all its findings in that line), and `abc: facts` lines naming each
+reading and probe and its outcome, so that the log shows each check reached; it
+writes them to `<work>/facts.log`, and every reading to `<work>/readings.json`. It
+exits non-zero only where it could not complete: a tool that could not be started
+or that passed its deadline.
 
-Usage: abc_facts.py check <group>/<top> <work> [--part <part>] [--project <listing>]
-       [--generated <file>]...
-  --project: the project's sources as abc.tcl read them, a line `<path>\\t<USED_IN>`
-  each, which the reader's selection must equal; --generated: sources a generator
-  wrote, read ahead of the selection's.
+Usage: abc_facts.py check <group>/<top> <work>
 """
 
 import importlib.util
@@ -583,25 +585,31 @@ def vivado_elements(p: "reader.Param", c: Constant) -> list[Any] | None:
 
 
 # ---------------------------------------------------------------------------
-# A selection: the top in one view, its sources analysed once
+# XSim: the top's sources in one view analysed once, each wrapper on its own
 
 
 class Tools:
-    "Runs the tools in processes of their own, each transcript kept under logs."
+    """Runs the tools, each in a process of its own, each transcript kept under logs.
+    A tool that could not be started or that passed its deadline leaves the check
+    incomplete."""
 
     def __init__(self, work: Path):
         self.work = work
         self.logs = work / "logs"
         self.logs.mkdir(parents=True, exist_ok=True)
         self.count = 0
+        self.incomplete: list[str] = []
 
-    def run(self, label: str, command: Sequence[str], cwd: Path) -> tuple[bool, str]:
+    def run(
+        self, label: str, command: Sequence[str], cwd: Path, env: Mapping[str, str] | None = None
+    ) -> tuple[bool, str]:
         self.count += 1
         log = self.logs / f"{self.count:03d}-{label}.log"
         try:
             done = subprocess.run(
                 list(command),
                 cwd=cwd,
+                env=None if env is None else dict(env),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -612,33 +620,36 @@ class Tools:
             ok, text = done.returncode == 0, done.stdout
         except (OSError, subprocess.TimeoutExpired) as error:
             ok, text = False, f"ERROR: {command[0]}: {error}"
+            self.incomplete.append(f"{label}: {error}")
         log.write_text(f"# {' '.join(command)}\n# in {cwd}\n{text}")
         return ok, text
 
 
 @dataclass
 class Design:
-    "A wrapper elaborated by Vivado: whether it was accepted, and its log lines."
+    """A wrapper elaborated by Vivado: whether it was accepted or refused (neither where
+    Vivado did not reach the elaboration's end), and its log's lines from it."""
 
     accepted: bool
     lines: list[str]
+    refused: bool = False
 
 
-class Selection:
-    """The top in one view: its sources from the reader (the
-    generated ones first), analysed once by XSim in a directory of its own."""
+class Analysis:
+    """The top's sources in one view from the reader, with the files a case's -generate
+    wrote ahead of them, analysed once by XSim in a directory of their own; each
+    wrapper is analysed, elaborated and simulated there, each step a process."""
 
-    def __init__(self, check: "Check", view: str):
+    def __init__(self, check: "Check", view: str, name: str, generated: Sequence[Path]):
         self.check = check
         self.view = view
-        self.name = view
-        self.dir = check.work / self.name
+        self.name = name
+        self.dir = check.work / "xsim" / name
         self.dir.mkdir(parents=True, exist_ok=True)
         found = reader.sources(check.module, view)
-        self.sources = [(Path(g), _kind(Path(g))) for g in check.generated] + [
+        self.sources = [(Path(g), _kind(Path(g))) for g in generated] + [
             (s.path, s.kind) for s in found if s.kind != "xdc"
         ]
-        self.wrappers = 0
         self.compiled: bool | None = None
         self.compile_text = ""
 
@@ -673,14 +684,7 @@ class Selection:
     def wrapper(self, label: str, instances: Mapping[str, Mapping[str, str]], body=()) -> str:
         """A module instantiating the top once per instance at its parameters (each a
         literal's text), pins open, and the body's lines after them; its name."""
-        name = f"{WRAPPER}_{label}"
-        lines = [f"module {name};"]
-        for instance, parameters in instances.items():
-            association = ", ".join(f".{k}({v})" for k, v in parameters.items())
-            lines.append(f"\t{self.top} #({association}) {instance} ();")
-        lines += list(body)
-        (self.dir / f"{name}.sv").write_text("\n".join(lines + ["endmodule"]) + "\n")
-        return name
+        return write_wrapper(self.dir, self.top, label, instances, body)
 
     def elaborate(self, label: str, instances, body=(), debug="off") -> tuple[bool, str, str]:
         """Analyse a wrapper and elaborate it: (accepted, snapshot, transcript); XSim's
@@ -700,7 +704,7 @@ class Selection:
         text += more
         return ok and UNKNOWN not in text, name, text
 
-    def simulate(self, label: str, parameters: Mapping[str, Any]) -> tuple[bool, str]:
+    def simulate(self, label: str, parameters: Mapping[str, str]) -> tuple[bool, str]:
         """One instance elaborated and simulated for a step, so that the top's own
         checks at time 0 run: (accepted, transcript)."""
         ok, name, text = self.elaborate(label, {"probe": parameters}, ["\tinitial #1 $finish;"])
@@ -712,27 +716,23 @@ class Selection:
         text += more
         return ok and not simulation_refusals(more), text
 
-    def read(
-        self, cases: Mapping[str, Mapping[str, Any]]
-    ) -> tuple[str | None, dict[str, Inventory]]:
-        """Each case's instance read by XSim: its listing, then the readout of its
-        simulation. (None, inventories), or (the failure, {})."""
+    def read(self, case: str, parameters: Mapping[str, str]) -> tuple[str | None, Inventory | None]:
+        """A case's instance read by XSim, in a wrapper of its own: its listing, then the
+        readout of its simulation. (None, the inventory), or (the failure, None)."""
         facts = self.check.facts
-        instances = {f"case_{c}": dict(v) for c, v in cases.items()}
-        body = readout(facts, list(instances))
-        ok, name, text = self.elaborate("cases", instances, body, "typical")
+        instance = f"case_{case}"
+        body = readout(facts, [instance])
+        ok, name, text = self.elaborate(f"read_{case}", {instance: parameters}, body, "typical")
         if not ok:
-            return f"XSim's elaboration of the cases failed: {first_lines(text, 3)}", {}
+            return f"XSim's elaboration refused it: {first_lines(text, 3)}", None
         script = self.dir / f"read_{name}.tcl"
         script.write_text(
             "\n".join(
                 [
-                    f"foreach inst {{{' '.join(instances)}}} {{",
-                    f"  foreach o [get_objects /{name}/$inst/*] {{",
-                    '    set d [lindex [split [describe $o] "\\n"] 0]',
-                    '    if {[string match "*Port(*" $d]} { puts "FACT\\t$inst\\t$d\\t" }',
-                    '    if {[string match "*Parameter:*" $d]} { puts "FACT\\t$inst\\t$d\\t[get_value $o]" }',
-                    "  }",
+                    f"foreach o [get_objects /{name}/{instance}/*] {{",
+                    '  set d [lindex [split [describe $o] "\\n"] 0]',
+                    '  if {[string match "*Port(*" $d]} { puts "FACT\\t$d\\t" }',
+                    '  if {[string match "*Parameter:*" $d]} { puts "FACT\\t$d\\t[get_value $o]" }',
                     "}",
                     "run all",
                     "quit",
@@ -741,28 +741,45 @@ class Selection:
             + "\n"
         )
         ok, text = self.check.tools.run(
-            f"{self.name}-xsim-cases", ["xsim", f"snap_{name}", "-tclbatch", script.name], self.dir
+            f"{self.name}-xsim-read_{case}",
+            ["xsim", f"snap_{name}", "-tclbatch", script.name],
+            self.dir,
         )
         refusals = simulation_refusals(text)
         if not ok or refusals:
-            return f"XSim's simulation of the cases refused them: {' | '.join(refusals[:3])}", {}
-        inventories = {c: Inventory(c, self.name, self.view) for c in cases}
+            return f"XSim's simulation refused it: {' | '.join(refusals[:3])}", None
+        inv = Inventory(case, self.view, self.view)
         rows: list[list[str]] = []
         for line in text.splitlines():
             if line.startswith("READ\t"):
                 rows.append(line.split("\t")[1:])
             elif line.startswith("FACT\t"):
-                _, inst, described, value = (line.split("\t", 3) + [""])[:4]
+                _, described, value = (line.split("\t", 2) + [""])[:3]
                 pname, direction, ranges = parse_described(described)
                 if not _IDENTIFIER.fullmatch(pname):
                     continue
-                inv = inventories[inst[len("case_") :]]
                 if direction is None:
                     inv.constants[pname] = Constant(pname, value, ranges)
                 else:
                     inv.pins[pname] = Pin(pname, direction, ranges)
-        failure = readings(facts, rows, inventories)
-        return failure, inventories
+        failure = readings(facts, rows, {case: inv})
+        return failure, None if failure else inv
+
+
+def write_wrapper(
+    directory: Path, top: str, label: str, instances: Mapping[str, Mapping[str, str]], body=()
+) -> str:
+    """A module instantiating the top once per instance at its parameters (each a
+    literal's text), pins open, and the body's lines after them, written in the
+    directory; its name."""
+    name = f"{WRAPPER}_{label}"
+    lines = [f"module {name};"]
+    for instance, parameters in instances.items():
+        association = ", ".join(f".{k}({v})" for k, v in parameters.items())
+        lines.append(f"\t{top} #({association}) {instance} ();")
+    lines += list(body)
+    (directory / f"{name}.sv").write_text("\n".join(lines + ["endmodule"]) + "\n")
+    return name
 
 
 def _kind(path: Path) -> str:
@@ -884,93 +901,85 @@ def readings(
 
 
 # ---------------------------------------------------------------------------
-# Vivado: one session per synthesis selection, a design per case and per probe
+# Vivado: each design, the reference's and each case's and probe's, a process
 
 
-def vivado(
-    selection: Selection,
-    reads: Mapping[str, Mapping[str, Any]],
-    probes: Mapping[str, Mapping[str, Any]],
-    parts: Mapping[str, str],
-) -> tuple[dict[str, Design], dict[str, tuple[dict, dict]], str]:
-    """Vivado's RTL elaboration of each case (read) and each probe, each a design of
-    its own in one session, each at its part: the designs (accepted, log lines), the
-    cases' readings, and the log."""
-    d = selection.dir
-    (d / f"{REFERENCE}.sv").write_text(
-        f"module {REFERENCE}_top;\n\t{REFERENCE} {REFERENCE}_0 (.a(1'b0), .b());\nendmodule\n"
-        f"module {REFERENCE} (input logic a, output logic b);\n\tassign b = a;\nendmodule\n"
-    )
-    wrappers = {}
-    for case, parameters in reads.items():
-        wrappers[case] = selection.wrapper(f"vivado_{case}", {f"case_{case}": parameters})
-    for label, parameters in probes.items():
-        wrappers[label] = selection.wrapper(label, {"probe": parameters})
-    lines = [
-        f"read_verilog -sv {{{d / (REFERENCE + '.sv')}}}",
-        f"synth_design -rtl -top {REFERENCE}_top -part {selection.check.part} -mode out_of_context",
-        f"set c [get_cells {REFERENCE}_0]",
-        'foreach p [list_property $c] { puts "OWN\\t$p\\t<[get_property $p $c]>" }',
-        "close_design",
-    ]
-    for path, kind in selection.sources:
-        lines.append(
-            f"read_vhdl -vhdl2019 {{{path}}}"
-            if kind == "vhdl2019"
-            else f"read_verilog -sv {{{path}}}"
+def vivado_design(
+    tools: Tools,
+    directory: Path,
+    label: str,
+    sources: Sequence[tuple[Path, str]],
+    top: str,
+    instance: str,
+    parameters: Mapping[str, str] | None,
+    part: str,
+    read: bool,
+) -> tuple[Design, str]:
+    """One design elaborated by Vivado's RTL elaboration (`synth_design -rtl`) in a
+    process of its own, in a directory of its own: a wrapper holding the top once at
+    the parameters (each a literal's text), or, without parameters, the reference, a
+    parameterless module whose cell's properties are the tool's own. With `read`,
+    the cell's properties and pins are printed, a row each. The design and the
+    printed text."""
+    directory.mkdir(parents=True, exist_ok=True)
+    if parameters is None:
+        name = f"{REFERENCE}_top"
+        files = [(directory / f"{REFERENCE}.sv", "sv")]
+        files[0][0].write_text(
+            f"module {name};\n\t{REFERENCE} {instance} (.a(1'b0), .b());\nendmodule\n"
+            f"module {REFERENCE} (input logic a, output logic b);\n\tassign b = a;\nendmodule\n"
         )
-    for name in wrappers.values():
-        lines.append(f"read_verilog -sv {{{d / (name + '.sv')}}}")
-    for key, name in wrappers.items():
-        part = parts.get(key) or selection.check.part
+    else:
+        name = write_wrapper(directory, top, label, {instance: parameters})
+        files = list(sources) + [(directory / f"{name}.sv", "sv")]
+    lines = [
+        f"read_vhdl -vhdl2019 {{{path}}}" if kind == "vhdl2019" else f"read_verilog -sv {{{path}}}"
+        for path, kind in files
+    ]
+    lines += [
+        f"if {{[catch {{synth_design -rtl -top {name} -part {part} -mode out_of_context}}]}} {{",
+        '\tputs "ABC_FACTS_REFUSED"',
+        "\texit 0",
+        "}",
+    ]
+    if parameters is None:
         lines += [
-            f'puts "ABC_FACTS_DESIGN\\t{name}"',
-            f"if {{[catch {{synth_design -rtl -top {name} -part {part} -mode out_of_context}}]}} {{",
-            f'\tputs "ABC_FACTS_REFUSED\\t{name}"',
-            "} else {",
+            f"set c [get_cells {instance}]",
+            'foreach p [list_property $c] { puts "OWN\\t$p\\t<[get_property $p $c]>" }',
         ]
-        if key in reads:
-            lines += [
-                "\tforeach c [get_cells] {",
-                '\t\tforeach line [split [report_property -return_string $c] "\\n"] {',
-                f'\t\t\tputs "TYPE\\t{name}\\t$line"',
-                "\t\t}",
-                "\t\tforeach p [list_property $c] {",
-                f'\t\t\tputs "VALUE\\t{name}\\t$p\\t<[get_property $p $c]>"',
-                "\t\t}",
-                "\t\tforeach p [get_pins -of $c] {",
-                "\t\t\tset f [list [get_property REF_PIN_NAME $p] [get_property DIRECTION $p]]",
-                "\t\t\tlappend f [get_property BUS_NAME $p] [get_property BUS_WIDTH $p]",
-                f'\t\t\tputs "PIN\\t{name}\\t[join $f \\t]"',
-                "\t\t}",
-                "\t}",
-            ]
-        lines += [f'\tputs "ABC_FACTS_ACCEPTED\\t{name}"', "\tclose_design", "}"]
-    script = d / "vivado.tcl"
+    elif read:
+        lines += [
+            "foreach c [get_cells] {",
+            '\tforeach line [split [report_property -return_string $c] "\\n"] {',
+            f'\t\tputs "TYPE\\t{name}\\t$line"',
+            "\t}",
+            "\tforeach p [list_property $c] {",
+            f'\t\tputs "VALUE\\t{name}\\t$p\\t<[get_property $p $c]>"',
+            "\t}",
+            "\tforeach p [get_pins -of $c] {",
+            "\t\tset f [list [get_property REF_PIN_NAME $p] [get_property DIRECTION $p]]",
+            "\t\tlappend f [get_property BUS_NAME $p] [get_property BUS_WIDTH $p]",
+            f'\t\tputs "PIN\\t{name}\\t[join $f \\t]"',
+            "\t}",
+            "}",
+        ]
+    lines.append('puts "ABC_FACTS_ACCEPTED"')
+    script = directory / "vivado.tcl"
     script.write_text("\n".join(lines) + "\n")
-    log = d / "vivado.log"
-    ok, text = selection.check.tools.run(
-        f"{selection.name}-vivado",
+    log = directory / "vivado.log"
+    ok, text = tools.run(
+        f"vivado-{label}",
         ["vivado", "-mode", "batch", "-nojournal", "-log", str(log), "-source", str(script)],
-        d,
+        directory,
     )
     full = log.read_text(errors="replace") if log.is_file() else text
-    by_design = designs_of(full)
     printed = set(text.splitlines())
-    designs = {}
-    for key, name in wrappers.items():
-        accepted = f"ABC_FACTS_ACCEPTED\t{name}" in printed
-        designs[key] = Design(accepted, by_design.get(name, []))
-    rows = vivado_rows(
-        text, list(wrappers.values()), [p.name for p in selection.check.facts.params]
-    )
-    cells = {case: rows[wrappers[case]] for case in reads}
-    if not ok:
-        designs = {
-            k: Design(False, v.lines + [f"ERROR: Vivado did not complete: {first_lines(text)}"])
-            for k, v in designs.items()
-        }
-    return designs, cells, full
+    accepted = ok and "ABC_FACTS_ACCEPTED" in printed
+    refused = "ABC_FACTS_REFUSED" in printed
+    found = designs_of(full).get(name, [])
+    if not accepted and not refused:
+        found = found + [f"ERROR: Vivado did not complete the elaboration: {first_lines(text)}"]
+    return Design(accepted, found, refused), text
 
 
 # ---------------------------------------------------------------------------
@@ -1036,34 +1045,46 @@ def shaped_by(facts: "reader.Facts", name: str) -> set[str]:
     return out
 
 
+@dataclass
+class Prepared:
+    """A case made ready: its directory, the sources its -generate wrote, and its values
+    with `@gen@` resolved, each as a literal's text (for the wrapper) and as a value
+    (for the comparison); a failure where it could not be."""
+
+    case: "reader.Case"
+    directory: Path
+    generated: list[Path]
+    texts: dict[str, str]
+    values: dict[str, Any]
+    failure: str | None = None
+
+
 class Check:
     """The facts of a top held to the tools: run() reads and probes, then compares."""
 
-    def __init__(
-        self,
-        module: str,
-        work: Path,
-        part: str | None,
-        project: Path | None,
-        generated: Sequence[str],
-    ):
+    def __init__(self, module: str, work: Path):
         self.module = module
         self.facts = reader.facts(module)
         #: every pin the facts declare
         self.declared = declared_pins(self.facts)
         self.work = work
-        self.part = part or PART
-        self.project = project
-        self.generated = list(generated)
         self.tools = Tools(work)
         self.faults = Faults()
         self.notes: list[str] = []
-        self.selections: dict[str, Selection] = {}
+        #: the XSim analyses, by view and by the case whose generated files they take
+        self.analyses: dict[tuple[str, str], Analysis] = {}
+        #: each case made ready: its generated sources and its values
+        self.prepared: dict[str, Prepared] = {}
+        #: what the tools read of each case, by view and case
         self.inventories: dict[str, dict[str, Inventory]] = {}
-        self.designs: dict[str, dict[str, Design]] = {}
-        #: the constants the tools list that the facts do not state, by selection
+        #: Vivado's design of each synthesis case
+        self.designs: dict[str, Design] = {}
+        #: the constants the tools list that the facts do not state, by view
         self.listed: dict[str, set[str]] = {}
+        #: the probes run, and the parts the cases were elaborated at
         self.probes = 0
+        self.parts: set[str] = set()
+        self.reference: str | None = None
 
     def note(self, text: str) -> None:
         self.notes.append(f"abc: facts {self.facts.top}: {text}")
@@ -1077,73 +1098,94 @@ class Check:
         p = self.facts.param(name)
         self.faults.add(("param", name), text, p.line if p else None)
 
+    # -- the cases made ready: their files staged, their values resolved
+
+    def prepare(self, case: "reader.Case") -> "Prepared":
+        """A case's directory; its -generate run there, as an .abc's generate runs, with
+        `@python@` this Python, `@src@` the top's directory, `@gen@` and the working
+        directory the case's own, and the case's values in ABC_GENERICS; the *.sv and
+        *.vhdl files it writes; and its values with `@gen@` resolved."""
+        directory = self.work / "cases" / case.name
+        directory.mkdir(parents=True, exist_ok=True)
+        gen = str(directory)
+        texts = {k: t.replace("@gen@", gen) for k, t in case.texts.items()}
+        prepared = Prepared(case, directory, [], texts, {})
+        try:
+            prepared.values = {k: reader.literal(t) for k, t in texts.items()}
+        except ValueError as error:
+            prepared.failure = f"a value with @gen@ resolved is no literal: {error}"
+            return prepared
+        if case.generate:
+            src = str(self.facts.path.parent)
+            command = [
+                w.replace("@python@", sys.executable).replace("@src@", src).replace("@gen@", gen)
+                for w in case.generate
+            ]
+            env = {
+                k: v
+                for k, v in os.environ.items()
+                if k not in ("PYTHON", "PYTHONHOME", "PYTHONPATH")
+            }
+            env["ABC_GENERICS"] = " ".join(f"{k}={t}" for k, t in texts.items())
+            ok, text = self.tools.run(f"generate-{case.name}", command, directory, env)
+            if not ok:
+                prepared.failure = f"its -generate failed: {first_lines(text, 2)}"
+                return prepared
+            prepared.generated = sorted(directory.glob("*.sv")) + sorted(directory.glob("*.vhdl"))
+            self.note(
+                f"case {case.name}: -generate wrote "
+                + (", ".join(p.name for p in prepared.generated) or "no source")
+            )
+        return prepared
+
+    def analysis(self, view: str, case: "reader.Case") -> Analysis:
+        """The XSim analysis a case is read in: its view's, or, where the case's
+        -generate wrote sources, one of its own."""
+        prepared = self.prepared[case.name]
+        key = (view, case.name if prepared.generated else "")
+        if key not in self.analyses:
+            name = view if not key[1] else f"{view}-{case.name}"
+            self.analyses[key] = Analysis(self, view, name, prepared.generated)
+        return self.analyses[key]
+
+    def synthesis_sources(self, case: "reader.Case") -> list[tuple[Path, str]]:
+        "The sources Vivado reads for a case: its generated files, then the synthesis view's."
+        found = reader.sources(self.module, "synthesis")
+        return [(p, _kind(p)) for p in self.prepared[case.name].generated] + [
+            (s.path, s.kind) for s in found if s.kind != "xdc"
+        ]
+
+    def part(self, case: "reader.Case") -> str:
+        return case.part or PART
+
     # -- reading
 
     def run(self) -> None:
         facts = self.facts
+        for c in facts.cases:
+            self.prepared[c.name] = p = self.prepare(c)
+            if p.failure:
+                self.faults.add(("case", c.name), p.failure, c.line)
         groups: dict[str, list[reader.Case]] = {}
         for view in facts.views:
-            for c in facts.cases:
-                if view in c.views:
-                    groups.setdefault(view, []).append(c)
-        self.check_selection()
-        probes_v: dict[tuple, dict[str, dict[str, Any]]] = {}
-        expected_v: dict[tuple, dict[str, tuple[str, str]]] = {}
-        for key, cases in groups.items():
-            sel = Selection(self, key)
-            self.selections[key] = sel
-            failure, invs = sel.read({c.name: c.texts for c in cases})
-            if failure:
-                self.faults.add(("cases",), f"in {sel.name}: {failure}")
-                continue
-            self.inventories[sel.name] = invs
+            groups[view] = [
+                c for c in facts.cases if view in c.views and not self.prepared[c.name].failure
+            ]
+        for view, cases in groups.items():
             for c in cases:
-                for name in invs[c.name].constants:
-                    invs[c.name].constants[name].given = name in c.parameters
-            self.note(
-                f"{len(cases)} cases read by XSim in {sel.name}: {', '.join(c.name for c in cases)}"
-            )
-        # the probes Vivado runs, per synthesis selection, before its session
-        for key, sel in self.selections.items():
-            if sel.view == "synthesis":
-                probes_v[key], expected_v[key] = {}, {}
-        self.plan_vivado_probes(groups, probes_v, expected_v)
-        for key, sel in self.selections.items():
-            if sel.view != "synthesis":
-                continue
-            cases = groups[key]
-            parts = {c.name: c.part for c in cases if c.part}
-            designs, cells, _ = vivado(sel, {c.name: c.texts for c in cases}, probes_v[key], parts)
-            self.designs[sel.name] = designs
-            invs = self.inventories.get(sel.name)
-            for c in cases:
-                d = designs[c.name]
-                if not d.accepted:
-                    lines = [x for x in d.lines if SEVERE.match(x)]
-                    self.faults.add(
-                        ("case", c.name),
-                        f"Vivado's RTL elaboration refused it in {sel.name}: {' | '.join(lines[:2])}",
-                        c.line,
-                    )
+                failure, inv = self.analysis(view, c).read(c.name, self.prepared[c.name].texts)
+                if inv is None:
+                    self.faults.add(("case", c.name), f"in {view}: {failure}", c.line)
                     continue
-                if invs is None:
-                    continue
-                properties, pins = cells[c.name]
-                inv = invs[c.name]
-                inv.vivado_pins = pins
-                for name, (kind, value) in properties.items():
-                    const = inv.constants.setdefault(
-                        name, Constant(name, given=name in c.parameters)
-                    )
-                    const.vivado, const.vivado_type = value, kind
+                for name in inv.constants:
+                    inv.constants[name].given = name in c.parameters
+                self.inventories.setdefault(view, {})[c.name] = inv
+            read = list(self.inventories.get(view, {}))
             self.note(
-                f"{len(cases)} cases read by Vivado's RTL elaboration in {sel.name}: "
-                + ", ".join(
-                    f"{c.name} {'accepted' if designs[c.name].accepted else 'REFUSED'}"
-                    for c in cases
-                )
+                f"{len(read)} of {len(cases)} cases read by XSim in {view}: {', '.join(read)}"
             )
-            self.vivado_probe_results(sel, designs, expected_v[key])
+        if groups.get("synthesis"):
+            self.read_vivado(groups["synthesis"])
         for invs in self.inventories.values():
             for inv in invs.values():
                 for name, const in inv.constants.items():
@@ -1153,31 +1195,70 @@ class Check:
                         if p.dims and const.value is not None:
                             const.value = shaped(const.value, const.ranges[: len(p.dims)])
         self.compare(groups)
+        self.vivado_probes(groups)
         self.xsim_probes(groups)
         self.check_types()
         self.check_messages(groups)
 
-    def check_selection(self) -> None:
-        """The reader's sources of each view equal those abc.tcl's project read."""
-        if self.project is None:
+    def read_vivado(self, cases: Sequence["reader.Case"]) -> None:
+        """Vivado's RTL elaboration of the reference, then of each synthesis case, each a
+        design in a process of its own; each case's cell joins its inventory."""
+        work = self.work / "vivado"
+        reference, own = vivado_design(
+            self.tools, work / "reference", "reference", [], "", f"{REFERENCE}_0", None, PART, False
+        )
+        if not reference.accepted:
+            self.faults.add(
+                ("reference",),
+                f"Vivado's RTL elaboration of a parameterless module failed: {' | '.join(reference.lines[-2:])}",
+            )
             return
-        rows = [line.split("\t") for line in self.project.read_text().splitlines() if line.strip()]
-        generated = {str(Path(g).resolve()) for g in self.generated}
-        project = [(str(Path(r[0]).resolve()), r[1].split() if len(r) > 1 else []) for r in rows]
-        project = [(p, used) for p, used in project if p not in generated]
-        for view in reader.VIEWS:
-            mine = [str(s.path) for s in reader.sources(self.module, view) if s.kind != "xdc"]
-            theirs = [p for p, used in project if view in used]
-            if sorted(mine) != sorted(theirs):
-                diff = sorted(set(mine) ^ set(theirs))
+        self.reference = own
+        stated = [p.name for p in self.facts.params]
+        for c in cases:
+            part = self.part(c)
+            self.parts.add(part)
+            name = f"read_{c.name}"
+            d, text = vivado_design(
+                self.tools,
+                work / name,
+                name,
+                self.synthesis_sources(c),
+                self.facts.top,
+                f"case_{c.name}",
+                self.prepared[c.name].texts,
+                part,
+                True,
+            )
+            self.designs[c.name] = d
+            if not d.accepted:
+                lines = [x for x in d.lines if SEVERE.match(x)]
+                how = "refused it" if d.refused else "did not complete it"
                 self.faults.add(
-                    ("selection", view),
-                    f"the reader selects {len(mine)} sources, abc.tcl's project {len(theirs)}; they differ in {', '.join(Path(p).name for p in diff)}",
+                    ("case", c.name),
+                    f"Vivado's RTL elaboration {how} at {part}: {' | '.join(lines[:2])}",
+                    c.line,
                 )
-            else:
-                self.note(
-                    f"the reader's {view} sources equal abc.tcl's: {', '.join(Path(p).name for p in mine)}"
+                continue
+            inv = self.inventories.get("synthesis", {}).get(c.name)
+            if inv is None:
+                continue
+            properties, pins = vivado_rows(own + text, [f"{WRAPPER}_{name}"], stated)[
+                f"{WRAPPER}_{name}"
+            ]
+            inv.vivado_pins = pins
+            for pname, (kind, value) in properties.items():
+                const = inv.constants.setdefault(
+                    pname, Constant(pname, given=pname in c.parameters)
                 )
+                const.vivado, const.vivado_type = value, kind
+        self.note(
+            f"{len(cases)} cases read by Vivado's RTL elaboration, each in a process of its own: "
+            + ", ".join(
+                f"{c.name} at {self.part(c)} {'accepted' if self.designs[c.name].accepted else 'REFUSED'}"
+                for c in cases
+            )
+        )
 
     # -- comparison of the readings with the facts
 
@@ -1328,7 +1409,8 @@ class Check:
                 self.fault_param(p.name, f"Vivado reads {c.vivado!r}, XSim {c.value!r} in {at}")
         if p.name not in case.parameters:
             return
-        want = case.parameters[p.name]
+        prepared = self.prepared.get(case.name)
+        want = prepared.values[p.name] if prepared else case.parameters[p.name]
         if p.type == "shortreal":
             want = _walk(want, real_bits)
         elif p.type in ("bit", "logic") and not p.dims and isinstance(want, tuple):
@@ -1403,11 +1485,12 @@ class Check:
     # -- probes
 
     def base(self, groups, view: str | None = None) -> tuple[str, "reader.Case"] | None:
-        """The first selection of a view (the first one at all where None) and its first
-        case: what a probe moves one value of."""
+        """The first case read in a view (in the first view at all where None), and the
+        view: what a probe moves one value of."""
         for key, cases in groups.items():
-            if (view is None or key == view) and self.selections[key].name in self.inventories:
-                return key, cases[0]
+            for case in cases:
+                if (view is None or key == view) and case.name in self.inventories.get(key, {}):
+                    return key, case
         return None
 
     def domains(self, p: "reader.Param") -> list[tuple[str, Any, str]]:
@@ -1443,29 +1526,59 @@ class Check:
             )
         return out
 
-    def plan_vivado_probes(self, groups, probes, expected) -> None:
-        """The probes Vivado runs: each domain in the synthesis view, each file a top
-        refuses to miss."""
+    def vivado_probe(
+        self, case: "reader.Case", label: str, parameters: Mapping[str, str]
+    ) -> Design:
+        """A probe elaborated by Vivado, from a case, in a process of its own."""
+        self.probes += 1
+        name = f"probe_{self.probes}_{label}"
+        d, _ = vivado_design(
+            self.tools,
+            self.work / "vivado" / name,
+            name,
+            self.synthesis_sources(case),
+            self.facts.top,
+            "probe",
+            parameters,
+            self.part(case),
+            False,
+        )
+        return d
+
+    def vivado_probes(self, groups) -> None:
+        """The probes Vivado runs, each a design in a process of its own: each domain in
+        the synthesis view, and each file a top refuses to miss."""
         found = self.base(groups, "synthesis")
         if found is None:
             return
-        key, case = found
+        _, case = found
+        texts = self.prepared[case.name].texts
         for p in self.facts.params:
             for view, value, claim in self.domains(p):
-                if view == "synthesis":
-                    label = f"v_{p.name}_{len(probes[key])}"
-                    probes[key][label] = {**case.texts, p.name: reader.render(value)}
-                    expected[key][label] = (
-                        "refused",
-                        f"{p.name}={reader.render(value)} {claim}",
-                        p.name,
+                if view != "synthesis":
+                    continue
+                what = f"{p.name}={reader.render(value)} {claim}"
+                d = self.vivado_probe(case, p.name, {**texts, p.name: reader.render(value)})
+                severe = [x for x in d.lines if SEVERE.match(x)]
+                outcome = (
+                    "ACCEPTED" if d.accepted else "refused: " if d.refused else "NOT COMPLETED: "
+                )
+                self.note(
+                    f"probe {what} in synthesis (Vivado): {outcome}{'' if d.accepted else (severe or [''])[0]}"
+                )
+                if d.accepted:
+                    self.fault_param(p.name, f"{what}, but Vivado's RTL elaboration accepts it")
+                elif not d.refused:
+                    self.fault_param(
+                        p.name, f"{what}: Vivado did not complete the probe: {(severe or [''])[-1]}"
                     )
             if p.missing == "refused":
                 named = next(
                     (
                         c
-                        for c in groups[key]
-                        if isinstance(c.parameters.get(p.name), str) and c.parameters[p.name]
+                        for c in groups["synthesis"]
+                        if isinstance(self.prepared[c.name].values.get(p.name), str)
+                        and self.prepared[c.name].values[p.name]
                     ),
                     None,
                 )
@@ -1475,41 +1588,37 @@ class Check:
                         "stated -missing refused, but no synthesis case names a file, so no probe shows it",
                     )
                     continue
-                missing = "unstaged_" + named.parameters[p.name]
-                label = f"v_{p.name}_missing"
-                probes[key][label] = {**named.texts, p.name: reader.render(missing)}
-                expected[key][label] = ("refused-file", missing, p.name)
+                missing = "unstaged_" + self.prepared[named.name].values[p.name]
+                d = self.vivado_probe(
+                    named,
+                    f"{p.name}_missing",
+                    {**self.prepared[named.name].texts, p.name: reader.render(missing)},
+                )
+                self.refused_file(p.name, missing, d)
 
-    def vivado_probe_results(self, sel: Selection, designs: Mapping[str, Design], expected) -> None:
-        for label, (kind, what, name) in expected.items():
-            d = designs[label]
-            severe = [x for x in d.lines if SEVERE.match(x)]
-            if kind == "refused":
-                self.note(
-                    f"probe {what} in synthesis (Vivado): {'refused: ' + (severe[0] if severe else '') if not d.accepted else 'ACCEPTED'}"
-                )
-                if d.accepted:
-                    self.fault_param(name, f"{what}, but Vivado's RTL elaboration accepts it")
-            else:
-                naming = [
-                    x
-                    for x in d.lines
-                    if ("Synth 8-3302", what) in unopened_in(x)
-                    or ("Synth 8-4445", what) in unopened_in(x)
-                ]
-                self.note(
-                    f"probe {name}={what!r}, no file there, in synthesis (Vivado): {'ACCEPTED' if d.accepted else 'refused'}{': ' + naming[0] if naming else ''}"
-                )
-                if d.accepted:
-                    self.fault_param(
-                        name,
-                        f"stated -missing refused, but {name}={what!r} with no file there is accepted",
-                    )
-                elif not naming:
-                    self.fault_param(
-                        name,
-                        f"{name}={what!r} with no file there is refused, but no message names the file",
-                    )
+    def refused_file(self, name: str, what: str, d: Design) -> None:
+        """The outcome of a probe of a parameter whose top refuses a missing file: the
+        probe names a file nothing staged, and is refused by a message naming it."""
+        naming = [
+            x
+            for x in d.lines
+            if ("Synth 8-3302", what) in unopened_in(x) or ("Synth 8-4445", what) in unopened_in(x)
+        ]
+        outcome = "ACCEPTED" if d.accepted else "refused" if d.refused else "NOT COMPLETED"
+        self.note(
+            f"probe {name}={what!r}, no file there, in synthesis (Vivado): {outcome}{': ' + naming[0] if naming else ''}"
+        )
+        if d.accepted:
+            self.fault_param(
+                name, f"stated -missing refused, but {name}={what!r} with no file there is accepted"
+            )
+        elif not d.refused:
+            self.fault_param(name, f"{name}={what!r}: Vivado did not complete the probe")
+        elif not naming:
+            self.fault_param(
+                name,
+                f"{name}={what!r} with no file there is refused, but no message names the file",
+            )
 
     def xsim_probes(self, groups) -> None:
         """The probes XSim runs: localparams overridden, defaults, parameters given by
@@ -1519,18 +1628,25 @@ class Check:
         if found is None:
             return
         key, case = found
-        sel = self.selections[key]
-        given = dict(case.texts)
+        sel = self.analysis(key, case)
+        given = dict(self.prepared[case.name].texts)
         # every listed constant the facts do not state is a localparam: overriding it is refused
         sources_done: set[tuple] = set()
-        for skey, s in self.selections.items():
+        for view in groups:
+            first_found = self.base(groups, view)
+            if first_found is None:
+                continue
+            first = first_found[1]
+            s = self.analysis(view, first)
             ident = tuple(p for p, _ in s.sources)
-            if ident in sources_done or s.name not in self.inventories:
+            if ident in sources_done:
                 continue
             sources_done.add(ident)
-            first = groups[skey][0]
-            for name in sorted(n for n, sels in self.listed.items() if s.name in sels):
-                ok, _, text = s.elaborate(f"local_{name}", {"probe": {**first.texts, name: "1"}})
+            for name in sorted(n for n, views in self.listed.items() if view in views):
+                self.probes += 1
+                ok, _, text = s.elaborate(
+                    f"local_{name}", {"probe": {**self.prepared[first.name].texts, name: "1"}}
+                )
                 refused = not ok and LOCALPARAM in text
                 self.note(
                     f"probe override of {name} in {s.name} (XSim): {'refused as a localparam' if refused else 'NOT refused as a localparam'}: {first_lines(text)}"
@@ -1544,6 +1660,7 @@ class Check:
         for p in facts.params:
             if p.default:
                 continue
+            self.probes += 1
             ok, _, text = sel.elaborate(
                 f"omit_{p.name}", {"probe": {k: v for k, v in given.items() if k != p.name}}
             )
@@ -1561,6 +1678,7 @@ class Check:
             if not p.default or any(p.name not in c.parameters for c in facts.cases):
                 continue
             left = shaped_by(facts, p.name)
+            self.probes += 1
             ok, _, text = sel.elaborate(
                 f"default_{p.name}", {"probe": {k: v for k, v in given.items() if k not in left}}
             )
@@ -1572,7 +1690,7 @@ class Check:
                     p.name, "stated -default, but omitting it is refused: " + first_lines(text)
                 )
         # given by no case: bound at the value the base case reads, accepted by name
-        inv = self.inventories[sel.name][case.name]
+        inv = self.inventories[key][case.name]
         for p in facts.params:
             if any(p.name in c.parameters for c in facts.cases):
                 continue
@@ -1582,6 +1700,7 @@ class Check:
             value = c.value
             if p.type == "shortreal":
                 value = _walk(c.value, lambda bits: struct.unpack(">f", bytes.fromhex(bits))[0])
+            self.probes += 1
             ok, _, text = sel.elaborate(
                 f"given_{p.name}", {"probe": {**given, p.name: reader.render(value)}}
             )
@@ -1600,10 +1719,11 @@ class Check:
                 if view != "simulation" or sim is None:
                     continue
                 skey, scase = sim
-                s = self.selections[skey]
+                s = self.analysis(skey, scase)
                 self.probes += 1
                 ok, text = s.simulate(
-                    f"domain_{p.name}_{self.probes}", {**scase.texts, p.name: reader.render(value)}
+                    f"domain_{p.name}_{self.probes}",
+                    {**self.prepared[scase.name].texts, p.name: reader.render(value)},
                 )
                 what = f"{p.name}={reader.render(value)} {claim}"
                 self.note(
@@ -1617,8 +1737,12 @@ class Check:
             if not p.tied:
                 continue
             skey, scase = tie
-            s = self.selections[skey]
-            ok, text = s.simulate(f"tie_{p.name}", {**scase.texts, p.name: reader.render(p.alone)})
+            s = self.analysis(skey, scase)
+            self.probes += 1
+            ok, text = s.simulate(
+                f"tie_{p.name}",
+                {**self.prepared[scase.name].texts, p.name: reader.render(p.alone)},
+            )
             what = f"{p.name}={reader.render(p.alone)} alone, tied to {' '.join(p.tied)}"
             self.note(
                 f"probe {what} in {s.name} (XSim): {'ACCEPTED' if ok else 'refused: ' + first_lines(text)}"
@@ -1638,56 +1762,52 @@ class Check:
         shown: set[int] = set()
         witnessed: dict[str, list[str]] = {}
         unrefused: dict[tuple[str, str], list[str]] = {}
-        for key, cases in groups.items():
-            sel = self.selections[key]
-            designs = self.designs.get(sel.name)
-            if designs is None:
+        for c in groups.get("synthesis", []):
+            d = self.designs.get(c.name)
+            if d is None:
                 continue
-            for c in cases:
-                d = designs[c.name]
-                values = {}
-                inv = self.inventories.get(sel.name, {}).get(c.name)
-                if inv is not None:
-                    values = {n: k.value for n, k in inv.constants.items()}
-                values.update(c.parameters)
-                for line in d.lines:
-                    if f"[{MISMATCH}]" in line:
-                        self.classify_mismatch(line, c, sel, shown)
-                        continue
-                    opened = unopened_in(line)
-                    if opened:
-                        for message, file in opened:
-                            by = [
-                                p
-                                for p in facts.params
-                                if p.opens
-                                and isinstance(values.get(p.name), str)
-                                and values[p.name]
-                                and file is not None
-                                and (
-                                    file == values[p.name]
-                                    if p.opens == "file"
-                                    else file.startswith(values[p.name])
-                                )
-                            ]
-                            if not by:
-                                self.faults.add(
-                                    ("file", file or "?"),
-                                    f"[{message}] in case {c.name} ({sel.name}): no parameter stated -opens names it there",
-                                )
-                            for p in by:
-                                if p.missing == "refused":
-                                    unrefused.setdefault((p.name, c.name), []).append(file)
-                                else:
-                                    witnessed.setdefault(p.name, []).append(f"{c.name} ({file})")
-                        continue
-                    hit = SEVERE.match(line)
-                    if hit and d.accepted:
-                        self.faults.add(
-                            ("case", c.name),
-                            f"a message of {hit.group(1).lower()} severity in {sel.name}: {line.strip()}",
-                            c.line,
+            values = {}
+            inv = self.inventories.get("synthesis", {}).get(c.name)
+            if inv is not None:
+                values = {n: k.value for n, k in inv.constants.items()}
+            prepared = self.prepared.get(c.name)
+            values.update(prepared.values if prepared else c.parameters)
+            for line in d.lines:
+                if f"[{MISMATCH}]" in line:
+                    self.classify_mismatch(line, c, shown)
+                    continue
+                opened = unopened_in(line)
+                for message, file in opened:
+                    by = [
+                        p
+                        for p in facts.params
+                        if p.opens
+                        and isinstance(values.get(p.name), str)
+                        and values[p.name]
+                        and file is not None
+                        and (
+                            file == values[p.name]
+                            if p.opens == "file"
+                            else file.startswith(values[p.name])
                         )
+                    ]
+                    if not by:
+                        self.faults.add(
+                            ("file", file or "?"),
+                            f"[{message}] in case {c.name}: no parameter stated -opens names it there",
+                        )
+                    for p in by:
+                        if p.missing == "refused":
+                            unrefused.setdefault((p.name, c.name), []).append(file)
+                        else:
+                            witnessed.setdefault(p.name, []).append(f"{c.name} ({file})")
+                hit = SEVERE.match(line)
+                if hit and not opened and d.accepted:
+                    self.faults.add(
+                        ("case", c.name),
+                        f"a message of {hit.group(1).lower()} severity in synthesis: {line.strip()}",
+                        c.line,
+                    )
         for (name, case), files in unrefused.items():
             self.fault_param(
                 name,
@@ -1714,9 +1834,7 @@ class Check:
             else:
                 self.note(f"mismatch {m.module}.{m.port} shown at its sites, as stated")
 
-    def classify_mismatch(
-        self, line: str, case: "reader.Case", sel: Selection, shown: set[int]
-    ) -> None:
+    def classify_mismatch(self, line: str, case: "reader.Case", shown: set[int]) -> None:
         hit = re.search(
             r"port connection '([^']+)' does not match port width \([^)]*\) of module '([^']+)'",
             line,
@@ -1726,7 +1844,7 @@ class Check:
         if module == self.facts.top:
             self.faults.add(
                 ("case", case.name),
-                f"a width mismatch at its binding to the top in {sel.name}: {line.strip()}",
+                f"a width mismatch at its binding to the top in synthesis: {line.strip()}",
                 case.line,
             )
             return
@@ -1744,7 +1862,7 @@ class Check:
                 return
         self.faults.add(
             ("mismatch", module, port),
-            f"a width mismatch no mismatch states, in case {case.name} ({sel.name}): {line.strip()}",
+            f"a width mismatch no mismatch states, in case {case.name}: {line.strip()}",
         )
 
     # -- the report
@@ -1792,35 +1910,28 @@ class Check:
 
 def main(argv: list[str]) -> int:
     usage = __doc__.split("Usage: ")[1]
-    if len(argv) < 3 or argv[0] != "check":
+    if len(argv) != 3 or argv[0] != "check":
         print(usage, file=sys.stderr)
         return 2
-    module, work, rest = argv[1], Path(argv[2]).resolve(), argv[3:]
-    part, project, generated = None, None, []
-    while rest:
-        if len(rest) < 2 or rest[0] not in ("--part", "--project", "--generated"):
-            print(usage, file=sys.stderr)
-            return 2
-        if rest[0] == "--part":
-            part = rest[1]
-        elif rest[0] == "--project":
-            project = Path(rest[1])
-        else:
-            generated.append(rest[1])
-        rest = rest[2:]
+    module, work = argv[1], Path(argv[2]).resolve()
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
     try:
-        check = Check(module, work, part, project, generated)
-        check.run()
+        check = Check(module, work)
     except (ValueError, OSError) as error:
         print(f"Error: facts of {module}: {error}")
         return 0
-    for line in check.finish():
+    check.run()
+    report = check.finish()
+    top = check.facts.top
+    if check.tools.incomplete:
+        print(f"abc: facts {top}: the check did not complete: {'; '.join(check.tools.incomplete)}")
+        return 1
+    for line in report:
         print(line)
     errors = len(check.faults.found)
-    print(f"abc: facts {check.facts.top}: {errors} fact{'s' if errors != 1 else ''} contradicted")
+    print(f"abc: facts {top}: {errors} fact{'s' if errors != 1 else ''} contradicted")
     return 0
 
 

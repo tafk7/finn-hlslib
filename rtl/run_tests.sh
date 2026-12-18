@@ -59,6 +59,15 @@ function run_test {
 	if [ "$KEEP_LOG" -gt 0 ]; then log=(-log "${1}_$mode.log"); fi
 	mkdir -p "$bld/$(dirname "$1")"
 
+	if [ "$mode" = facts ]; then
+		# Each tool runs in a process of its own, its transcript in the check's work
+		# directory <group>/<top>.facts; only the facts the tools contradict reach
+		# this output
+		(cd "$bld" && "$ABC_PYTHON" "$src/abc_facts.py" check "$1" "$1.facts") 2>&1 \
+			| exit "$(grep -icE '^(Error|Fatal): ')"
+		exit $((PIPESTATUS[0] + PIPESTATUS[1]))
+	fi
+
 	# Use "^Error: " and "^Fatal: " lines to determine the error count if Vivado
 	# exits successfully
 	(cd "$bld" && vivado "${log[@]}" -nojournal -mode batch -source "$src/abc.tcl" -tclargs "$1:$mode") 2>&1 \

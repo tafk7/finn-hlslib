@@ -9,7 +9,9 @@ comparison of readings with a facts file, one Error line per contradicted fact.
 Usage: python3 rtl/abc_facts_test.py [-v]
 """
 
+import contextlib
 import importlib.util
+import io
 import tempfile
 import textwrap
 import unittest
@@ -294,7 +296,7 @@ class Compare(unittest.TestCase):
 
     def check(self, facts: str, **change) -> list[str]:
         with Tree(facts) as root:
-            check = abc_facts.Check("g/top", root / "work", None, None, [])
+            check = abc_facts.Check("g/top", root / "work")
             groups = {}
             for view in ("synthesis", "simulation"):
                 cases = list(check.facts.cases)
@@ -444,7 +446,7 @@ class Compare(unittest.TestCase):
 
     def test_vivado_against_xsim(self):
         with Tree(FACTS) as root:
-            check = abc_facts.Check("g/top", root / "work", None, None, [])
+            check = abc_facts.Check("g/top", root / "work")
             inv = inventory("base", "synthesis")
             inv.constants["W"].vivado = "32'b00000000000000000000000000001001"
             check.inventories = {"synthesis": {"base": inv}}
@@ -458,21 +460,21 @@ class Probes(unittest.TestCase):
     def test_shortreal_array_given_by_no_case(self):
         # bound by name at the value the base case reads, element by element
         with Tree(FACTS + "param\tK\tshortreal\t-dims {2}\t-default\n") as root:
-            check = abc_facts.Check("g/top", root / "work", None, None, [])
+            check = abc_facts.Check("g/top", root / "work")
             case = check.facts.cases[0]
+            check.prepared["base"] = check.prepare(case)
             inv = inventory("base", "simulation")
             inv.constants["K"] = abc_facts.Constant(
                 "K", "1.0,2.0", ((0, 1),), value=("3f800000", "40000000")
             )
             check.inventories = {"simulation": {"base": inv}}
-            check.selections = {"simulation": abc_facts.Selection(check, "simulation")}
             bound = {}
 
             def elaborate(label, instances, body=(), debug="off"):
                 bound[label] = instances["probe"]
                 return True, "", ""
 
-            with mock.patch.object(abc_facts.Selection, "elaborate", side_effect=elaborate):
+            with mock.patch.object(abc_facts.Analysis, "elaborate", side_effect=elaborate):
                 try:
                     check.xsim_probes({"simulation": [case]})
                 except TypeError as error:
@@ -480,36 +482,89 @@ class Probes(unittest.TestCase):
             self.assertEqual(bound["given_K"]["K"], "'{1.0, 2.0}")
 
     def test_vivado_acceptance_by_whole_line(self):
-        # a refused case whose name begins another's, which Vivado accepted
+        # each design is a process of its own, accepted by a line of its own alone
         with Tree(FACTS) as root:
-            check = abc_facts.Check("g/top", root / "work", None, None, [])
-            sel = abc_facts.Selection(check, "synthesis")
-            printed = (
-                "ABC_FACTS_REFUSED\tabc_facts_vivado_gauge\n"
-                "ABC_FACTS_ACCEPTED\tabc_facts_vivado_gauge_log\n"
-            )
-            with mock.patch.object(check.tools, "run", return_value=(True, printed)):
-                designs, _, _ = abc_facts.vivado(
-                    sel, {"gauge": {"W": "8"}, "gauge_log": {"W": "9"}}, {}, {}
-                )
-            self.assertEqual(
-                {k: d.accepted for k, d in designs.items()}, {"gauge": False, "gauge_log": True}
-            )
+            check = abc_facts.Check("g/top", root / "work")
+            for printed, outcome in [
+                ("ABC_FACTS_ACCEPTED\n", (True, False)),
+                ("ABC_FACTS_REFUSED\n", (False, True)),
+                ("ABC_FACTS_ACCEPTED_LATER\nABC_FACTS_REFUSED_TOO\n", (False, False)),
+            ]:
+                with mock.patch.object(check.tools, "run", return_value=(True, printed)):
+                    d, _ = abc_facts.vivado_design(
+                        check.tools, root / "v", "x", [], "top", "probe", {"W": "8"}, "p", False
+                    )
+                self.assertEqual((d.accepted, d.refused), outcome, printed)
+            self.assertIn("ERROR: Vivado did not complete", d.lines[-1])
 
     def test_refused_file_named_by_readmem(self):
         # Vivado refuses a missing $readmem image with Synth 8-4445, naming the file
         with Tree(
             'param\tF\tstring\t-default\t-opens file\t-missing refused\ncase\tbase\t{F {"a.dat"}}\n'
         ) as root:
-            check = abc_facts.Check("g/top", root / "work", None, None, [])
+            check = abc_facts.Check("g/top", root / "work")
             line = (
                 "ERROR: [Synth 8-4445] could not open $readmem data file 'unstaged_a.dat';"
                 " please make sure the file is added to project and has read permission"
             )
-            designs = {"v_F_missing": abc_facts.Design(False, [line])}
-            expected = {"v_F_missing": ("refused-file", "unstaged_a.dat", "F")}
-            check.vivado_probe_results(None, designs, expected)
+            check.refused_file("F", "unstaged_a.dat", abc_facts.Design(False, [line], True))
             self.assertEqual(check.faults.report(check.facts), [])
+            check.refused_file("F", "unstaged_a.dat", abc_facts.Design(False, [line], False))
+            self.assertIn("Vivado did not complete the probe", check.faults.report(check.facts)[0])
+
+    def test_generate(self):
+        # a case's -generate runs in the case's directory, its values in ABC_GENERICS;
+        # the sources it writes join the case's, and @gen@ names its directory
+        writer = (
+            "import os, pathlib; g = os.environ['ABC_GENERICS'];"
+            " pathlib.Path('pkg.sv').write_text('// ' + g + chr(10));"
+            " pathlib.Path('data.dat').write_text('0')"
+        )
+        with Tree(
+            FACTS.replace(
+                "case\tbase\t{W {8}}",
+                f'param\tF\tuntyped\t-default\ncase\tbase\t{{W {{8}} F {{"@gen@/data.dat"}}}}'
+                f" -generate {{@python@ -c {{{writer}}}}}",
+            )
+        ) as root:
+            check = abc_facts.Check("g/top", root / "work")
+            p = check.prepared["base"] = check.prepare(check.facts.cases[0])
+            gen = root / "work" / "cases" / "base"
+            self.assertIsNone(p.failure)
+            self.assertEqual(p.generated, [gen / "pkg.sv"])
+            self.assertEqual(p.texts["F"], f'"{gen}/data.dat"')
+            self.assertEqual(p.values["F"], f"{gen}/data.dat")
+            self.assertEqual((gen / "pkg.sv").read_text(), f'// W=8 F="{gen}/data.dat"\n')
+            self.assertEqual(
+                check.synthesis_sources(check.facts.cases[0])[0], (gen / "pkg.sv", "sv")
+            )
+
+    def test_generate_fails(self):
+        with Tree(
+            FACTS.replace(
+                "case\tbase\t{W {8}}",
+                "case\tbase\t{W {8}} -generate {@python@ -c {raise SystemExit(3)}}",
+            )
+        ) as root:
+            check = abc_facts.Check("g/top", root / "work")
+            p = check.prepare(check.facts.cases[0])
+            self.assertIn("its -generate failed", p.failure)
+
+    def test_incomplete(self):
+        # a tool that cannot be started leaves the check incomplete: no Error line, and
+        # an exit status that is not 0
+        with Tree(FACTS) as root:
+            out = io.StringIO()
+            with (
+                mock.patch.object(
+                    abc_facts.subprocess, "run", side_effect=FileNotFoundError("xvlog")
+                ),
+                contextlib.redirect_stdout(out),
+            ):
+                status = abc_facts.main(["check", "g/top", str(root / "work")])
+        self.assertEqual(status, 1)
+        self.assertNotRegex(out.getvalue(), r"(?mi)^(error|fatal): ")
+        self.assertIn("abc: facts top: the check did not complete: ", out.getvalue())
 
     def test_outside(self):
         p = reader.Param
@@ -528,7 +583,7 @@ class Probes(unittest.TestCase):
             case\tbase\t{D {4}}
             """
         ) as root:
-            check = abc_facts.Check("g/top", root / "work", None, None, [])
+            check = abc_facts.Check("g/top", root / "work")
             got = {p.name: check.domains(p) for p in check.facts.params}
         self.assertEqual([v for _, v, _ in got["R"]], ["ab_", "ab_"])
         self.assertEqual(
