@@ -208,6 +208,27 @@ returns the packaged IPs of a module and its imports as (directory, VLNV). A sou
 are Vivado's, naming the file and line.
 `python3 rtl/abc_reader_test.py` tests the reader, without Vivado.
 
+#### Facts of a canonical top
+
+A canonical top that tools instantiate states, in `<top>.facts` beside its `.abc`, what an
+instantiator relies on and the HDL states only to a tool: each parameter it may bind, the pins
+the canonical convention does not fix, the cases at which the tools elaborate it, and the width
+mismatches inside it that are intended. The file has the `.abc` command syntax (words, braces for
+lists, `#` comments); its values are SystemVerilog literals (`16`, `8'hff`, `1.5`, `"block"`,
+`'{1, 2}`), a string braced where it stands alone (`-alone {"x"}`). Builds do not read it.
+
+| Command | States |
+|---------|--------|
+| `param <NAME> <type> [<options>]` | A parameter an instantiator may bind (a localparam is not stated), of type `{int unsigned}`, `int`, `bit`, `logic`, `shortreal`, `string` or `untyped` (declared without one). `-packed {<extent> ...}`, `-dims {<extent> ...}`: a vector's packed and an array's unpacked extents, each a number, a parameter or an expression the tools evaluate. `-default`: the top gives it a default. `-values {<v> ...}`, `-min <n>`, `-max <n>`: the values it accepts, where fewer than its type holds; `-synthesis {<v> ...}`: those synthesis accepts, where fewer still (a simulation-only value). `-tied {<NAME> ...} -alone <v>`: the top's own check ties it to those parameters and refuses it moved alone to `<v>`. `-opens file\|prefix -missing ignored\|refused`: the value is the name, or the beginning of the names, of files the top opens when elaborated, and the top elaborates without a missing one or refuses it. |
+| `pin <name> in\|out [-clock <pin>] [-tie <v>]` | A pin outside the canonical names (a side-band signal), the clock it is synchronous to and, for an input, the value an unused one is tied to |
+| `stream <prefix> receiver\|transmitter [-clock <pin>]` | An AXI stream outside the canonical names: pins `<prefix>_tdata`, `_tvalid`, `_tready`, with `_tlast`, `_tkeep` |
+| `case <name> {NAME=v ...} [<options>]` | Values at which the tools elaborate the top, every parameter without a default among them. `-from <case>` starts from an earlier case's values, views, variants and part; `-omit {<NAME> ...}` drops values. `-views {synthesis simulation}` (both by default), `-variants {<name> ...}`, `-part <part>`, and `-widths {<pin>=<bits> ...}`, pin widths the case expects |
+| `mismatch <module> <port> {<file>:<line> ...} <reason>` | A connection inside the top to `<module>`'s `<port>` whose ends differ in width, at those sites, intended for the reason given |
+
+`abc_reader.facts("<group>/<top>")` returns them. The reader refuses a build directive in a
+facts file, a facts directive in an `.abc`, and a facts file that contradicts itself (a case
+outside a stated domain, or without a parameter that has no default).
+
 ### HLS: the HBC flow
 
 `hls/run_tests.sh` discovers the `.hbc` files and runs their tests in parallel (up to

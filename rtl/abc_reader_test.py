@@ -15,6 +15,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
 from xml.etree import ElementTree
 
@@ -302,6 +303,189 @@ class Opens(Case):
     def test_unknown_placement_refused(self):
         files = {"g/m.abc": "read_sv a.sv\nopens nearby a.sv\n", "g/a.sv": ""}
         self.assertRefused(files, "g/m", "{root}/g/m.abc:2: opens takes beside or listed")
+
+
+class Facts(unittest.TestCase):
+    """`<top>.facts`: the parameters, pins, cases and mismatches of a canonical top."""
+
+    TOP: ClassVar[dict[str, str]] = {"g/top.abc": "read_sv top.sv\n"}
+
+    def read(self, text: str) -> "abc_reader.Facts":
+        with Tree({**self.TOP, "g/top.facts": text}):
+            return abc_reader.facts("g/top")
+
+    def assertRefused(self, text: str, message: str) -> None:
+        """Reading a facts file of `text` raises a ValueError whose message starts with
+        `message`, `{path}` replaced by the file's path."""
+        with (
+            Tree({**self.TOP, "g/top.facts": text}) as root,
+            self.assertRaises(ValueError) as caught,
+        ):
+            abc_reader.facts("g/top")
+        expected = message.format(path=root / "g/top.facts")
+        self.assertTrue(str(caught.exception).startswith(expected), str(caught.exception))
+
+    def test_every_facts_file_reads(self):
+        for p in sorted(HERE.glob("**/*.facts")):
+            with self.subTest(top=str(p.relative_to(HERE))):
+                found = abc_reader.facts(str(p.relative_to(HERE).with_suffix("")))
+                self.assertTrue(found.cases)
+
+    def test_statements(self):
+        f = self.read(
+            """\
+            # a top
+            param\tW\t{int unsigned}\t-min 1 -max 64
+            param\tD\tlogic\t-packed {W} -dims {N 2*N} -default
+            param\tN\t{int unsigned}\t-default -tied {W} -alone 3
+            param\tS\tuntyped\t-default -values {"a" "b c"} -synthesis {"a"}
+            param\tF\tstring\t-default -opens prefix -missing ignored
+            pin\tcount\tout\t-clock ap_clk
+            pin\tgo\tin\t-tie 0
+            stream\ts_params\treceiver
+            case\tbase\t{W=8 S="a" D='{'{1, 2}, '{3, 4}}}\t-widths {count=4}
+            case\tnarrow\t{W=4 S="b c"}\t-from base -omit {D} -views {simulation} -part xc7z020clg400-1
+            mismatch\tm\tp\t{top.sv:10 top.sv:12}\t{truncated by design}
+            """
+        )
+        self.assertEqual(f.top, "top")
+        self.assertEqual([p.name for p in f.params], ["W", "D", "N", "S", "F"])
+        w, d, n, s, fp = f.params
+        self.assertEqual(
+            (w.type, w.minimum, w.maximum, w.default, w.line), ("int unsigned", 1, 64, False, 2)
+        )
+        self.assertEqual((d.packed, d.dims, d.default), (("W",), ("N", "2*N"), True))
+        self.assertEqual((n.tied, n.alone), (("W",), 3))
+        self.assertEqual((s.type, s.values, s.synthesis), ("untyped", ("a", "b c"), ("a",)))
+        self.assertEqual((fp.opens, fp.missing), ("prefix", "ignored"))
+        self.assertEqual(
+            f.pins,
+            (abc_reader.Pin("count", "out", 7, "ap_clk"), abc_reader.Pin("go", "in", 8, None, 0)),
+        )
+        self.assertEqual(f.streams, (abc_reader.Stream("s_params", "receiver", 9),))
+        base, narrow = f.cases
+        self.assertEqual(base.parameters, {"W": 8, "S": "a", "D": ((1, 2), (3, 4))})
+        self.assertEqual(
+            (base.views, base.widths, base.part), (("synthesis", "simulation"), {"count": 4}, None)
+        )
+        self.assertEqual(narrow.parameters, {"W": 4, "S": "b c"})
+        self.assertEqual(
+            (narrow.views, narrow.widths, narrow.part), (("simulation",), {}, "xc7z020clg400-1")
+        )
+        self.assertEqual(f.views, ("synthesis", "simulation"))
+        (m,) = f.mismatches
+        self.assertEqual(
+            (m.module, m.port, m.sites, m.reason),
+            ("m", "p", (("top.sv", 10), ("top.sv", 12)), "truncated by design"),
+        )
+
+    def test_literals(self):
+        for text, value in [
+            ("0", 0),
+            ("-17", -17),
+            ("8'hff", 255),
+            ("'b101", 5),
+            ("4'd9", 9),
+            ("1.5", 1.5),
+            ("-2e3", -2000.0),
+            ('"block"', "block"),
+            ('" "', " "),
+            ('""', ""),
+            (r'"a\"b"', 'a"b'),
+            ("'{1, 2, 3}", (1, 2, 3)),
+            ("'{'{1,2},'{3,4}}", ((1, 2), (3, 4))),
+            ("""'{"a", "b,c"}""", ("a", "b,c")),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(abc_reader.literal(text), value)
+        for value in (0, -3, 1.5, "x", 'a"b', (1, (2, 3)), ("a", "b")):
+            with self.subTest(value=value):
+                self.assertEqual(abc_reader.literal(abc_reader.render(value)), value)
+        for text in ("block", "1.", "'{1,", "0x10"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                abc_reader.literal(text)
+
+    def test_no_facts_file(self):
+        with Tree(self.TOP), self.assertRaises(FileNotFoundError):
+            abc_reader.facts("g/top")
+
+    def test_refusals_name_file_and_line(self):
+        case = "case\tbase\t{W=8}\n"
+        for text, message in [
+            ("\nimport x\n", "{path}:2: import is a directive of an .abc file"),
+            ("read_sv x.sv\n", "{path}:1: read_sv is a directive of an .abc file"),
+            ("parameter W int\n", "{path}:1: unknown facts directive parameter"),
+            ("param W integer\n", "{path}:1: param W: type integer is none of"),
+            (
+                "param W int -packed {4}\n",
+                "{path}:1: param W: -packed is for a bit or logic vector",
+            ),
+            ("param W string -min 1\n", "{path}:1: param W: -min and -max bound an integral type"),
+            (
+                "param W {int unsigned} -values {-1}\n",
+                "{path}:1: param W: -1 is no value of int unsigned",
+            ),
+            (
+                "param W int -values {1 2} -synthesis {3}\n",
+                "{path}:1: param W: -synthesis names values",
+            ),
+            ("param W int -tied {V}\n", "{path}:1: param W: -tied and -alone go together"),
+            ("param W string -opens file\n", "{path}:1: param W: -opens and -missing go together"),
+            (
+                "param W int -opens file -missing ignored\n",
+                "{path}:1: param W: a parameter that names",
+            ),
+            ("param W int -default -sometimes\n", "{path}:1: unknown option -sometimes"),
+            ("param W int\nparam W int\n", "{path}:2: param W stated twice"),
+            ("param W bit -packed {V}\n" + case, "{path}:1: param W: extent V names no stated"),
+            ("param W int -tied {V} -alone 1\n" + case, "{path}:1: param W: -tied names other"),
+            ("param W int\n", "{path}: no case"),
+            (
+                "param W int\ncase base {W=8} -from x\n",
+                "{path}:2: case base: -from x, no case before",
+            ),
+            ("param W int\ncase base {W=8} -omit {V}\n", "{path}:2: case base: -omit V, which"),
+            ("param W int\ncase base {V=8}\n", "{path}:2: case base: V is no stated parameter"),
+            ("param W int\ncase base {W=8 X}\n", "{path}:2: case base: X is no NAME=value"),
+            ("param W int\ncase base {W=1.5}\n", "{path}:2: case base: W=1.5 is no value of int"),
+            ("param W int -max 4\ncase base {W=8}\n", "{path}:2: case base: W=8 lies outside"),
+            (
+                "param W bit -synthesis {0}\ncase base {W=1}\n",
+                "{path}:2: case base: W=1 lies outside",
+            ),
+            (
+                "param W int\nparam V int\ncase base {W=1}\n",
+                "{path}:3: case base: omits V, which has no default",
+            ),
+            (
+                "param W int\ncase base {W=1} -views {hardware}\n",
+                "{path}:2: case base: -views among",
+            ),
+            (
+                "param W int\ncase base {W=1} -widths {count=0}\n",
+                "{path}:2: case base: count=0 is no pin=bits",
+            ),
+            ("pin go out -tie 0\n", "{path}:1: pin go: -tie is an input's"),
+            ("pin go sideways\n", "{path}:1: pin takes a name, in or out"),
+            ("stream s_x source\n", "{path}:1: stream takes a prefix"),
+            ("mismatch m p {top.sv} {why}\n", "{path}:1: mismatch: top.sv is no file:line"),
+            ("mismatch m p {top.sv:1}\n", "{path}:1: mismatch takes a module, a port"),
+        ]:
+            with self.subTest(text=text):
+                self.assertRefused(text, message)
+
+    def test_facts_directive_in_an_abc_refused(self):
+        with (
+            Tree({"g/m.abc": "read_sv m.sv\nparam W int\n"}) as root,
+            self.assertRaises(ValueError) as caught,
+        ):
+            abc_reader.sources("g/m")
+        self.assertTrue(
+            str(caught.exception).startswith(
+                f"{root}/g/m.abc:2: param is a directive of a .facts file"
+            ),
+            str(caught.exception),
+        )
 
 
 if __name__ == "__main__":

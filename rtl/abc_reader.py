@@ -30,11 +30,19 @@ instantiates the VLNV.
 files by name: the tool finds a bare name beside the source (VHDL file I/O) or
 among the synthesis sources (listed, Verilog `$readmem`).
 
+`facts()` reads the facts of a canonical top, `<top>.facts` beside its .abc in the
+same command syntax: the parameters an instantiator may bind (`param`), the pins the
+canonical convention does not fix (`pin`, `stream`), the cases at which the tools
+elaborate the top (`case`) and the width mismatches inside it that are intended
+(`mismatch`). Values are SystemVerilog literals (`literal()`, `render()`). Builds do
+not read them; `./run_tests.sh facts <group>/<top>` holds them to the tools.
+
 Usage: abc_reader.py files [--view synthesis|simulation] <group>/<module>
        (prints the sources, one per line; all of them without --view)
 """
 
 import os
+import re
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -51,6 +59,17 @@ _TEST_DIRECTIVES = {
     "generate",
     "sim_option",
     "require_result",
+}
+
+_ABC_DIRECTIVES = _TEST_DIRECTIVES | {
+    "import",
+    "read_sv",
+    "read_vhdl",
+    "read_xdc",
+    "view",
+    "opens",
+    "component",
+    "config",
 }
 
 
@@ -247,6 +266,8 @@ def _read(abc: Path, closure: _Closure, top: bool) -> None:
         elif cmd == "config":
             if frame.top:
                 closure.configs[args[0]] = args[1]  # the testbench generics
+        elif cmd in _FACTS_DIRECTIVES:
+            raise ValueError(f"{where}: {cmd} is a directive of a .facts file, not of an .abc")
         elif cmd not in _TEST_DIRECTIVES:
             raise ValueError(f"{where}: unknown directive {cmd}")
 
@@ -276,6 +297,441 @@ def components(module: str) -> list[tuple[Path, str]]:
 def configs(module: str) -> dict[str, str]:
     """The named test configurations of `module` and their testbench generics."""
     return _closure(module).configs
+
+
+# Facts: the checked tables of a canonical top, `<top>.facts` beside its .abc
+
+#: the types a top's parameter is declared with (`untyped`: declared without one)
+TYPES = ("int unsigned", "int", "bit", "logic", "shortreal", "string", "untyped")
+_INTEGRAL = ("int unsigned", "int", "bit", "logic")
+#: the range of each integral type of fixed width
+_RANGES = {"int unsigned": (0, 2**32 - 1), "int": (-(2**31), 2**31 - 1)}
+_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
+_FACTS_DIRECTIVES = {"param", "pin", "stream", "case", "mismatch"}
+
+#: a parameter's value: an integer, a real, a string, or an array of values
+Value = int | float | str | tuple
+
+
+@dataclass(frozen=True)
+class Param:
+    """A parameter of a top that an instantiator may bind (`param`): its type, the
+    packed (`bit`, `logic`) and unpacked extents of an array, whether the top gives
+    it a default, and the values the top accepts where fewer than its type holds:
+    `values`, a fixed domain; `minimum`, `maximum`, bounds; `synthesis`, the values
+    synthesis accepts where they are fewer. `tied` names the parameters the top ties
+    it to by its own check, which refuses it moved to `alone`. A parameter naming
+    files the top opens says how (`opens`: `file`, the name, or `prefix`, the
+    beginning of the names) and what the top does where one is missing (`missing`:
+    `ignored` or `refused`)."""
+
+    name: str
+    type: str
+    line: int
+    packed: tuple[str, ...] = ()
+    dims: tuple[str, ...] = ()
+    default: bool = False
+    values: tuple[Value, ...] = ()
+    minimum: int | None = None
+    maximum: int | None = None
+    synthesis: tuple[Value, ...] = ()
+    tied: tuple[str, ...] = ()
+    alone: Value | None = None
+    opens: str | None = None
+    missing: str | None = None
+
+
+@dataclass(frozen=True)
+class Pin:
+    """A pin the canonical convention does not fix (`pin`): its direction, the clock
+    it is synchronous to, and the value an instantiator ties an unused input to."""
+
+    name: str
+    direction: str
+    line: int
+    clock: str | None = None
+    tie: int | None = None
+
+
+@dataclass(frozen=True)
+class Stream:
+    """An AXI stream outside the canonical names (`stream`): its pins are
+    `<prefix>_tdata`, `_tvalid`, `_tready`, with `_tlast`, `_tkeep`."""
+
+    prefix: str
+    role: str
+    line: int
+    clock: str | None = None
+
+
+@dataclass(frozen=True)
+class Case:
+    """Values at which the check elaborates the top (`case`), in its views, at a
+    part, with the widths it expects of pins."""
+
+    name: str
+    parameters: dict[str, Value]
+    line: int
+    views: tuple[str, ...] = VIEWS
+    part: str | None = None
+    widths: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Mismatch:
+    """A connection inside the top whose two ends differ in width (`mismatch`): the
+    instantiated module, its port, the sites (file, line) and why it is intended."""
+
+    module: str
+    port: str
+    sites: tuple[tuple[str, int], ...]
+    reason: str
+    line: int
+
+
+@dataclass(frozen=True)
+class Facts:
+    """The facts file of a canonical top."""
+
+    top: str
+    path: Path
+    params: tuple[Param, ...]
+    pins: tuple[Pin, ...]
+    streams: tuple[Stream, ...]
+    cases: tuple[Case, ...]
+    mismatches: tuple[Mismatch, ...]
+
+    def param(self, name: str) -> Param | None:
+        return next((p for p in self.params if p.name == name), None)
+
+    @property
+    def views(self) -> tuple[str, ...]:
+        """The views the cases are taken in."""
+        return tuple(v for v in VIEWS if any(v in c.views for c in self.cases))
+
+
+def _items(text: str) -> list[str]:
+    """A list's items: separated by blanks outside a string literal and outside
+    braces, so that `'{1, 2}` and `"a b"` stay whole."""
+    items: list[str] = []
+    depth, quoted, start = 0, False, None
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if quoted:
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                quoted = False
+        elif c == '"':
+            quoted = True
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        elif c in " \t\n" and depth == 0:
+            if start is not None:
+                items.append(text[start:i])
+                start = None
+            i += 1
+            continue
+        if start is None:
+            start = i
+        i += 1
+    if quoted or depth:
+        raise ValueError(f"unbalanced list: {text}")
+    if start is not None:
+        items.append(text[start:])
+    return items
+
+
+_BASED = re.compile(r"(?:\d+)?'[sS]?([bBoOdDhH])([0-9a-fA-F_]+)")
+_REAL = re.compile(r"-?\d+(?:\.\d+(?:[eE][-+]?\d+)?|[eE][-+]?\d+)")
+
+
+def literal(text: str) -> Value:
+    """A SystemVerilog literal as a value: a decimal or based integer, a real, a
+    string, or an assignment pattern `'{...}` of literals (a tuple)."""
+    text = text.strip()
+    if re.fullmatch(r"-?\d+", text):
+        return int(text)
+    based = _BASED.fullmatch(text)
+    if based:
+        return int(
+            based.group(2).replace("_", ""),
+            {"b": 2, "o": 8, "d": 10, "h": 16}[based.group(1).lower()],
+        )
+    if _REAL.fullmatch(text):
+        return float(text)
+    if len(text) >= 2 and text[0] == text[-1] == '"':
+        return re.sub(r"\\(.)", r"\1", text[1:-1])
+    if text.startswith("'{") and text.endswith("}"):
+        inner, items, depth, quoted, start = text[2:-1], [], 0, False, 0
+        for i, c in enumerate(inner):
+            if quoted:
+                quoted = not (c == '"' and inner[i - 1] != "\\")
+            elif c == '"':
+                quoted = True
+            elif c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+            elif c == "," and depth == 0:
+                items.append(inner[start:i])
+                start = i + 1
+        items.append(inner[start:])
+        return tuple(literal(t) for t in items)
+    raise ValueError(f'{text}: not a literal (an integer, a real, a "string" or \'{{...}})')
+
+
+def render(value: Value) -> str:
+    """A value as SystemVerilog text: an integer, a real, a string literal or an
+    assignment pattern, nested."""
+    if isinstance(value, bool):
+        raise TypeError("no boolean values: state 0 or 1")
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        text = repr(value)
+        return text if any(c in text for c in ".en") else text + ".0"
+    if isinstance(value, str):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return "'{" + ", ".join(render(v) for v in value) + "}"
+
+
+def _flat(value: Value) -> list:
+    return [e for v in value for e in _flat(v)] if isinstance(value, tuple) else [value]
+
+
+def _of_type(param: Param, value: Value) -> bool:
+    """Whether each element of a value is one of the parameter's type."""
+    for v in _flat(value):
+        if param.type in _INTEGRAL and not isinstance(v, int):
+            return False
+        if param.type in _RANGES and not _RANGES[param.type][0] <= v <= _RANGES[param.type][1]:
+            return False
+        if param.type in ("bit", "logic") and v < 0:
+            return False
+        if param.type == "shortreal" and not isinstance(v, (int, float)):
+            return False
+        if param.type == "string" and not isinstance(v, str):
+            return False
+    return True
+
+
+def _options(
+    args: list[str], flags: set[str], valued: set[str], where: str
+) -> dict[str, str | bool]:
+    """A command's `-flag` and `-option value` words."""
+    out: dict[str, str | bool] = {}
+    while args:
+        key, *args = args
+        name = key[1:]
+        if name in out:
+            raise ValueError(f"{where}: {key} given twice")
+        if name in flags:
+            out[name] = True
+        elif name in valued and args:
+            out[name], *args = args
+        else:
+            raise ValueError(f"{where}: unknown option {key}")
+    return out
+
+
+def _param(args: list[str], line: int, where: str) -> Param:
+    if len(args) < 2 or not _IDENT.fullmatch(args[0]):
+        raise ValueError(f"{where}: param takes a name, a type and options")
+    name, kind, *rest = args
+    kind = " ".join(kind.split())
+    if kind not in TYPES:
+        raise ValueError(f"{where}: param {name}: type {kind} is none of {', '.join(TYPES)}")
+    o = _options(
+        rest,
+        {"default"},
+        {
+            "packed",
+            "dims",
+            "values",
+            "min",
+            "max",
+            "synthesis",
+            "tied",
+            "alone",
+            "opens",
+            "missing",
+        },
+        where,
+    )
+    p = Param(
+        name,
+        kind,
+        line,
+        packed=tuple(_items(o.get("packed", ""))),
+        dims=tuple(_items(o.get("dims", ""))),
+        default="default" in o,
+        values=tuple(literal(v) for v in _items(o.get("values", ""))),
+        minimum=int(o["min"]) if "min" in o else None,
+        maximum=int(o["max"]) if "max" in o else None,
+        synthesis=tuple(literal(v) for v in _items(o.get("synthesis", ""))),
+        tied=tuple(_items(o.get("tied", ""))),
+        alone=literal(o["alone"]) if "alone" in o else None,
+        opens=o.get("opens"),
+        missing=o.get("missing"),
+    )
+    at = f"{where}: param {name}"
+    if p.packed and p.type not in ("bit", "logic"):
+        raise ValueError(f"{at}: -packed is for a bit or logic vector")
+    if (p.minimum is not None or p.maximum is not None) and p.type not in _INTEGRAL:
+        raise ValueError(f"{at}: -min and -max bound an integral type")
+    for v in p.values + p.synthesis + (() if p.alone is None else (p.alone,)):
+        if not _of_type(p, v):
+            raise ValueError(f"{at}: {render(v)} is no value of {p.type}")
+    if p.values and p.synthesis and not set(p.synthesis) <= set(p.values):
+        raise ValueError(f"{at}: -synthesis names values outside -values")
+    if bool(p.tied) != (p.alone is not None):
+        raise ValueError(f"{at}: -tied and -alone go together")
+    if (p.opens is None) != (p.missing is None):
+        raise ValueError(f"{at}: -opens and -missing go together")
+    if p.opens is not None:
+        if p.opens not in ("file", "prefix") or p.missing not in ("ignored", "refused"):
+            raise ValueError(f"{at}: -opens file|prefix -missing ignored|refused")
+        if p.type not in ("string", "untyped"):
+            raise ValueError(f"{at}: a parameter that names files is a string or untyped")
+    return p
+
+
+def _within(p: Param, value: Value, synthesis: bool) -> bool:
+    """Whether a value lies in the parameter's stated domain (of synthesis)."""
+    if p.values and value not in p.values:
+        return False
+    if synthesis and p.synthesis and value not in p.synthesis:
+        return False
+    return all(
+        (p.minimum is None or v >= p.minimum) and (p.maximum is None or v <= p.maximum)
+        for v in _flat(value)
+        if isinstance(v, int)
+    )
+
+
+def facts(module: str) -> Facts:
+    """The facts of the canonical top `module` (`<group>/<top>`), from `<top>.facts`
+    beside its .abc. Values are SystemVerilog literals (`literal()`)."""
+    abc = _abc_file((ROOT / module).resolve())
+    path = abc.with_suffix(".facts")
+    if not path.is_file():
+        raise FileNotFoundError(f"{module}: no facts file {path}")
+    params: list[Param] = []
+    pins: list[Pin] = []
+    streams: list[Stream] = []
+    cases: dict[str, Case] = {}
+    mismatches: list[Mismatch] = []
+    for line, (cmd, *args) in _words(path.read_text()):
+        where = f"{path}:{line}"
+        if cmd == "param":
+            p = _param(args, line, where)
+            if any(q.name == p.name for q in params):
+                raise ValueError(f"{where}: param {p.name} stated twice")
+            params.append(p)
+        elif cmd == "pin":
+            if len(args) < 2 or args[1] not in ("in", "out"):
+                raise ValueError(f"{where}: pin takes a name, in or out, and options")
+            o = _options(args[2:], set(), {"clock", "tie"}, where)
+            if "tie" in o and args[1] != "in":
+                raise ValueError(f"{where}: pin {args[0]}: -tie is an input's")
+            tie = literal(o["tie"]) if "tie" in o else None
+            if tie is not None and not isinstance(tie, int):
+                raise ValueError(f"{where}: pin {args[0]}: -tie takes an integer")
+            pins.append(Pin(args[0], args[1], line, o.get("clock"), tie))
+        elif cmd == "stream":
+            if len(args) < 2 or args[1] not in ("receiver", "transmitter"):
+                raise ValueError(
+                    f"{where}: stream takes a prefix, receiver or transmitter, and options"
+                )
+            o = _options(args[2:], set(), {"clock"}, where)
+            streams.append(Stream(args[0], args[1], line, o.get("clock")))
+        elif cmd == "case":
+            if len(args) < 2 or not _IDENT.fullmatch(args[0]) or args[0] in cases:
+                raise ValueError(f"{where}: case takes a new name, its values and options")
+            name, given, *rest = args
+            o = _options(rest, set(), {"from", "omit", "views", "part", "widths"}, where)
+            base = cases.get(o["from"]) if "from" in o else None
+            if "from" in o and base is None:
+                raise ValueError(f"{where}: case {name}: -from {o['from']}, no case before it")
+            values = dict(base.parameters) if base else {}
+            for key in _items(o.get("omit", "")):
+                if values.pop(key, None) is None:
+                    raise ValueError(f"{where}: case {name}: -omit {key}, which it is not given")
+            for item in _items(given):
+                key, eq, text = item.partition("=")
+                if not eq or not _IDENT.fullmatch(key):
+                    raise ValueError(f"{where}: case {name}: {item} is no NAME=value")
+                values[key] = literal(text)
+            views = tuple(_items(o["views"])) if "views" in o else (base.views if base else VIEWS)
+            if not views or not set(views) <= set(VIEWS):
+                raise ValueError(f"{where}: case {name}: -views among {' '.join(VIEWS)}")
+            widths: dict[str, int] = {}
+            for item in _items(o.get("widths", "")):
+                pin, eq, bits = item.partition("=")
+                if not eq or not bits.isdigit() or int(bits) < 1:
+                    raise ValueError(f"{where}: case {name}: {item} is no pin=bits")
+                widths[pin] = int(bits)
+            cases[name] = Case(
+                name,
+                values,
+                line,
+                tuple(v for v in VIEWS if v in views),
+                o.get("part", base.part if base else None),
+                widths,
+            )
+        elif cmd == "mismatch":
+            if len(args) != 4:
+                raise ValueError(
+                    f"{where}: mismatch takes a module, a port, its sites and a reason"
+                )
+            sites = []
+            for site in _items(args[2]):
+                file, _, number = site.rpartition(":")
+                if not file or not number.isdigit():
+                    raise ValueError(f"{where}: mismatch: {site} is no file:line")
+                sites.append((file, int(number)))
+            mismatches.append(Mismatch(args[0], args[1], tuple(sites), args[3], line))
+        elif cmd in _ABC_DIRECTIVES:
+            raise ValueError(f"{where}: {cmd} is a directive of an .abc file, not of facts")
+        else:
+            raise ValueError(f"{where}: unknown facts directive {cmd}")
+    names = {p.name for p in params}
+    for p in params:
+        where = f"{path}:{p.line}: param {p.name}"
+        for extent in p.packed + p.dims:
+            if _IDENT.fullmatch(extent) and extent not in names:
+                raise ValueError(f"{where}: extent {extent} names no stated parameter")
+        if p.name in p.tied or not set(p.tied) <= names:
+            raise ValueError(f"{where}: -tied names other stated parameters")
+    if not cases:
+        raise ValueError(f"{path}: no case")
+    for c in cases.values():
+        where = f"{path}:{c.line}: case {c.name}"
+        for key, value in c.parameters.items():
+            p = next((q for q in params if q.name == key), None)
+            if p is None:
+                raise ValueError(f"{where}: {key} is no stated parameter")
+            if not _of_type(p, value):
+                raise ValueError(f"{where}: {key}={render(value)} is no value of {p.type}")
+            if not _within(p, value, "synthesis" in c.views):
+                raise ValueError(f"{where}: {key}={render(value)} lies outside its stated domain")
+        for p in params:
+            if not p.default and p.name not in c.parameters:
+                raise ValueError(f"{where}: omits {p.name}, which has no default")
+    return Facts(
+        abc.stem,
+        path,
+        tuple(params),
+        tuple(pins),
+        tuple(streams),
+        tuple(cases.values()),
+        tuple(mismatches),
+    )
 
 
 def _main(argv: list[str]) -> None:
