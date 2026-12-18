@@ -309,6 +309,21 @@ class Compare(unittest.TestCase):
     def test_clean(self):
         self.assertEqual(self.check(FACTS), [])
 
+    def test_summary(self):
+        with Tree(FACTS) as root:
+            check = abc_facts.Check("g/top", root / "work")
+            check.inventories = {"synthesis": {"base": inventory("base", "synthesis")}}
+            check.probes = 4
+            check.faults.add(("param", "W"), "x", 1)
+            report = check.finish()
+            log = (root / "work" / "facts.log").read_text().splitlines()
+        self.assertEqual(
+            report[-1],
+            "abc: facts top: part xcvc1902-vsva2197-2MP-e-S, 5 pins and 2 parameters compared in"
+            " 1 reading of 1 case (synthesis and simulation), 4 probes: 1 fact contradicted",
+        )
+        self.assertEqual(log, report)
+
     def test_pin_direction(self):
         errors = self.check(FACTS.replace("count\tout", "count\tin"))
         self.assertEqual(len(errors), 1, errors)

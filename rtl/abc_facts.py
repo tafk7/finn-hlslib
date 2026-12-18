@@ -29,8 +29,10 @@ the files its -generate wrote ahead of them; every tool runs in a process of its
 Each transcript is kept under `<work>/logs`, so that a refusal a probe expects never
 reaches the runner's count. The check prints one `Error:` line per fact the tools
 contradict (all its findings in that line), and `abc: facts` lines naming each
-reading and probe and its outcome, so that the log shows each check reached; it
-writes them to `<work>/facts.log`, and every reading to `<work>/readings.json`. It
+reading and probe and its outcome, so that the log shows each check reached, and
+last a line of what it compared: the part, the number of pins and of parameters, the
+readings, cases and probes, and the facts contradicted. It writes them to
+`<work>/facts.log` as well, and every reading to `<work>/readings.json`. It
 exits non-zero only where it could not complete: a tool that could not be started
 or that passed its deadline.
 
@@ -1867,8 +1869,30 @@ class Check:
 
     # -- the report
 
+    def summary(self) -> str:
+        """What the check compared and ran, and how many facts the tools contradict."""
+        facts = self.facts
+        pins = set(self.declared)
+        for invs in self.inventories.values():
+            for inv in invs.values():
+                pins |= set(inv.pins)
+        parts = sorted({self.part(c) for c in facts.cases})
+        cases = sum(len(invs) for invs in self.inventories.values())
+        errors = len(self.faults.found)
+
+        def counted(n: int, what: str) -> str:
+            return f"{n} {what}{'' if n == 1 else 's'}"
+
+        return (
+            f"abc: facts {facts.top}: part{'s' if len(parts) > 1 else ''} {', '.join(parts)},"
+            f" {counted(len(pins), 'pin')} and {counted(len(facts.params), 'parameter')} compared"
+            f" in {counted(cases, 'reading')} of {counted(len(facts.cases), 'case')}"
+            f" ({' and '.join(facts.views)}), {counted(self.probes, 'probe')}:"
+            f" {counted(errors, 'fact')} contradicted"
+        )
+
     def finish(self) -> list[str]:
-        report = self.notes + self.faults.report(self.facts)
+        report = self.notes + self.faults.report(self.facts) + [self.summary()]
         (self.work / "facts.log").write_text("\n".join(report) + "\n")
         (self.work / "readings.json").write_text(
             json.dumps(
@@ -1930,8 +1954,6 @@ def main(argv: list[str]) -> int:
         return 1
     for line in report:
         print(line)
-    errors = len(check.faults.found)
-    print(f"abc: facts {top}: {errors} fact{'s' if errors != 1 else ''} contradicted")
     return 0
 
 
