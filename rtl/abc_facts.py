@@ -195,7 +195,7 @@ def declared_pins(facts: "reader.Facts") -> dict[str, Expected]:
 
 @dataclass(frozen=True)
 class Pin:
-    "A pin as a tool reads it: direction (in, out, inout, inconsistent) and ranges."
+    """A pin as a tool reads it: direction (in, out, inout, inconsistent) and ranges."""
 
     name: str
     direction: str
@@ -283,7 +283,7 @@ def split_value(text: str) -> Any:
 
 
 def string_of(exact: str) -> str:
-    "A string from the simulation's `len:hex` reading."
+    """A string from the simulation's `len:hex` reading."""
     length, digits = exact.split(":", 1)
     count = int(length)
     if count == 0:
@@ -305,7 +305,7 @@ def untyped_of(exact: str, text: str | None) -> Any:
 
 
 def real_bits(value: float) -> str:
-    "The 32 bits of a value made a shortreal, in hex as the simulation prints them."
+    """The 32 bits of a value made a shortreal, in hex as the simulation prints them."""
     return struct.pack(">f", value).hex()
 
 
@@ -444,7 +444,7 @@ def vivado_rows(
 
 
 def designs_of(log: str) -> dict[str, list[str]]:
-    "The lines of a Vivado log by the design whose elaboration printed them."
+    """The lines of a Vivado log by the design whose elaboration printed them."""
     out: dict[str, list[str]] = {}
     design = ""
     for line in log.splitlines():
@@ -457,7 +457,7 @@ def designs_of(log: str) -> dict[str, list[str]]:
 
 
 def unopened_in(line: str) -> list[tuple[str, str | None]]:
-    "The unopened-file messages of a Vivado line: (id, file, None where unparsed)."
+    """The unopened-file messages of a Vivado line: (id, file, None where unparsed)."""
     out = []
     for message, pattern in UNOPENED.items():
         if f"[{message}]" in line:
@@ -467,7 +467,7 @@ def unopened_in(line: str) -> list[tuple[str, str | None]]:
 
 
 def simulation_refusals(transcript: str) -> list[str]:
-    "The lines in which a simulation or an elaboration reported an error."
+    """The lines in which a simulation or an elaboration reported an error."""
     return [
         line.strip()
         for line in transcript.splitlines()
@@ -476,7 +476,7 @@ def simulation_refusals(transcript: str) -> list[str]:
 
 
 def first_lines(transcript: str, count: int = 1) -> str:
-    "The first error lines of a transcript, for a report."
+    """The first error lines of a transcript, for a report."""
     lines = simulation_refusals(transcript) or [
         line.strip() for line in transcript.splitlines() if "WARNING: [VRFC" in line
     ]
@@ -676,7 +676,7 @@ class Analysis:
         return self.check.facts.top
 
     def compile(self) -> bool:
-        "Analyse the sources and the simulator's global module, once."
+        """Analyse the sources and the simulator's global module, once."""
         if self.compiled is None:
             glbl = Path(os.environ.get("XILINX_VIVADO", "")) / "data/verilog/src/glbl.v"
             groups: list[tuple[str, list[str]]] = []
@@ -805,14 +805,14 @@ def _kind(path: Path) -> str:
 
 
 def _in_instance(expression: str, instance: str, names: set[str]) -> str:
-    "An expression with each parameter it names referred to in the instance."
+    """An expression with each parameter it names referred to in the instance."""
     return _IDENTIFIER.sub(
         lambda m: f"{instance}.{m.group(0)}" if m.group(0) in names else m.group(0), expression
     )
 
 
 def bound_texts(facts: "reader.Facts") -> list[str]:
-    "Every extent expression the facts state (a number or a name needs no evaluation)."
+    """Every extent expression the facts state (a number or a name needs no evaluation)."""
     texts: list[str] = []
     for p in facts.params:
         for b in p.packed + p.dims:
@@ -871,7 +871,7 @@ def readout(facts: "reader.Facts", instances: Sequence[str]) -> list[str]:
 def _nest(
     elements: Mapping[tuple[int, ...], str], extents: Sequence[int], prefix: tuple[int, ...]
 ) -> Any:
-    "Elements by index as nested tuples of the extents."
+    """Elements by index as nested tuples of the extents."""
     if len(prefix) == len(extents):
         return elements.get(prefix)
     return tuple(_nest(elements, extents, (*prefix, i)) for i in range(extents[len(prefix)]))
@@ -1031,7 +1031,7 @@ class Faults:
 
 
 def outside(p: "reader.Param", values: Sequence[Any]) -> Any:
-    "A value of the parameter's type outside the given values."
+    """A value of the parameter's type outside the given values."""
     if (
         p.type in ("bit", "logic")
         and not p.packed
@@ -1167,7 +1167,7 @@ class Check:
         return self.analyses[key]
 
     def synthesis_sources(self, case: "reader.Case") -> list[tuple[Path, str]]:
-        "The sources Vivado reads for a case: its generated files, then the synthesis view's."
+        """The sources Vivado reads for a case: its generated files, then the synthesis view's."""
         found = reader.sources(self.module, "synthesis")
         return [(p, _kind(p)) for p in self.prepared[case.name].generated] + [
             (s.path, s.kind) for s in found if s.kind != "xdc"
