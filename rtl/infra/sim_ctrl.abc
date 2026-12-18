@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT
 #
 # @author	Thomas B. Preußer <thomas.preusser@amd.com>
+# @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
-read_sv sim_ctrl.v
+read_v	sim_ctrl.v

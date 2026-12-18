@@ -146,6 +146,27 @@ class LibraryTree(unittest.TestCase):
         xdc = [s for s in abc_reader.sources("nonlin/thresholding_impl") if s.kind == "xdc"]
         self.assertEqual(xdc, [s])
 
+    def test_kind_is_the_suffix(self):
+        """Each source of the library is read as its suffix says: a .v file as plain
+        Verilog (read_v), a .sv file as SystemVerilog, a .vhdl file as VHDL-2019."""
+        suffixes = {
+            ".v": "verilog",
+            ".sv": "sv",
+            ".vhdl": "vhdl2019",
+            ".vhd": "vhdl2019",
+            ".xdc": "xdc",
+        }
+        found: dict[Path, str] = {}
+        for p in sorted(HERE.glob("**/*.abc")):
+            for s in abc_reader.sources(str(p.relative_to(HERE).with_suffix(""))):
+                found[s.path] = s.kind
+        for path, kind in found.items():
+            with self.subTest(source=str(path.relative_to(HERE))):
+                self.assertEqual(kind, suffixes[path.suffix])
+        self.assertEqual(found[HERE / "infra/clk2x_domain.v"], "verilog")
+        self.assertEqual(found[HERE / "infra/sim_ctrl.v"], "verilog")
+        self.assertEqual(found[HERE / "infra/fifo.sv"], "sv")
+
     def test_sources_carry_no_constraint_fields(self):
         for s in abc_reader.sources("infra/clk2x_domain"):
             if s.kind != "xdc":

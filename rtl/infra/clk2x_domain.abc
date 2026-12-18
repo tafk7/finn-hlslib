@@ -5,7 +5,7 @@
 # @author	Thomas B. Preußer <thomas.preusser@amd.com>
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
-read_sv  clk2x_domain.v
+read_v	clk2x_domain.v
 read_xdc impl clk2x_domain.xdc
 # clk2x_gen_create and clk2x_gate build and gate instances of clk2x_domain in
 # a block design (clk2x_gate_test.tcl tests them)
