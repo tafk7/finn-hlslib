@@ -203,6 +203,7 @@ class Pin:
 
     @property
     def width(self) -> int:
+        """Its bits: the product of its ranges' lengths."""
         return math.prod(abs(a - b) + 1 for a, b in self.ranges)
 
 
@@ -621,6 +622,8 @@ class Tools:
     def run(
         self, label: str, command: Sequence[str], cwd: Path, env: Mapping[str, str] | None = None
     ) -> tuple[bool, str]:
+        """Run a tool in `cwd`, its transcript kept under logs, numbered and labelled:
+        (whether it exited with 0, the transcript)."""
         self.count += 1
         log = self.logs / f"{self.count:03d}-{label}.log"
         try:
@@ -673,6 +676,7 @@ class Analysis:
 
     @property
     def top(self) -> str:
+        """The top's module name."""
         return self.check.facts.top
 
     def compile(self) -> bool:
@@ -1018,6 +1022,7 @@ class Faults:
         self.lines: dict[tuple, int | None] = {}
 
     def add(self, key: tuple, text: str, line: int | None = None) -> None:
+        """A fault against the fact `key`, once, at the facts file's `line` if known."""
         found = self.found.setdefault(key, [])
         if text not in found:
             found.append(text)
@@ -1025,6 +1030,7 @@ class Faults:
             self.lines[key] = line
 
     def report(self, facts: "reader.Facts") -> list[str]:
+        """One Error line per fact contradicted, naming the file, its line and the fact."""
         root = reader.ROOT
         path = facts.path.relative_to(root) if facts.path.is_relative_to(root) else facts.path
         out = []
@@ -1111,14 +1117,17 @@ class Check:
         self.reference: str | None = None
 
     def note(self, text: str) -> None:
+        """A line of the report that is no fault: what the check did or saw."""
         self.notes.append(f"abc: facts {self.facts.top}: {text}")
 
     def param(self, name: str) -> "reader.Param":
+        """The stated parameter of that name, which the caller knows the facts state."""
         p = self.facts.param(name)
         assert p is not None
         return p
 
     def fault_param(self, name: str, text: str) -> None:
+        """A fault against the parameter `name`, at its line where the facts state it."""
         p = self.facts.param(name)
         self.faults.add(("param", name), text, p.line if p else None)
 
@@ -1180,11 +1189,15 @@ class Check:
         ]
 
     def part(self, case: "reader.Case") -> str:
+        """The part a case is elaborated at: its own, or the library's default."""
         return case.part or PART
 
     # -- reading
 
     def run(self) -> None:
+        """Make each case ready, read it in each of its views (XSim, and Vivado in
+        synthesis), type the readings by the facts, then compare them with the facts,
+        run the probes and check the types and Vivado's messages."""
         facts = self.facts
         for c in facts.cases:
             self.prepared[c.name] = p = self.prepare(c)
@@ -1289,6 +1302,7 @@ class Check:
     # -- comparison of the readings with the facts
 
     def compare(self, groups) -> None:
+        """Each case's readings against the facts: its pins, then each parameter."""
         facts = self.facts
         declared = {p.name: p for p in facts.params}
         for sel_name, invs in self.inventories.items():
@@ -1378,6 +1392,9 @@ class Check:
     def compare_param(
         self, p: "reader.Param", inv: Inventory, case: "reader.Case", at: str, values
     ) -> None:
+        """A parameter's readings in a case against its facts: whether the tools list
+        it, its extents as XSim reads them, Vivado's value beside XSim's, and the value
+        the case gives. `values` holds the integer parameters' values its extents use."""
         c = inv.constants.get(p.name)
         if p.type == "string":
             if (
@@ -1456,6 +1473,8 @@ class Check:
 
     @staticmethod
     def bound(b: str, values: Mapping[str, int], inv: Inventory) -> int:
+        """An extent's value: a number, a parameter's value, or the expression as the
+        simulation evaluated it."""
         if re.fullmatch(r"\d+", b):
             return int(b)
         if b in values:
@@ -1882,6 +1901,9 @@ class Check:
                 self.note(f"mismatch {m.module}.{m.port} shown at its sites, as stated")
 
     def classify_mismatch(self, line: str, case: "reader.Case", shown: set[int]) -> None:
+        """One width mismatch Vivado reports in a case's design: a fault at the binding to
+        the top; else the index of the mismatch line that names it added to `shown`; else
+        a fault."""
         hit = re.search(
             r"port connection '([^']+)' does not match port width \([^)]*\) of module '([^']+)'",
             line,
@@ -1937,6 +1959,8 @@ class Check:
         )
 
     def finish(self) -> list[str]:
+        """The report, the notes then the faults then the summary, written to facts.log
+        with the readings to readings.json; the report's lines."""
         report = self.notes + self.faults.report(self.facts) + [self.summary()]
         (self.work / "facts.log").write_text("\n".join(report) + "\n")
         (self.work / "readings.json").write_text(
@@ -1978,6 +2002,9 @@ class Check:
 
 
 def main(argv: list[str]) -> int:
+    """Check a top, printing the report: 0 when the check ran to its end, faults or none
+    (its Error lines tell), 1 when a tool could not run or passed its deadline, 2 on a
+    usage error."""
     usage = __doc__.split("Usage: ")[1]
     if len(argv) != 3 or argv[0] != "check":
         print(usage, file=sys.stderr)

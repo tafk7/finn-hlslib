@@ -366,6 +366,7 @@ class Clock:
 
     @property
     def named(self) -> str:
+        """The name its line declares it by."""
         return self.pin
 
 
@@ -380,6 +381,7 @@ class Reset:
 
     @property
     def named(self) -> str:
+        """The name its line declares it by."""
         return self.pin
 
 
@@ -398,6 +400,7 @@ class Stream:
 
     @property
     def named(self) -> str:
+        """The name its line declares it by."""
         return self.prefix
 
 
@@ -414,6 +417,7 @@ class AxiLite:
 
     @property
     def named(self) -> str:
+        """The name its line declares it by."""
         return self.prefix
 
 
@@ -432,6 +436,7 @@ class AxiMM:
 
     @property
     def named(self) -> str:
+        """The name its line declares it by."""
         return self.name
 
 
@@ -449,6 +454,7 @@ class Pin:
 
     @property
     def named(self) -> str:
+        """The name its line declares it by."""
         return self.name
 
 
@@ -497,6 +503,7 @@ class Facts:
     mismatches: tuple[Mismatch, ...]
 
     def param(self, name: str) -> Param | None:
+        """The parameter of that name, or None where the file states none."""
         return next((p for p in self.params if p.name == name), None)
 
     @property
