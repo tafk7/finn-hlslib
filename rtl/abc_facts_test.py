@@ -252,6 +252,20 @@ class Types(unittest.TestCase):
             abc_facts.vivado_elements(p, replace(c, vivado="4294967294")), [0xFFFFFFFE]
         )
 
+    def test_bit_vector_int_it_cannot_hold(self):
+        # a decimal the vector cannot hold is no value of it, not one taken modulo
+        # its width: 16 and -18 are no bit [3:0] value, -2 is 4'b1110
+        p = reader.Param("V", "bit", 1, packed=("4",))
+        c = abc_facts.Constant("V", "0000", ((3, 0),), "16", "int", True, None, 0)
+        self.assertIsNone(abc_facts.vivado_elements(p, c))
+        self.assertIsNone(abc_facts.vivado_elements(p, replace(c, vivado="-18")))
+        self.assertEqual(abc_facts.vivado_elements(p, replace(c, vivado="-2")), [14])
+        # a 1-element array of scalar bits has no packed range: 2 stays 2, which no
+        # element reads
+        a = reader.Param("A", "bit", 1, dims=("1",))
+        c = abc_facts.Constant("A", "0", ((0, 0),), "2", "int", True, None, (0,))
+        self.assertEqual(abc_facts.vivado_elements(a, c), [2])
+
 
 class Tree:
     """A temporary rtl/ tree with a top's .abc and .facts, as the reader's root."""

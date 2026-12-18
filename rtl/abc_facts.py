@@ -586,10 +586,17 @@ def vivado_elements(p: "reader.Param", c: Constant) -> list[Any] | None:
             out = [v - (1 << step) if v >> (step - 1) else v for v in out]
         return out
     if count == 1 and _DECIMAL.match(text) and p.type != "shortreal":
-        if p.type in ("bit", "logic") and c.ranges:
-            # a vector read as an int: its top bit is the int's sign
-            return [int(text) % (1 << math.prod(abs(a - b) + 1 for a, b in c.ranges))]
-        return [int(text)]
+        value = int(text)
+        packed = c.ranges[len(p.dims) :]
+        if p.type in ("bit", "logic") and packed:
+            # a vector read as an int: its top bit is the int's sign; a decimal the
+            # vector cannot hold is no value of it
+            bits = math.prod(abs(a - b) + 1 for a, b in packed)
+            if -(1 << (bits - 1)) <= value < 0:
+                value += 1 << bits
+            if not 0 <= value < 1 << bits:
+                return None
+        return [value]
     if count == 1 and _REALTEXT.match(text) and p.type == "shortreal":
         return [real_bits(float(text))]
     return None
