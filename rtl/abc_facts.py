@@ -9,14 +9,16 @@ directory `<group>/<top>.facts`.
 
 Each case runs its -generate first, if it has one, in a directory of its own. Each
 case is then elaborated in each view it is taken in, from the sources the reader
-selects for the view (the synthesis view leaves the simulation-only ones out), with
-the files its -generate wrote ahead of them; every tool runs in a process of its own:
-- XSim analyses a view's sources once; per case, a wrapper instantiating the top at
-  the case's values is elaborated (`xelab --debug typical`) and its instance's pins
-  and constants listed, and its simulation, one step, prints what the listing does
-  not state exactly: a string's bytes, an untyped parameter's bits, a shortreal's
-  bits, each extent expression evaluated in the instance, each parameter's $typename
-  and signedness.
+selects for the view under the case's options (the synthesis view leaves the
+simulation-only ones out), with the files its -generate wrote ahead of them; every
+tool runs in a process of its own:
+- XSim analyses a view's sources once per selection of options and per case whose
+  -generate wrote sources, each in a directory of its own; per case, a wrapper
+  instantiating the top at the case's values is elaborated (`xelab --debug
+  typical`) and its instance's pins and constants listed, and its simulation, one
+  step, prints what the listing does not state exactly: a string's bytes, an untyped
+  parameter's bits, a shortreal's bits, each extent expression evaluated in the
+  instance, each parameter's $typename and signedness.
 - In the synthesis view, Vivado's RTL elaboration (`synth_design -rtl`) reads a
   reference design with no parameters, whose cell's properties are the tool's own,
   then each case in a process of its own: the cell's parameters (`report_property`,
@@ -24,7 +26,8 @@ the files its -generate wrote ahead of them; every tool runs in a process of its
 - Probes, each an elaboration of its own that the tool must refuse or accept: a
   localparam overridden, a parameter without default omitted, one with a default
   omitted, a value outside a stated domain, a tied parameter moved alone, a file a
-  top refuses to miss not there.
+  top refuses to miss not there. Each moves a case's binding, so it reads every
+  option of its view: a unit missing for want of an option is never evidence.
 
 Each transcript is kept under `<work>/logs`, so that a refusal a probe expects never
 reaches the runner's count. The check prints one `Error:` line per fact the tools
@@ -657,17 +660,25 @@ class Design:
 
 
 class Analysis:
-    """The top's sources in one view from the reader, with the files a case's -generate
-    wrote ahead of them, analysed once by XSim in a directory of their own; each
-    wrapper is analysed, elaborated and simulated there, each step a process."""
+    """The top's sources in one view and under a selection of options from the reader,
+    with the files a case's -generate wrote ahead of them, analysed once by XSim in a
+    directory of their own; each wrapper is analysed, elaborated and simulated there,
+    each step a process."""
 
-    def __init__(self, check: "Check", view: str, name: str, generated: Sequence[Path]):
+    def __init__(
+        self,
+        check: "Check",
+        view: str,
+        name: str,
+        generated: Sequence[Path],
+        options: Sequence[str] | None = None,
+    ):
         self.check = check
         self.view = view
         self.name = name
         self.dir = check.work / "xsim" / name
         self.dir.mkdir(parents=True, exist_ok=True)
-        found = reader.sources(check.module, view)
+        found = reader.sources(check.module, view, options)
         self.sources = [(Path(g), _kind(Path(g))) for g in generated] + [
             (s.path, s.kind) for s in found if s.kind != "xdc"
         ]
@@ -1113,8 +1124,11 @@ class Check:
         self.tools = Tools(work)
         self.faults = Faults()
         self.notes: list[str] = []
-        #: the XSim analyses, by view and by the case whose generated files they take
-        self.analyses: dict[tuple[str, str], Analysis] = {}
+        #: the options of the top's closure, which a build and every probe take
+        self.every = reader.options(module)
+        #: the XSim analyses, by view, by the case whose generated files they take and
+        #: by the options they take
+        self.analyses: dict[tuple[str, str, tuple[str, ...]], Analysis] = {}
         #: each case made ready: its generated sources and its values
         self.prepared: dict[str, Prepared] = {}
         #: what the tools read of each case, by view and case
@@ -1177,19 +1191,34 @@ class Check:
             )
         return prepared
 
-    def analysis(self, view: str, case: "reader.Case") -> Analysis:
+    def analysis(self, view: str, case: "reader.Case", every: bool = False) -> Analysis:
         """The XSim analysis a case is read in: its view's, or, where the case's
-        -generate wrote sources, one of its own."""
+        -generate wrote sources, one of its own; under the case's options, or, for a
+        probe (`every`), under every option. Each is analysed in a directory of its own."""
         prepared = self.prepared[case.name]
-        key = (view, case.name if prepared.generated else "")
+        options = self.every if every else case.options
+        key = (view, case.name if prepared.generated else "", options)
         if key not in self.analyses:
             name = view if not key[1] else f"{view}-{case.name}"
-            self.analyses[key] = Analysis(self, view, name, prepared.generated)
+            if options != self.every:
+                name += "-options" + "".join(f"-{o}" for o in options)
+            taken = {a.name for a in self.analyses.values()}
+            unique = name
+            while unique in taken:
+                unique += "_"
+            self.analyses[key] = Analysis(self, view, unique, prepared.generated, options)
+            if self.every:
+                self.note(
+                    f"XSim analysis {unique}: {view}"
+                    + (f", the files case {case.name} generated" if key[1] else "")
+                    + f", options {' '.join(options) or 'none'}"
+                )
         return self.analyses[key]
 
-    def synthesis_sources(self, case: "reader.Case") -> list[tuple[Path, str]]:
-        """The sources Vivado reads for a case: its generated files, then the synthesis view's."""
-        found = reader.sources(self.module, "synthesis")
+    def synthesis_sources(self, case: "reader.Case", every: bool = False) -> list[tuple[Path, str]]:
+        """The sources Vivado reads for a case: its generated files, then the synthesis
+        view's under the case's options, or, for a probe (`every`), under every option."""
+        found = reader.sources(self.module, "synthesis", self.every if every else case.options)
         return [(p, _kind(p)) for p in self.prepared[case.name].generated] + [
             (s.path, s.kind) for s in found if s.kind != "xdc"
         ]
@@ -1593,14 +1622,16 @@ class Check:
     def vivado_probe(
         self, case: "reader.Case", label: str, parameters: Mapping[str, str]
     ) -> Design:
-        """A probe elaborated by Vivado, from a case, in a process of its own."""
+        """A probe elaborated by Vivado, from a case, in a process of its own: it moves
+        the case's binding, so it reads every option, never a unit missing for want of
+        one."""
         self.probes += 1
         name = f"probe_{self.probes}_{label}"
         d, _ = vivado_design(
             self.tools,
             self.work / "vivado" / name,
             name,
-            self.synthesis_sources(case),
+            self.synthesis_sources(case, every=True),
             self.facts.top,
             "probe",
             parameters,
@@ -1689,13 +1720,14 @@ class Check:
 
     def xsim_probes(self, groups: Mapping[str, Sequence["reader.Case"]]) -> None:
         """The probes XSim runs: localparams overridden, defaults, parameters given by
-        no case, domains in the simulation view, ties."""
+        no case, domains in the simulation view, ties. Each moves a case's binding, so
+        each reads every option of its view, never a unit missing for want of one."""
         facts = self.facts
         found = self.base(groups)
         if found is None:
             return
         key, case = found
-        sel = self.analysis(key, case)
+        sel = self.analysis(key, case, every=True)
         given = dict(self.prepared[case.name].texts)
         # every listed constant the facts do not state is a localparam: overriding it is refused
         sources_done: set[tuple] = set()
@@ -1704,7 +1736,7 @@ class Check:
             if first_found is None:
                 continue
             first = first_found[1]
-            s = self.analysis(view, first)
+            s = self.analysis(view, first, every=True)
             ident = tuple(p for p, _ in s.sources)
             if ident in sources_done:
                 continue
@@ -1793,7 +1825,7 @@ class Check:
                 if view != "simulation" or sim is None:
                     continue
                 skey, scase = sim
-                s = self.analysis(skey, scase)
+                s = self.analysis(skey, scase, every=True)
                 self.probes += 1
                 ok, text = s.simulate(
                     f"domain_{p.name}_{self.probes}",
@@ -1812,7 +1844,7 @@ class Check:
             if not p.tied:
                 continue
             skey, scase = tie
-            s = self.analysis(skey, scase)
+            s = self.analysis(skey, scase, every=True)
             self.probes += 1
             ok, text = s.simulate(
                 f"tie_{p.name}",

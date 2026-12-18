@@ -248,7 +248,7 @@ parameter's `"1"` and `1` differ, and a value or extent with blanks is braced wh
 | `axilite [-prefix <prefix>] [-absent {<SIGNAL> ...}] [-clock <pin>]` | An AXI-Lite subordinate: the specification's 19 signals after `s_axilite_` (or `<prefix>_`), with their directions and fixed widths (`*VALID`, `*READY` 1, `*PROT` 3, `*RESP` 2, `WSTRB` a bit per byte of `WDATA`), less those `-absent` names |
 | `aximm <name> [-prefix <prefix>] [-read\|-write] [-absent {<SIGNAL> ...}] [-clock <pin>]` | An AXI4 manager after `m_axi_<name>_` (or `<prefix>_`): its read channels, its write channels, or both, with the signals the library's managers carry (`ID`, `ADDR`, `LEN` 8, `SIZE` 3, `BURST` 2, `LOCK` 1, `CACHE` 4, `PROT` 3, `VALID`, `READY` on `AW` and `AR`; `DATA`, `STRB`, `LAST`, `VALID`, `READY` on `W`; `ID`, `RESP` 2, `VALID`, `READY` on `B`; `ID`, `DATA`, `RESP`, `LAST`, `VALID`, `READY` on `R`), less those `-absent` names |
 | `pin <name> in\|out [-clock <pin>] [-tie {<v>}]` | A side-band pin, the clock it is synchronous to and, for an input, the value an unused one is tied to |
-| `case <name> {<NAME> {<v>} ...} [<options>]` | Values at which the tools elaborate the top, every parameter without a default among them. `-from <case>` starts from an earlier case's values, views, part and `-generate`; `-omit {<NAME> ...}` drops values. `-views {synthesis simulation}` (both by default), `-part <part>` (the library's default part otherwise), `-widths {<pin> {<bits>} ...}`, pin widths the case expects, and `-generate {<command>}`, below |
+| `case <name> {<NAME> {<v>} ...} [<options>]` | Values at which the tools elaborate the top, every parameter without a default among them. `-from <case>` starts from an earlier case's values, views, part, `-generate` and options; `-omit {<NAME> ...}` drops values. `-views {synthesis simulation}` (both by default), `-part <part>` (the library's default part otherwise), `-widths {<pin> {<bits>} ...}`, pin widths the case expects, `-generate {<command>}`, below, and `-options {<name> ...}`, the options of the top's closure the case takes (`{}`: none), which a top whose closure declares options requires of each case, given or inherited by `-from` |
 | `mismatch <module> <port> {<file>:<line> ...} <reason>` | A connection inside the top to `<module>`'s `<port>` whose ends differ in width, at those sites, intended for the reason given |
 
 Every pin of the top belongs to one line. A `-clock` (`ap_clk` where a line names none) names a
@@ -269,12 +269,16 @@ without its `-`), each naming the file and line.
 `./run_tests.sh facts <group>/<top>` (every top with a facts file, without a target) holds the
 file to the tools, both ways: the runner runs `rtl/abc_facts.py` in `build/rtl/`, and each tool
 runs in a process of its own. Each case is elaborated in each of its views from the sources the
-reader selects (the synthesis view leaves the simulation-only ones out), with the files its
-`-generate` wrote ahead of them: XSim analyses a view's sources once and, per case, lists the
-pins and parameters of an instance in a wrapper of its own and reads, in a one-step simulation,
-what the listing does not state exactly; in the synthesis view, Vivado's RTL elaboration reads a
-reference design, then each case, each in a process of its own. Each claim that a tool must
-refuse something is probed by an elaboration of its own:
+reader selects under the case's options (the synthesis view leaves the simulation-only ones out),
+with the files its `-generate` wrote ahead of them: XSim analyses a view's sources once per
+selection and per case that generates sources, each in a directory of its own, and, per case,
+lists the pins and parameters of an instance in a wrapper of its own and reads, in a one-step
+simulation, what the listing does not state exactly; in the synthesis view, Vivado's RTL
+elaboration reads a reference design, then each case, each in a process of its own. Each claim
+that a tool must refuse something is probed by an elaboration of its own, from the first case
+read, with that case's generated files and every option of the view: a probe moves a binding, so
+it never lacks a unit for want of an option, and only a view's own exclusions (a simulation-only
+module in synthesis) are missing from it:
 
 - every pin the tools list belongs to a line, and every pin a line expands to is listed, with
   its direction and the protocol's width; each `-widths` holds; a tie fits its pin; Vivado reads

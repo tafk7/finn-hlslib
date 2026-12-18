@@ -44,8 +44,10 @@ may bind (`param`), every pin, by a line per clock, reset, stream and bus and on
 side-band pin (`clock`, `reset`, `stream`, `axilite`, `aximm`, `pin`), the cases at
 which the tools elaborate the top (`case`) and the width mismatches inside it that are
 intended (`mismatch`). A braced word is taken verbatim; a case's values are name and
-braced-value pairs, each a SystemVerilog literal (`literal()`, `render()`). Builds do
-not read them; `./run_tests.sh facts <group>/<top>` holds them to the tools.
+braced-value pairs, each a SystemVerilog literal (`literal()`, `render()`). Where the
+top's closure declares options, each case states its selection, `-options {...}` or
+inherited by `-from`. Builds do not read them; `./run_tests.sh facts <group>/<top>`
+holds them to the tools.
 
 Usage: abc_reader.py files [--view synthesis|simulation] [--options <name>,...] <group>/<module>
        (prints the sources, one per line; all of them without --view, with every
@@ -533,8 +535,10 @@ Declaration = Clock | Reset | Stream | AxiLite | AxiMM | Pin
 @dataclass(frozen=True)
 class Case:
     """Values at which the check elaborates the top (`case`), in its views, at a
-    part, with the widths it expects of pins and the command that stages its files.
-    `parameters` holds each value as read, `texts` the literal as the file states it."""
+    part, with the widths it expects of pins, the command that stages its files and
+    the options its closure takes (`options`, in the order of the top's `options()`;
+    none where the top declares none). `parameters` holds each value as read, `texts`
+    the literal as the file states it."""
 
     name: str
     parameters: dict[str, Value]
@@ -544,6 +548,7 @@ class Case:
     part: str | None = None
     widths: dict[str, int] = field(default_factory=dict)
     generate: tuple[str, ...] = ()
+    options: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1029,18 +1034,39 @@ def _declaration(cmd: str, words: list[_Word], line: int, path: Path) -> Declara
     return Pin(head[0], head[1], line, o["clock"].text if "clock" in o else CLOCK, tie)
 
 
-def _case(words: list[_Word], line: int, path: Path, cases: dict[str, Case]) -> Case:
+def _case(
+    words: list[_Word], line: int, path: Path, cases: dict[str, Case], top: tuple[str, str]
+) -> Case:
+    """A `case` line; `top` is the module and the options its closure declares."""
     where = f"{path}:{line}"
     if len(words) < 2 or not _IDENT.fullmatch(words[0].text) or words[0].text in cases:
         raise ValueError(f"{where}: case takes a new name, its values and options")
     name, given, *rest = words
     at = f"case {name.text}"
-    o = _options(rest, set(), {"from", "omit", "views", "part", "widths", "generate"}, where)
+    o = _options(
+        rest, set(), {"from", "omit", "views", "part", "widths", "generate", "options"}, where
+    )
     base = None
     if "from" in o:
         base = cases.get(o["from"].text)
         if base is None:
             raise ValueError(f"{where}: {at}: -from {o['from'].text}, no case before it")
+    module, declared = top
+    if "options" in o:
+        chosen = _names(o["options"], path, f"{at}: -options")
+    elif base is not None:
+        chosen = base.options
+    elif declared:
+        raise ValueError(
+            f"{where}: {at}: {module} declares the options {' '.join(declared)}: -options"
+            " {<name> ...} states the case's selection, -options {} none"
+        )
+    else:
+        chosen = ()
+    try:
+        effective = selection(module, chosen)
+    except ValueError as refusal:
+        raise ValueError(f"{where}: {at}: -options: {refusal}") from None
     texts = dict(base.texts) if base else {}
     for key in _names(o["omit"], path, f"{at}: -omit") if "omit" in o else ():
         if texts.pop(key, None) is None:
@@ -1066,6 +1092,7 @@ def _case(words: list[_Word], line: int, path: Path, cases: dict[str, Case]) -> 
         o["part"].text if "part" in o else (base.part if base else None),
         widths,
         generate if generate is not None else (base.generate if base else ()),
+        effective,
     )
 
 
@@ -1089,6 +1116,7 @@ def facts(module: str) -> Facts:
     path = abc.with_suffix(".facts")
     if not path.is_file():
         raise FileNotFoundError(f"{module}: no facts file {path}")
+    top = (module, options(module))
     params: list[Param] = []
     declarations: list[Declaration] = []
     cases: dict[str, Case] = {}
@@ -1110,7 +1138,7 @@ def facts(module: str) -> Facts:
                 raise ValueError(f"{where}: {cmd} {d.named} declared twice")
             declarations.append(d)
         elif cmd == "case":
-            c = _case(words, line, path, cases)
+            c = _case(words, line, path, cases, top)
             cases[c.name] = c
         elif cmd == "mismatch":
             mismatches.append(_mismatch(words, line, path))

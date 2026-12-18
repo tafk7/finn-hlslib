@@ -864,5 +864,69 @@ class Facts(unittest.TestCase):
         )
 
 
+class FactsOptions(unittest.TestCase):
+    """A case of a top whose closure declares options states its selection."""
+
+    read = Facts.read
+    assertRefused = Facts.assertRefused
+
+    TOP: ClassVar[dict[str, str]] = {
+        "g/top.abc": "import -option x a\nimport -option y b\nread_sv top.sv\n",
+        "g/a.abc": "read_sv a.sv\n",
+        "g/b.abc": "read_sv b.sv\n",
+    }
+    HEAD = "param\tW\t{int unsigned}\n"
+
+    def test_explicit_and_inherited(self):
+        f = self.read(
+            self.HEAD + "case\tnone\t{W {1}}\t-options {}\n"
+            "case\tboth\t{W {1}}\t-options {y x}\n"
+            "case\tkept\t{W {2}}\t-from both\n"
+            "case\tdropped\t{W {2}}\t-from both\t-options {}\n"
+            "case\tone\t{W {2}}\t-from none\t-options {y}\n"
+        )
+        self.assertEqual(
+            {c.name: c.options for c in f.cases},
+            {"none": (), "both": ("x", "y"), "kept": ("x", "y"), "dropped": (), "one": ("y",)},
+        )
+
+    def test_omitted_refused(self):
+        self.assertRefused(
+            self.HEAD + "case\tbase\t{W {1}}\n",
+            "{path}:2: case base: g/top declares the options x y: -options {<name> ...}",
+        )
+
+    def test_unreached_name_refused(self):
+        self.assertRefused(
+            self.HEAD + "case\tbase\t{W {1}}\t-options {x z}\n",
+            "{path}:2: case base: -options: g/top: option z is reached on no import -option",
+        )
+
+    def test_malformed_refused(self):
+        self.assertRefused(
+            self.HEAD + "case\tbase\t{W {1}}\t-options {x x}\n",
+            "{path}:2: case base: -options: a name given twice",
+        )
+
+
+class FactsWithoutOptions(unittest.TestCase):
+    """A case of a top whose closure declares none states none."""
+
+    TOP = Facts.TOP
+    read = Facts.read
+    assertRefused = Facts.assertRefused
+
+    def test_none(self):
+        f = self.read("param\tW\t{int unsigned}\ncase\ta\t{W {1}}\ncase\tb\t{W {1}}\t-options {}\n")
+        self.assertEqual([c.options for c in f.cases], [(), ()])
+
+    def test_a_name_refused(self):
+        self.assertRefused(
+            "param\tW\t{int unsigned}\ncase\ta\t{W {1}}\t-options {x}\n",
+            "{path}:2: case a: -options: g/top: option x is reached on no import -option of"
+            " its closure as selected; it declares none",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

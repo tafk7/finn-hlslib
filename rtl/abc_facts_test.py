@@ -268,18 +268,23 @@ class Types(unittest.TestCase):
 
 
 class Tree:
-    """A temporary rtl/ tree with a top's .abc and .facts, as the reader's root."""
+    """A temporary rtl/ tree with a top's .abc and .facts, as the reader's root, and
+    other files of the group `g` as given."""
 
-    def __init__(self, facts: str):
+    def __init__(self, facts: str, abc: str = "read_sv top.sv\n", **files: str):
         self.facts = facts
+        self.abc = abc
+        self.files = files
 
     def __enter__(self) -> Path:
         self._dir = tempfile.TemporaryDirectory()
         root = Path(self._dir.name).resolve()
         (root / "g").mkdir()
-        (root / "g/top.abc").write_text("read_sv top.sv\n")
+        (root / "g/top.abc").write_text(self.abc)
         (root / "g/top.sv").write_text("")
         (root / "g/top.facts").write_text(textwrap.dedent(self.facts))
+        for name, text in self.files.items():
+            (root / "g" / name.replace("_", ".", 1)).write_text(text)
         self._root = mock.patch.object(reader, "ROOT", root)
         self._root.start()
         return root
@@ -507,6 +512,140 @@ class Compare(unittest.TestCase):
             errors = check.faults.report(check.facts)
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("top param W: Vivado reads", errors[0])
+
+
+#: a top that imports `ext` under the option `extra`
+OPTIONS = {
+    "abc": "import -option extra ext\nread_sv top.sv\n",
+    "ext_abc": "read_sv ext.sv\n",
+    "ext_sv": "",
+}
+
+
+def names(found) -> list[str]:
+    return [Path(p).name for p, _ in found]
+
+
+class Options(unittest.TestCase):
+    """A case's readings take its selection of options; every probe takes every option;
+    XSim analyses one closure per view, generated case and selection, each in a
+    directory of its own."""
+
+    NARROWED = FACTS.replace(
+        "param\tW\t{int unsigned}",
+        "param\tW\t{int unsigned}\t-values {8 16}\t-tied {S}\t-alone {16}",
+    ).replace(
+        "case\tbase\t{W {8}}\t-widths {s_axis_tdata {8}}",
+        "case\tplain\t{W {8}}\t-options {}\ncase\tfull\t{W {8}}\t-from plain\t-options {extra}",
+    )
+
+    def ready(self, root: Path) -> "abc_facts.Check":
+        check = abc_facts.Check("g/top", root / "work")
+        for c in check.facts.cases:
+            check.prepared[c.name] = check.prepare(c)
+        return check
+
+    def test_readings_take_the_case_selection(self):
+        with Tree(self.NARROWED, **OPTIONS) as root:
+            check = self.ready(root)
+            plain, full = check.facts.cases
+            self.assertEqual((plain.options, full.options), ((), ("extra",)))
+            for view in ("simulation", "synthesis"):
+                self.assertEqual(names(check.analysis(view, plain).sources), ["top.sv"])
+                self.assertEqual(names(check.analysis(view, full).sources), ["ext.sv", "top.sv"])
+            self.assertEqual(names(check.synthesis_sources(plain)), ["top.sv"])
+            self.assertEqual(names(check.synthesis_sources(full)), ["ext.sv", "top.sv"])
+            self.assertEqual(
+                names(check.synthesis_sources(plain, every=True)), ["ext.sv", "top.sv"]
+            )
+
+    def test_every_probe_takes_every_option(self):
+        """The base case is narrowed: no probe may lack the option's unit, so a refusal
+        for want of it can count for no domain or tie."""
+        with Tree(self.NARROWED, **OPTIONS) as root:
+            check = self.ready(root)
+            plain, full = check.facts.cases
+            groups = {"synthesis": [plain, full], "simulation": [plain, full]}
+            check.inventories = {
+                v: {c.name: inventory(c.name, v) for c in (plain, full)} for v in groups
+            }
+            vivado, xsim = [], []
+
+            def design(tools, directory, label, sources, *rest):
+                vivado.append((label, names(sources)))
+                return abc_facts.Design(False, [], True), ""
+
+            def elaborate(analysis, label, instances, body=(), debug="off"):
+                xsim.append((label, names(analysis.sources)))
+                return False, "", ""
+
+            def simulate(analysis, label, parameters):
+                xsim.append((label, names(analysis.sources)))
+                return False, ""
+
+            with (
+                mock.patch.object(abc_facts, "vivado_design", side_effect=design),
+                mock.patch.object(
+                    abc_facts.Analysis, "elaborate", autospec=True, side_effect=elaborate
+                ),
+                mock.patch.object(
+                    abc_facts.Analysis, "simulate", autospec=True, side_effect=simulate
+                ),
+            ):
+                check.vivado_probes(groups)
+                check.xsim_probes(groups)
+            labels = {label.split("_")[0] for label, _ in xsim}
+            self.assertTrue({"omit", "domain", "tie"} <= labels, xsim)
+            self.assertTrue(vivado, "no Vivado probe ran")
+            for label, found in vivado + xsim:
+                self.assertEqual(found, ["ext.sv", "top.sv"], label)
+
+    def test_full_then_empty_without_generated_hdl(self):
+        facts = FACTS.replace(
+            "case\tbase\t{W {8}}\t-widths {s_axis_tdata {8}}",
+            "case\tfull\t{W {8}}\t-options {extra}\ncase\tnone\t{W {8}}\t-from full\t-options {}",
+        )
+        with Tree(facts, **OPTIONS) as root:
+            check = self.ready(root)
+            full, none = check.facts.cases
+            a, b = check.analysis("simulation", full), check.analysis("simulation", none)
+            self.assertIsNot(a, b)
+            self.assertEqual((a.name, b.name), ("simulation", "simulation-options"))
+            self.assertNotEqual(a.dir, b.dir)
+            self.assertEqual(
+                (names(a.sources), names(b.sources)), (["ext.sv", "top.sv"], ["top.sv"])
+            )
+            self.assertIs(check.analysis("simulation", none, every=True), a)
+
+    def test_generated_packages_keep_their_analyses(self):
+        def writer(text: str) -> str:
+            return f"@python@ -c {{import pathlib; pathlib.Path('pkg.sv').write_text('{text}')}}"
+
+        facts = FACTS.replace(
+            "case\tbase\t{W {8}}\t-widths {s_axis_tdata {8}}",
+            f"case\tone\t{{W {{8}}}}\t-options {{}}\t-generate {{{writer('// one')}}}\n"
+            f"case\ttwo\t{{W {{8}}}}\t-options {{}}\t-generate {{{writer('// two')}}}",
+        )
+        with Tree(facts, **OPTIONS) as root:
+            check = self.ready(root)
+            one, two = check.facts.cases
+            a, b = check.analysis("simulation", one), check.analysis("simulation", two)
+            self.assertEqual((a.name, b.name), ("simulation-one-options", "simulation-two-options"))
+            self.assertNotEqual(a.dir, b.dir)
+            for analysis, text in ((a, "// one"), (b, "// two")):
+                (pkg, _), *rest = analysis.sources
+                self.assertEqual((pkg.read_text(), names(rest)), (text, ["top.sv"]))
+
+    def test_a_top_without_options(self):
+        with Tree(FACTS) as root:
+            check = self.ready(root)
+            (base,) = check.facts.cases
+            self.assertEqual((check.every, base.options), ((), ()))
+            self.assertIs(
+                check.analysis("simulation", base), check.analysis("simulation", base, True)
+            )
+            self.assertEqual(check.analysis("simulation", base).name, "simulation")
+            self.assertEqual(check.notes, [])
 
 
 class Probes(unittest.TestCase):
