@@ -17,6 +17,7 @@ import textwrap
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -646,6 +647,77 @@ class Options(unittest.TestCase):
             )
             self.assertEqual(check.analysis("simulation", base).name, "simulation")
             self.assertEqual(check.notes, [])
+
+
+class Languages(unittest.TestCase):
+    """Each kind of source is read by the tools as its read in the .abc states it:
+    SystemVerilog, plain Verilog and VHDL-2019."""
+
+    ABC = "read_sv a.sv\nread_v b.v\nread_vhdl c.vhdl\nread_sv top.sv\n"
+    FILES: ClassVar[dict[str, str]] = {"a_sv": "", "b_v": "", "c_vhdl": ""}
+
+    def test_vivado_reads(self):
+        with Tree(FACTS, self.ABC, **self.FILES) as root:
+            check = abc_facts.Check("g/top", root / "work")
+            check.prepared["base"] = check.prepare(check.facts.cases[0])
+            sources = check.synthesis_sources(check.facts.cases[0])
+            self.assertEqual(
+                [(p.name, kind) for p, kind in sources],
+                [("a.sv", "sv"), ("b.v", "verilog"), ("c.vhdl", "vhdl2019"), ("top.sv", "sv")],
+            )
+            with mock.patch.object(check.tools, "run", return_value=(True, "ABC_FACTS_ACCEPTED\n")):
+                abc_facts.vivado_design(
+                    check.tools,
+                    root / "v",
+                    "x",
+                    sources,
+                    "top",
+                    "case_base",
+                    {"W": "8"},
+                    "p",
+                    False,
+                )
+            reads = [
+                line for line in (root / "v/vivado.tcl").read_text().splitlines() if "read_" in line
+            ]
+            g = root / "g"
+            self.assertEqual(
+                reads,
+                [
+                    f"read_verilog -sv {{{g / 'a.sv'}}}",
+                    f"read_verilog {{{g / 'b.v'}}}",
+                    f"read_vhdl -vhdl2019 {{{g / 'c.vhdl'}}}",
+                    f"read_verilog -sv {{{g / 'top.sv'}}}",
+                    f"read_verilog -sv {{{root / 'v/abc_facts_x.sv'}}}",
+                ],
+            )
+
+    def test_xsim_compiles(self):
+        with Tree(FACTS, self.ABC, **self.FILES) as root:
+            check = abc_facts.Check("g/top", root / "work")
+            check.prepared["base"] = check.prepare(check.facts.cases[0])
+            analysis = check.analysis("simulation", check.facts.cases[0])
+            commands = []
+
+            def run(label, command, cwd, env=None):
+                commands.append([Path(c).name if "/" in c else c for c in command])
+                return True, ""
+
+            with (
+                mock.patch.object(check.tools, "run", side_effect=run),
+                mock.patch.dict(abc_facts.os.environ, {"XILINX_VIVADO": "/v"}),
+            ):
+                self.assertTrue(analysis.compile())
+            self.assertEqual(
+                commands,
+                [
+                    ["xvlog", "--sv", "--relax", "a.sv"],
+                    ["xvlog", "--relax", "b.v"],
+                    ["xvhdl", "--2019", "--relax", "c.vhdl"],
+                    ["xvlog", "--sv", "--relax", "top.sv"],
+                    ["xvlog", "--relax", "glbl.v"],
+                ],
+            )
 
 
 class Probes(unittest.TestCase):

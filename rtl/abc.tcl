@@ -15,7 +15,14 @@
 # Designated read for SystemVerilog sources
 proc read_sv {args} {
 	set files [read_verilog -sv {*}$args]
-	abc::note_reads $args
+	abc::note_reads $args SystemVerilog
+	return $files
+}
+
+# Designated read for plain Verilog sources
+proc read_v {args} {
+	set files [read_verilog {*}$args]
+	abc::note_reads $args Verilog
 	return $files
 }
 
@@ -23,7 +30,7 @@ proc read_sv {args} {
 rename read_vhdl _vivado_read_vhdl
 proc read_vhdl {args} {
 	set files [_vivado_read_vhdl -vhdl2019 $args]
-	abc::note_reads $args
+	abc::note_reads $args {VHDL 2019}
 	return $files
 }
 
@@ -93,6 +100,7 @@ namespace eval abc {
 	variable  sim_opts [dict create]	;# xvlog/xelab/xsim -> extra options
 	variable  require_result 0	;# Testbench must report RESULT PASS
 	variable  constraints {}	;# Implementation constraints read by read_xdc
+	variable  file_types [dict create]	;# Each HDL source -> the FILE_TYPE its read gives
 
 	# Resolve import arguments, expanding @-prefixed paths against anchor
 	proc resolve {args} {
@@ -183,7 +191,14 @@ namespace eval abc {
 	# Account for the files a module reads (`reads` in the frame of its import),
 	# and keep them out of synthesis and implementation after `view simulation`.
 	# Reads outside a module, of generated sources or a `setup_top`, have no frame.
-	proc note_reads {files} {
+	# An HDL read states the FILE_TYPE it gives each file, which `files` checks.
+	proc note_reads {files {type {}}} {
+		if { $type ne {} } {
+			variable  file_types
+			foreach f [concat {*}$files] {
+				dict set file_types [file normalize $f] $type
+			}
+		}
 		upvar 2 view view reads reads
 		if { ![info exists reads] } { return }
 		foreach f [concat {*}$files] {
@@ -483,10 +498,17 @@ namespace eval abc {
 		switch $mode {
 			dry {}
 			files {
-				# a simulation-only file says so
+				# each file with Vivado's FILE_TYPE, which must be the one the read
+				# that added it gives; a simulation-only file says so
+				variable  file_types
 				foreach f [get_files -of_objects [current_fileset]] {
-					set sim [expr {"synthesis" in [get_property USED_IN $f] ? "" : " simulation"}]
-					puts "ABC_FILE [file normalize $f]$sim"
+					set path [file normalize $f]
+					set type [get_property FILE_TYPE $f]
+					set sim [expr {"synthesis" in [get_property USED_IN $f] ? {} : {simulation}}]
+					puts "ABC_FILE [list $path $type {*}$sim]"
+					if { [dict exists $file_types $path] && [dict get $file_types $path] ne $type } {
+						puts "Error: $path is read as [dict get $file_types $path], but its FILE_TYPE is $type."
+					}
 				}
 			}
 			sim {

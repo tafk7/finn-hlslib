@@ -983,10 +983,8 @@ def vivado_design(
     else:
         name = write_wrapper(directory, top, label, {instance: parameters})
         files = list(sources) + [(directory / f"{name}.sv", "sv")]
-    lines = [
-        f"read_vhdl -vhdl2019 {{{path}}}" if kind == "vhdl2019" else f"read_verilog -sv {{{path}}}"
-        for path, kind in files
-    ]
+    reads = {"vhdl2019": "read_vhdl -vhdl2019", "verilog": "read_verilog", "sv": "read_verilog -sv"}
+    lines = [f"{reads[kind]} {{{path}}}" for path, kind in files]
     lines += [
         f"if {{[catch {{synth_design -rtl -top {name} -part {part} -mode out_of_context}}]}} {{",
         '\tputs "ABC_FACTS_REFUSED"',

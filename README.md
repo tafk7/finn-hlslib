@@ -164,8 +164,11 @@ projects go to `build/rtl/<group>/<module>[@<config>].vivado/`, kept logs (`KEEP
 ```
 
 The `files` mode takes every module: it builds the project as the other modes do, with its
-imports, configuration and generators, and lists its files, `ABC_FILE <path>` per line (with
-` simulation` for a simulation-only file), in the log (kept with `KEEP_LOG=1`).
+imports, configuration and generators, and lists its files in the log (kept with `KEEP_LOG=1`),
+a line per file in Tcl list form: `ABC_FILE <path> <FILE_TYPE>`, Vivado's file type
+(`SystemVerilog`, `Verilog`, `{VHDL 2019}`), then `simulation` for a simulation-only file. A
+file whose type is not the one the read that added it gives (`read_sv`, `read_v`, `read_vhdl`)
+is an error.
 
 A test fails on a non-zero Vivado exit code or any line starting with `Error:` or
 `Fatal:` (`$error`/`$fatal` in a testbench). In `impl` mode, the implementation run
@@ -180,6 +183,7 @@ ABC file directives (processed as Tcl by `abc.tcl`):
 | `import <dep> ...` | Recursively source dependency `.abc` files (deduplicating). `@group/mod` anchors at `rtl/`; bare names resolve relative to the importer. `:` pops the preceding path as a prefix. |
 | `import -option <name> <dep> ...` | An option: the dependencies serve only the instances that select `<name>` (an identifier, global over a closure; several lines may name it). A build takes every option; an instantiator names its selection to the reader. A qualifier whose dependencies resolve to no module is an error. |
 | `read_sv <file> ...` | Add SystemVerilog sources to the project |
+| `read_v <file> ...` | Add plain Verilog sources to the project (`read_verilog` without `-sv`) |
 | `read_vhdl <file> ...` | Add VHDL sources to the project (read as VHDL-2019) |
 | `read_xdc [synth\|impl] [-top \| -ref <module>] <file>` | Add XDC constraints (defaults: `-unmanaged -ref $ref`). `-top` scopes them to the whole design, `-ref <module>` to the named module instead of the reading one. `--` bypasses to Vivado's own semantics. |
 | `view simulation` | Before the module's reads: its sources serve simulation only (`USED_IN simulation`), as a simulation model does. A module without it serves both. |
@@ -202,7 +206,8 @@ take effect. Part precedence: target `:<part>`, then configuration, then `part`,
 `abc_reader.py` reads the same files without Vivado: `abc_reader.py files <group>/<module>`
 lists a module's sources, its dependencies' first, as `abc.tcl` adds them. Tools that build IPs
 from the library (the FINN compiler) use it for their file lists. In Python, `sources()` returns
-each file as a `Source`: its path and kind (`sv`, `vhdl2019`, `xdc`), and for a constraint the
+each file as a `Source`: its path and kind (`sv`, `verilog`, `vhdl2019`, `xdc`, as `read_sv`,
+`read_v`, `read_vhdl` and `read_xdc` read it), and for a constraint the
 steps it serves (`steps`) and the module it is scoped to (`ref`: the reading module, the one
 `-ref` names, or `None` under `-top`); a source of a `view simulation` module is
 `simulation_only`. `sources(module, view="synthesis")` and

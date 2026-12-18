@@ -75,6 +75,9 @@ ROOT = Path(__file__).resolve().parent
 
 VIEWS = ("synthesis", "simulation")
 
+#: the kind of source each read gives, as `abc.tcl` reads it
+_KINDS = {"read_sv": "sv", "read_v": "verilog", "read_vhdl": "vhdl2019"}
+
 #: the name of an option, as `abc.tcl` accepts it
 _OPTION = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -91,6 +94,7 @@ _TEST_DIRECTIVES = {
 _ABC_DIRECTIVES = _TEST_DIRECTIVES | {
     "import",
     "read_sv",
+    "read_v",
     "read_vhdl",
     "read_xdc",
     "view",
@@ -103,7 +107,8 @@ _ABC_DIRECTIVES = _TEST_DIRECTIVES | {
 
 @dataclass(frozen=True)
 class Source:
-    """A source file of a module and how it is read: sv, vhdl2019 or xdc.
+    """A source file of a module and how it is read: sv (SystemVerilog, `read_sv`),
+    verilog (plain Verilog, `read_v`), vhdl2019 or xdc.
 
     A constraint (xdc) also carries the steps it is used in, synthesis and
     implementation unless `read_xdc` names one, and `ref`, the module it is scoped
@@ -282,8 +287,8 @@ def _read(abc: Path, closure: _Closure, top: bool) -> None:
                 if dep not in closure.seen:
                     closure.seen.add(dep)
                     _read(_abc_file(dep), closure, False)
-        elif cmd in ("read_sv", "read_vhdl"):
-            kind = "sv" if cmd == "read_sv" else "vhdl2019"
+        elif cmd in _KINDS:
+            kind = _KINDS[cmd]
             read = [Source((frame.here / f).resolve(), kind) for f in args]
             if frame.view:
                 read = [replace(s, simulation_only=True) for s in read]

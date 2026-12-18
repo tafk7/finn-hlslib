@@ -368,6 +368,27 @@ class Component(Case):
         self.assertRefused(files, "g/m", "{root}/g/m.abc:2: component takes")
 
 
+class Languages(Case):
+    """`read_sv`, `read_v` and `read_vhdl`: the kind of each source is the read's."""
+
+    def test_kinds(self):
+        files = {
+            "g/top.abc": "import sim\nread_sv a.sv\nread_v b.v\nread_vhdl c.vhdl\n",
+            "g/sim.abc": "view simulation\nread_v s.v\nopens listed s.v\n",
+        }
+        with Tree(files):
+            found = abc_reader.sources("g/top")
+        self.assertEqual(
+            [(s.path.name, s.kind, s.simulation_only, s.opens) for s in found],
+            [
+                ("s.v", "verilog", True, "listed"),
+                ("a.sv", "sv", False, None),
+                ("b.v", "verilog", False, None),
+                ("c.vhdl", "vhdl2019", False, None),
+            ],
+        )
+
+
 class Procedures(Case):
     """`procedures <file>...`: Tcl files with which an integrator builds a module's
     surroundings."""
