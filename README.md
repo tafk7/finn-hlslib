@@ -42,6 +42,7 @@ kernel uses (including the `FINN_RESET` macro for releases before Vitis HLS 2025
 | `rtl/` | RTL kernels (SystemVerilog, VHDL), `abc.tcl` build system, `abc_reader.py`, `run_tests.sh` |
 | `hls/` | HLS kernels (C++), `hbc.tcl` build system, `run_tests.sh` |
 | `scripts/` | Shared test runner infrastructure |
+| `shells/` | Block designs an integrator sources for a board (the minimal shell), `sbc.tcl` build system, `run_tests.sh` |
 | `rules/` | Coding rules for the SystemVerilog, C++ and HLS sources |
 | `build/` | Build trees of the test runners (not tracked) |
 
@@ -332,6 +333,20 @@ configuration:
 
 Kernels include each other relative to `hls/` (`#include "tensor.hpp"`,
 `#include "shape/input_gen.hpp"`); `hbc.tcl` passes `-I hls`.
+
+### Shells: the SBC flow
+
+`shells/` holds block designs an integrator sources for a board, the minimal shell of
+Zynq UltraScale+ boards among them, and their validation: `shells/run_tests.sh` runs
+Vivado on `sbc.tcl` per board of an `.sbc` file, a validated block design (`bd`) or a
+bitstream (`impl`). Results are kept by release, mode and test in
+`build/shells/<release>/<mode>/<test>/`. See [`shells/README.md`](shells/README.md).
+
+```bash
+./run_tests.sh bd                        # every board: validated block designs
+./run_tests.sh bd minimal_zynqmp@zcu104  # one board
+./run_tests.sh impl                      # the boards marked for a bitstream
+```
 
 ### Notes on tool releases
 

@@ -1,0 +1,22 @@
+# Copyright (C) Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+# @author	Thomas Keller <github@tafk.dev>
+#
+# The minimal shell's validation: the boards it is validated on, by name and board
+# part, with the memory each board has, from its vendor's documentation; -impl also
+# builds the loop-back to a bitstream. Every board is validated at both rates; the
+# inexact case requests a rate the board's preset cannot deliver within 1 % (its PL
+# clock source runs near 1,000 MHz); the enable case switches one interface the shell
+# switched off back on.
+script  minimal_zynqmp.tcl minimal_zynqmp_create
+rates   100 125
+inexact kv260_som 150
+enable  aup-zu3_8gb M_AXI_GP0 128
+board   aup-zu3_8gb  realdigital.org:aup-zu3-8gb:part0:1.0  -memory 8G
+board   kv260_som    xilinx.com:kv260_som:part0:1.3          -memory 4G  -impl
+board   rfsoc2x2     xilinx.com:rfsoc2x2:part0:1.1           -memory 4G
+board   rfsoc4x2     realdigital.org:rfsoc4x2:part0:1.0      -memory 4G  -impl
+board   ultra96      avnet.com:ultra96v1:part0:1.2           -memory 2G
+board   ultra96-v2   avnet.com:ultra96v2:part0:1.2           -memory 2G
+board   zcu102       xilinx.com:zcu102:part0:3.3             -memory 4G
+board   zcu104       xilinx.com:zcu104:part0:1.1             -memory 2G  -impl
