@@ -331,6 +331,22 @@ class Compare(unittest.TestCase):
 
 
 class Probes(unittest.TestCase):
+    def test_refused_file_named_by_readmem(self):
+        # Vivado refuses a missing $readmem image with Synth 8-4445, naming the file
+        with Tree(
+            'param\tF\tstring\t-default\t-opens file\t-missing refused\ncase\tbase\t{F="a.dat"}\n'
+        ) as root:
+            check = abc_facts.Check("g/top", root / "work", None, None, [])
+            line = (
+                "ERROR: [Synth 8-4445] could not open $readmem data file 'unstaged_a.dat';"
+                " please make sure the file is added to project and has read permission"
+            )
+            designs = {"v_F_missing": abc_facts.Design(False, [line])}
+            expected = {"v_F_missing": ("refused-file", "unstaged_a.dat", "F")}
+            check.vivado_probe_results(None, designs, expected)
+            self.assertEqual(check.faults.report(check.facts), [])
+
+
     def test_outside(self):
         p = reader.Param
         self.assertEqual(abc_facts.outside(p("R", "untyped", 1), ["auto", "block"]), "autoblock_")

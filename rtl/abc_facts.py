@@ -1504,7 +1504,7 @@ class Check:
                         name,
                         f"stated -missing refused, but {name}={what!r} with no file there is accepted",
                     )
-                elif not any("Synth 8-3302" in x for x in naming):
+                elif not naming:
                     self.fault_param(
                         name,
                         f"{name}={what!r} with no file there is refused, but no message names the file",
