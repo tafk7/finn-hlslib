@@ -152,6 +152,92 @@ class LibraryTree(unittest.TestCase):
                 self.assertEqual((s.steps, s.ref), ((), None))
 
 
+class DotProduct(unittest.TestCase):
+    """The dot product's two options, on the library's own modules: the effective
+    selection and the ordered sources of a plain, a compressor, a fabric and a full
+    linalg/dotprod, file for file."""
+
+    PLAIN: ClassVar[list[tuple[str, str]]] = [
+        ("linalg/dotp_pkg.sv", "sv"),
+        ("linalg/dotp_add_multi.sv", "sv"),
+        ("linalg/dotp.sv", "sv"),
+        ("linalg/dotp_8sx9_dsp58.sv", "sv"),
+        ("infra/skid.sv", "sv"),
+        ("linalg/dotp_weights_tile.sv", "sv"),
+    ]
+    COMPRESSOR: ClassVar[list[tuple[str, str]]] = [
+        ("arith/compressor_pkg.sv", "sv"),
+        ("arith/compressor_counters.sv", "sv"),
+        ("arith/compressor.sv", "sv"),
+        ("arith/schedule_core.vhdl", "vhdl2019"),
+    ]
+    TOP: ClassVar[list[tuple[str, str]]] = [
+        ("linalg/dotp_axi.sv", "sv"),
+        ("shape/input_gen.sv", "sv"),
+        ("infra/delay_line.sv", "sv"),
+        ("shape/window.sv", "sv"),
+        ("shape/colbuf_window.sv", "sv"),
+        ("shape/pad.sv", "sv"),
+        ("shape/crop.sv", "sv"),
+        ("linalg/dotprod.sv", "sv"),
+    ]
+    FABRIC: ClassVar[list[tuple[str, str]]] = [
+        ("arith/mul_comp_map.sv", "sv"),
+        ("arith/booth_comp_map.sv", "sv"),
+        ("arith/compress_dotp_core.sv", "sv"),
+        ("arith/compress_dotp.vhdl", "vhdl2019"),
+    ]
+    ADDER: ClassVar[list[tuple[str, str]]] = [("arith/add_multi_comp.vhdl", "vhdl2019")]
+
+    def read(self, options) -> list[tuple[str, str]]:
+        found = abc_reader.sources("linalg/dotprod", options=options)
+        return [(str(s.path.relative_to(HERE)), s.kind) for s in found]
+
+    def test_options(self):
+        self.assertEqual(abc_reader.options("linalg/dotprod"), ("compressor", "fabric"))
+        self.assertEqual(abc_reader.options("linalg/dotp_add_multi"), ("compressor",))
+        self.assertEqual(abc_reader.options("linalg/dotp_axi"), ("compressor", "fabric"))
+        self.assertEqual(abc_reader.options("arith/compress_dotp"), ())
+
+    def test_plain(self):
+        self.assertEqual(abc_reader.selection("linalg/dotprod", ()), ())
+        found = self.read(())
+        self.assertEqual(found, self.PLAIN + self.TOP)
+        self.assertEqual(len(found), 14)
+        self.assertEqual({kind for _, kind in found}, {"sv"})
+
+    def test_compressor(self):
+        self.assertEqual(abc_reader.selection("linalg/dotprod", ["compressor"]), ("compressor",))
+        found = self.read(["compressor"])
+        self.assertEqual(found, self.COMPRESSOR + self.ADDER + self.PLAIN + self.TOP)
+        self.assertEqual(len(found), 19)
+
+    def test_fabric(self):
+        self.assertEqual(abc_reader.selection("linalg/dotprod", ["fabric"]), ("fabric",))
+        found = self.read(["fabric"])
+        self.assertEqual(found, self.PLAIN + self.COMPRESSOR + self.FABRIC + self.TOP)
+        self.assertEqual(len(found), 22)
+
+    def test_every_option(self):
+        full = self.COMPRESSOR + self.ADDER + self.PLAIN + self.FABRIC + self.TOP
+        self.assertEqual(abc_reader.selection("linalg/dotprod"), ("compressor", "fabric"))
+        self.assertEqual(self.read(None), full)
+        self.assertEqual(self.read(["fabric", "compressor"]), full)
+        self.assertEqual(len(full), 23)
+
+    def test_every_module_reads_under_each_selection(self):
+        """Under every selection of its options, each module reads: none, each alone,
+        all; the default is every option."""
+        for p in sorted(HERE.glob("**/*.abc")):
+            m = str(p.relative_to(HERE).with_suffix(""))
+            declared = abc_reader.options(m)
+            self.assertEqual(abc_reader.sources(m), abc_reader.sources(m, options=declared))
+            for chosen in [(), *((o,) for o in declared)]:
+                with self.subTest(module=m, options=chosen):
+                    srcs = abc_reader.sources(m, options=chosen)
+                    self.assertTrue(all(s.path.is_file() for s in srcs), names(srcs))
+
+
 class Constraints(Case):
     """`read_xdc [synth|impl] [-top | -ref <module>] <file>...`, as abc.tcl reads it."""
 

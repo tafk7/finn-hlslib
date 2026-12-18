@@ -4,6 +4,7 @@
 #
 # @brief	dotp_add_multi: pipelined multi-input adder of the dot-product cores.
 # @author	Thomas B. Preußer <thomas.preusser@amd.com>
+# @author	Thomas Keller <github@tafk.dev>
 #
 # The configurations are the cases of FINN's dotp_add_multi_tb runs:
 #  - tree: the binary adder trees, test_fpgadataflow_dotp_rtl[dotp_add_multi_tb];
@@ -16,7 +17,9 @@
 #    flow does for a layer (compressor_sched.write_cache).
 #############################################################################
 
-import	@arith/add_multi_comp
+# The compressor trees (COMPRESSOR) are an option: an instance with the binary
+# adder trees needs none of their sources
+import	-option compressor @arith/add_multi_comp
 read_sv	dotp_pkg.sv dotp_add_multi.sv
 
 generate	@python@ @src@/dotp_add_multi_cache.py
