@@ -62,9 +62,10 @@ proc read_xdc {args} {
 			impl  { set args [lreplace $args 0 0]; set used "implementation" }
 			synth { set args [lreplace $args 0 0]; set used "synthesis" }
 			default {
-				set_property USED_IN "$used" \
-					[get_files [_vivado_read_xdc {*}[concat -unmanaged $reff $args]]]
+				set files [get_files [_vivado_read_xdc {*}[concat -unmanaged $reff $args]]]
+				set_property USED_IN "$used" $files
 				abc::note_reads $args
+				if { "implementation" in $used } { lappend ::abc::constraints {*}$files }
 				return
 			}
 		}
@@ -91,6 +92,7 @@ namespace eval abc {
 	variable  generators {}	;# Queued `generate` steps: {dir command}
 	variable  sim_opts [dict create]	;# xvlog/xelab/xsim -> extra options
 	variable  require_result 0	;# Testbench must report RESULT PASS
+	variable  constraints {}	;# Implementation constraints read by read_xdc
 
 	# Resolve import arguments, expanding @-prefixed paths against anchor
 	proc resolve {args} {
@@ -476,7 +478,12 @@ namespace eval abc {
 			synth -
 			impl {
 				assert_cap synth
-				return "launch_runs ${mode}_1 -jobs 11; wait_on_runs ${mode}_1"
+				set action "launch_runs ${mode}_1 -jobs 11; wait_on_runs ${mode}_1"
+				if { $mode eq "impl" } {
+					variable  constraints
+					append action "; [list ::abc_check_constraints $constraints]"
+				}
+				return $action
 			}
 			time {
 				assert_cap synth
@@ -553,6 +560,34 @@ proc abc_check_result {required kind} {
 		puts "Error: testbench reported $line"
 	} elseif { $required && ![regexp -line {^RESULT PASS} $text] } {
 		puts "Error: testbench reported no RESULT PASS"
+	}
+}
+
+# Check that the implementation run sourced each implementation constraint read
+# by read_xdc, for the cells of the module it is scoped to or for the whole
+# design: a constraint scoped to a module the design lacks is skipped with no
+# more than a critical warning. (A constraint that matches no object reports its
+# own error.)
+proc abc_check_constraints {constraints} {
+	set log [file join [get_property DIRECTORY [get_runs impl_1]] runme.log]
+	set text {}
+	if { [file exists $log] } {
+		set f [open $log]
+		set text [read $f]
+		close $f
+	}
+	foreach xdc $constraints {
+		set sourced "Sourcing Tcl File \[$xdc\]"
+		set n 0
+		foreach line [split $text \n] {
+			if { [string first $sourced $line] == 0 } {
+				puts "abc: constraint $xdc sourced[string range $line [string length $sourced] end]"
+				incr n
+			}
+		}
+		if { $n == 0 } {
+			puts "Error: implementation sourced the constraint $xdc for no cell."
+		}
 	}
 }
 

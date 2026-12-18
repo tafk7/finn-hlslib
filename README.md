@@ -166,7 +166,10 @@ imports, configuration and generators, and lists its files, `ABC_FILE <path>` pe
 ` simulation` for a simulation-only file), in the log (kept with `KEEP_LOG=1`).
 
 A test fails on a non-zero Vivado exit code or any line starting with `Error:` or
-`Fatal:` (`$error`/`$fatal` in a testbench).
+`Fatal:` (`$error`/`$fatal` in a testbench). In `impl` mode, the implementation run
+must have sourced each implementation constraint the `read_xdc` lines read, for a cell
+of its scope or for the whole design: Vivado skips a constraint whose scope names no
+module of the design with only a critical warning.
 
 ABC file directives (processed as Tcl by `abc.tcl`):
 
