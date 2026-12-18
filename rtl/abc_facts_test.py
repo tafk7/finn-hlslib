@@ -100,46 +100,81 @@ class Texts(unittest.TestCase):
 
 
 class Pins(unittest.TestCase):
-    """The canonical names fix a pin's direction and, for a protocol signal, its width."""
+    """Each line of the facts expands to the pins its protocol names."""
 
-    FACTS = abc_facts.reader.Facts(
-        "t",
-        Path("t.facts"),
-        (),
-        (reader.Pin("count", "out", 1, "ap_clk"),),
-        (reader.Stream("s_params", "receiver", 2),),
-        (),
-        (),
-    )
+    def declared(self, text: str) -> dict:
+        with Tree(text + "case\tbase\t{}\n") as root:
+            return abc_facts.declared_pins(reader.facts("g/top")), root
 
-    def test_canonical(self):
-        e = abc_facts.expected_pin
-        for name, direction, width in [
-            ("ap_clk", "in", 1),
-            ("ap_rst_n", "in", 1),
-            ("s_axis_tdata", "in", None),
-            ("s_axis_tready", "out", 1),
-            ("s_axis_set_tvalid", "in", 1),
-            ("m_axis_output_tready", "in", 1),
-            ("m_axis_output_tdata", "out", None),
-            ("s_axilite_AWADDR", "in", None),
-            ("s_axilite_AWREADY", "out", 1),
-            ("s_axilite_BRESP", "out", 2),
-            ("s_axilite_RREADY", "in", 1),
-            ("m_axi_weights_ARLEN", "out", 8),
-            ("m_axi_weights_RDATA", "in", None),
-            ("s_params_tdata", "in", None),
-            ("s_params_tready", "out", 1),
-            ("count", "out", None),
+    def test_expansion(self):
+        got, _ = self.declared(
+            textwrap.dedent(
+                """\
+                clock ap_clk
+                reset ap_rst_n
+                stream s_axis_params receiver -with {tkeep}
+                stream m_axis transmitter -with {tlast}
+                axilite -prefix s_axi -absent {AWPROT ARPROT}
+                aximm ddr -read -absent {ARID RID}
+                pin count out
+                """
+            )
+        )
+        flat = {n: (e.direction, e.width, e.bytes_of, e.key) for n, e in got.items()}
+        self.assertEqual(flat["ap_clk"], ("in", 1, None, ("clock", "ap_clk")))
+        self.assertEqual(flat["ap_rst_n"], ("in", 1, None, ("reset", "ap_rst_n")))
+        self.assertEqual(
+            {n: v[:3] for n, v in flat.items() if n.startswith("s_axis_params")},
+            {
+                "s_axis_params_tdata": ("in", None, None),
+                "s_axis_params_tvalid": ("in", 1, None),
+                "s_axis_params_tready": ("out", 1, None),
+                "s_axis_params_tkeep": ("in", None, "s_axis_params_tdata"),
+            },
+        )
+        self.assertEqual(
+            {n: v[:2] for n, v in flat.items() if n.startswith("m_axis")},
+            {
+                "m_axis_tdata": ("out", None),
+                "m_axis_tvalid": ("out", 1),
+                "m_axis_tready": ("in", 1),
+                "m_axis_tlast": ("out", 1),
+            },
+        )
+        lite = {n[len("s_axi_") :]: v for n, v in flat.items() if n.startswith("s_axi_")}
+        self.assertEqual(len(lite), 17)
+        self.assertEqual(lite["AWADDR"][:2], ("in", None))
+        self.assertEqual(lite["AWREADY"][:2], ("out", 1))
+        self.assertEqual(lite["BRESP"][:2], ("out", 2))
+        self.assertEqual(lite["WSTRB"][:3], ("in", None, "s_axi_WDATA"))
+        ddr = {n[len("m_axi_ddr_") :]: v for n, v in flat.items() if n.startswith("m_axi_ddr_")}
+        self.assertEqual(
+            sorted(ddr),
+            sorted(
+                ["ARADDR", "ARLEN", "ARSIZE", "ARBURST", "ARLOCK", "ARCACHE", "ARPROT"]
+                + ["ARVALID", "ARREADY", "RDATA", "RRESP", "RLAST", "RVALID", "RREADY"]
+            ),
+        )
+        self.assertEqual((ddr["ARLEN"][:2], ddr["RDATA"][:2]), (("out", 8), ("in", None)))
+        self.assertEqual(flat["count"], ("out", None, None, ("pin", "count")))
+
+    def test_full_buses(self):
+        got, _ = self.declared("clock ap_clk\naxilite\naximm gmem\n")
+        self.assertEqual(len([n for n in got if n.startswith("s_axilite_")]), 19)
+        self.assertEqual(len([n for n in got if n.startswith("m_axi_gmem_")]), 35)
+
+    def test_refused(self):
+        for text, message in [
+            ("clock ap_clk\naxilite -absent {FOO}\n", ":2: axilite s_axilite: -absent FOO, which"),
+            ("clock ap_clk\naximm m -write -absent {RDATA}\n", ":2: aximm m: -absent RDATA,"),
+            (
+                "clock ap_clk\nstream s_axis receiver\npin s_axis_tdata in\n",
+                ":3: pin s_axis_tdata: declares s_axis_tdata, which stream s_axis at line 2",
+            ),
         ]:
-            with self.subTest(pin=name):
-                got = e(self.FACTS, name)
-                self.assertEqual((got.direction, got.width), (direction, width))
-        self.assertEqual(e(self.FACTS, "s_axilite_WSTRB").bytes_of, "s_axilite_WDATA")
-        self.assertEqual(e(self.FACTS, "s_axis_in0_tkeep").bytes_of, "s_axis_in0_tdata")
-        for name in ("clk", "idat", "s_axilite_FOO", "maxcount"):
-            with self.subTest(pin=name):
-                self.assertIsNone(e(self.FACTS, name))
+            with self.subTest(text=text), self.assertRaises(ValueError) as caught:
+                self.declared(text)
+            self.assertIn(message, str(caught.exception))
 
 
 class Types(unittest.TestCase):
@@ -217,8 +252,10 @@ class Tree:
 FACTS = """\
 param\tW\t{int unsigned}
 param\tS\tuntyped\t-default
-pin\tcount\tout\t-clock ap_clk
-case\tbase\t{W=8}\t-widths {s_axis_tdata=8}
+clock\tap_clk
+stream\ts_axis\treceiver
+pin\tcount\tout
+case\tbase\t{W {8}}\t-widths {s_axis_tdata {8}}
 """
 
 
@@ -274,31 +311,113 @@ class Compare(unittest.TestCase):
         errors = self.check(FACTS.replace("count\tout", "count\tin"))
         self.assertEqual(len(errors), 1, errors)
         self.assertRegex(
-            errors[0], r"^Error: g/top.facts:3: top pin count: an output, pin count says input"
+            errors[0],
+            r"^Error: g/top.facts:5: top pin count: count is an output in .*, not an input",
         )
 
-    def test_pin_unstated(self):
-        errors = self.check(FACTS.replace("pin\tcount\tout\t-clock ap_clk\n", ""))
+    def test_pin_undeclared(self):
+        errors = self.check(FACTS.replace("pin\tcount\tout\n", ""))
         self.assertEqual(len(errors), 1, errors)
-        self.assertIn(
-            "top pin count: a pin of the top that is neither canonical nor stated", errors[0]
+        self.assertRegex(
+            errors[0], r"^Error: g/top.facts: top pin count: a pin of the top in .* that no"
         )
 
     def test_pin_absent(self):
         errors = self.check(FACTS, pins={"count": None})
         self.assertEqual(len(errors), 1, errors)
-        self.assertIn("top pin count: stated, but no pin of the top", errors[0])
+        self.assertIn(
+            "g/top.facts:5: top pin count: declares count, which the top lacks", errors[0]
+        )
+
+    def test_canonical_pins_added(self):
+        # pins in the convention's names are declared like any other
+        Pin = abc_facts.Pin
+        added = {
+            "ap_clk2x": Pin("ap_clk2x", "in", ()),
+            "s_axis_bogus_tdata": Pin("s_axis_bogus_tdata", "in", ((7, 0),)),
+            "s_axis_bogus_tvalid": Pin("s_axis_bogus_tvalid", "in", ()),
+            "s_axis_bogus_tready": Pin("s_axis_bogus_tready", "out", ()),
+            "s_axilite_AWPROT": Pin("s_axilite_AWPROT", "in", ((2, 0),)),
+        }
+        errors = self.check(FACTS, pins=added)
+        self.assertEqual(
+            sorted(e.split(": a pin of the top")[0] for e in errors),
+            [f"Error: g/top.facts: top pin {n}" for n in sorted(added)],
+        )
+
+    def test_canonical_pins_dropped_or_renamed(self):
+        Pin = abc_facts.Pin
+        errors = self.check(
+            FACTS.replace("clock\tap_clk\n", "clock\tap_clk\nreset\tap_rst_n\n"),
+            pins={
+                "s_axis_tdata": None,
+                "s_axis_tvalid": None,
+                "s_axis_tready": None,
+                "s_axis_renamed_tdata": Pin("s_axis_renamed_tdata", "in", ((7, 0),)),
+            },
+        )
+        self.assertEqual(len(errors), 3, errors)
+        renamed, reset, stream = sorted(errors, key=lambda e: e.split(": ")[2])
+        self.assertIn("g/top.facts: top pin s_axis_renamed_tdata: a pin of the top", renamed)
+        self.assertIn("g/top.facts:4: top reset ap_rst_n: declares ap_rst_n, which", reset)
+        self.assertIn("g/top.facts:5: top stream s_axis: declares s_axis_tdata, which", stream)
+        self.assertIn("; declares s_axis_tvalid, which", stream)
+
+    def test_stream_every_pin(self):
+        errors = self.check(FACTS, pins={"s_axis_tdata": None, "s_axis_tready": None})
+        self.assertEqual(len(errors), 1, errors)
+        self.assertRegex(
+            errors[0],
+            r"g/top.facts:4: top stream s_axis: declares s_axis_tdata, which the top lacks .*;"
+            r" declares s_axis_tready, which the top lacks",
+        )
+
+    def test_stream_direction(self):
+        errors = self.check(FACTS.replace("s_axis\treceiver", "s_axis\ttransmitter"))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("top stream s_axis: s_axis_tdata is an input", errors[0])
+
+    def test_bus_prefix(self):
+        Pin = abc_facts.Pin
+        lite = {
+            f"s_axi_{s}": Pin(f"s_axi_{s}", d, ((4, 0),) if s.endswith("ADDR") else ())
+            for s, d in abc_facts.AXILITE.items()
+            if s not in ("AWPROT", "ARPROT", "WDATA", "WSTRB", "RDATA", "BRESP", "RRESP")
+        }
+        lite["s_axi_WDATA"] = Pin("s_axi_WDATA", "in", ((31, 0),))
+        lite["s_axi_RDATA"] = Pin("s_axi_RDATA", "out", ((31, 0),))
+        lite["s_axi_WSTRB"] = Pin("s_axi_WSTRB", "in", ((3, 0),))
+        lite["s_axi_BRESP"] = Pin("s_axi_BRESP", "out", ((1, 0),))
+        lite["s_axi_RRESP"] = Pin("s_axi_RRESP", "out", ((1, 0),))
+        stated = FACTS.replace(
+            "pin\tcount", "axilite\t-prefix s_axi\t-absent {AWPROT ARPROT}\npin\tcount"
+        )
+        self.assertEqual(self.check(stated, pins=lite), [])
+        errors = self.check(FACTS, pins=lite)
+        self.assertEqual(len(errors), 17, errors)
+        narrow = dict(lite, s_axi_WSTRB=Pin("s_axi_WSTRB", "in", ((1, 0),)))
+        errors = self.check(stated, pins=narrow)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("top axilite s_axi: s_axi_WSTRB is 2 bits", errors[0])
 
     def test_protocol_width(self):
         wide = abc_facts.Pin("s_axis_tvalid", "in", ((1, 0),))
         errors = self.check(FACTS, pins={"s_axis_tvalid": wide})
         self.assertEqual(len(errors), 1, errors)
-        self.assertIn("top pin s_axis_tvalid: 2 bits wide", errors[0])
+        self.assertIn("top stream s_axis: s_axis_tvalid is 2 bits wide", errors[0])
 
     def test_case_width(self):
-        errors = self.check(FACTS.replace("s_axis_tdata=8", "s_axis_tdata=16"))
+        errors = self.check(FACTS.replace("s_axis_tdata {8}", "s_axis_tdata {16}"))
         self.assertEqual(len(errors), 1, errors)
-        self.assertRegex(errors[0], r"g/top.facts:4: top case base: s_axis_tdata is 8 bits wide")
+        self.assertRegex(errors[0], r"g/top.facts:6: top case base: s_axis_tdata is 8 bits wide")
+
+    def test_tie(self):
+        go = {"go": abc_facts.Pin("go", "in", ((1, 0),))}
+        stated = FACTS + "pin\tgo\tin\t-tie {3}\n"
+        self.assertEqual(self.check(stated, pins=go), [])
+        errors = self.check(stated.replace("{3}", "{4}"), pins=go)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("g/top.facts:7: top pin go: its tie 4 does not fit its 2 bits", errors[0])
 
     def test_type(self):
         errors = self.check(FACTS.replace("W\t{int unsigned}", "W\tint"))
@@ -329,7 +448,7 @@ class Compare(unittest.TestCase):
             inv = inventory("base", "synthesis")
             inv.constants["W"].vivado = "32'b00000000000000000000000000001001"
             check.inventories = {"synthesis": {"base": inv}}
-            check.compare({("synthesis", ()): list(check.facts.cases)})
+            check.compare({"synthesis": list(check.facts.cases)})
             errors = check.faults.report(check.facts)
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("top param W: Vivado reads", errors[0])
@@ -358,8 +477,7 @@ class Probes(unittest.TestCase):
                     check.xsim_probes({"simulation": [case]})
                 except TypeError as error:
                     self.fail(f"the probe of a shortreal array given by no case: {error}")
-            self.assertEqual(bound["given_K"]["K"], (1.0, 2.0))
-
+            self.assertEqual(bound["given_K"]["K"], "'{1.0, 2.0}")
 
     def test_vivado_acceptance_by_whole_line(self):
         # a refused case whose name begins another's, which Vivado accepted
@@ -372,17 +490,16 @@ class Probes(unittest.TestCase):
             )
             with mock.patch.object(check.tools, "run", return_value=(True, printed)):
                 designs, _, _ = abc_facts.vivado(
-                    sel, {"gauge": {"W": 8}, "gauge_log": {"W": 9}}, {}, {}
+                    sel, {"gauge": {"W": "8"}, "gauge_log": {"W": "9"}}, {}, {}
                 )
             self.assertEqual(
                 {k: d.accepted for k, d in designs.items()}, {"gauge": False, "gauge_log": True}
             )
 
-
     def test_refused_file_named_by_readmem(self):
         # Vivado refuses a missing $readmem image with Synth 8-4445, naming the file
         with Tree(
-            'param\tF\tstring\t-default\t-opens file\t-missing refused\ncase\tbase\t{F="a.dat"}\n'
+            'param\tF\tstring\t-default\t-opens file\t-missing refused\ncase\tbase\t{F {"a.dat"}}\n'
         ) as root:
             check = abc_facts.Check("g/top", root / "work", None, None, [])
             line = (
@@ -393,7 +510,6 @@ class Probes(unittest.TestCase):
             expected = {"v_F_missing": ("refused-file", "unstaged_a.dat", "F")}
             check.vivado_probe_results(None, designs, expected)
             self.assertEqual(check.faults.report(check.facts), [])
-
 
     def test_outside(self):
         p = reader.Param
@@ -409,7 +525,7 @@ class Probes(unittest.TestCase):
             param\tD\t{int unsigned}\t-min 2 -max 9
             param\tG\tbit\t-default -synthesis {0}
             param\tU\t{int unsigned}\t-default -min 0
-            case\tbase\t{D=4}
+            case\tbase\t{D {4}}
             """
         ) as root:
             check = abc_facts.Check("g/top", root / "work", None, None, [])
@@ -427,7 +543,7 @@ class Probes(unittest.TestCase):
         faults.add(("param", "R"), "b")
         faults.add(("param", "R"), "a")
         faults.add(("pin", "x"), "c")
-        facts = reader.Facts("t", Path("/x/t.facts"), (), (), (), (), ())
+        facts = reader.Facts("t", Path("/x/t.facts"), (), (), (), ())
         self.assertEqual(
             faults.report(facts),
             ["Error: /x/t.facts:3: t param R: a; b", "Error: /x/t.facts: t pin x: c"],

@@ -2,8 +2,8 @@
 # Copyright Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 #
-# @brief	thresholding_axi: the parameters an instantiator binds, held to the
-#	tools' elaboration by ./run_tests.sh facts nonlin/thresholding_axi.
+# @brief	thresholding_axi: the parameters an instantiator binds and every pin,
+#	held to the tools' elaboration by ./run_tests.sh facts nonlin/thresholding_axi.
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
@@ -11,8 +11,8 @@ param	WI	{int unsigned}
 param	WT	{int unsigned}
 param	N	{int unsigned}
 # thresholding refuses a channel count C that is not a multiple of PE
-param	C	{int unsigned}	-default	-tied {PE}	-alone 6
-param	PE	{int unsigned}	-default	-tied {C}	-alone 3
+param	C	{int unsigned}	-default	-tied {PE}	-alone {6}
+param	PE	{int unsigned}	-default	-tied {C}	-alone {3}
 param	CMP	string	-values {"cmp_ufixed_t" "cmp_sfixed_t" "cmp_float_t"}
 param	BIAS	int	-default
 param	SETS	{int unsigned}	-default
@@ -24,11 +24,20 @@ param	DEPTH_TRIGGER_BRAM	{int unsigned}	-default
 param	DEEP_PIPELINE	bit	-default
 param	O_BITS	{int unsigned}	-default
 
-case	base	{WI=8 WT=8 N=3 C=8 PE=4 CMP="cmp_ufixed_t" USE_AXILITE=1}	\
-	-widths {s_axis_tdata=32 m_axis_tdata=8 s_axis_set_tdata=8 s_axilite_AWADDR=7}
-case	signed	{WI=12 WT=6 N=15 CMP="cmp_sfixed_t" BIAS=-8 SETS=3 O_BITS=6 USE_AXILITE=0}	-from base \
-	-widths {s_axis_tdata=48 m_axis_tdata=24 s_axis_set_tdata=8}
-case	float	{WI=32 WT=32 N=7 CMP="cmp_float_t"}	-from base	-widths {s_axilite_AWADDR=8}
-case	file	{THRESHOLDS_PATH="missing_" USE_AXILITE=0}	-from base
-case	deep	{N=15 C=64 DEEP_PIPELINE=1 DEPTH_TRIGGER_URAM=8 DEPTH_TRIGGER_BRAM=4}	-from base
+clock	ap_clk
+reset	ap_rst_n
+# the thresholds over AXI-Lite; its pins are there whatever USE_AXILITE
+axilite	-absent {AWPROT ARPROT}
+# the threshold set of each input, ignored where SETS < 2
+stream	s_axis_set	receiver
+stream	s_axis	receiver
+stream	m_axis	transmitter
+
+case	base	{WI {8} WT {8} N {3} C {8} PE {4} CMP {"cmp_ufixed_t"} USE_AXILITE {1}}	\
+	-widths {s_axis_tdata {32} m_axis_tdata {8} s_axis_set_tdata {8} s_axilite_AWADDR {7}}
+case	signed	{WI {12} WT {6} N {15} CMP {"cmp_sfixed_t"} BIAS {-8} SETS {3} O_BITS {6} USE_AXILITE {0}}	-from base \
+	-widths {s_axis_tdata {48} m_axis_tdata {24} s_axis_set_tdata {8}}
+case	float	{WI {32} WT {32} N {7} CMP {"cmp_float_t"}}	-from base	-widths {s_axilite_AWADDR {8}}
+case	file	{THRESHOLDS_PATH {"missing_"} USE_AXILITE {0}}	-from base
+case	deep	{N {15} C {64} DEEP_PIPELINE {1} DEPTH_TRIGGER_URAM {8} DEPTH_TRIGGER_BRAM {4}}	-from base
 case	defaults	{}	-from base	-omit {C PE}

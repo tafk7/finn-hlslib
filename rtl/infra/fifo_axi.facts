@@ -2,8 +2,8 @@
 # Copyright Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 #
-# @brief	fifo_axi: the parameters and side-band pins an instantiator binds,
-#	held to the tools' elaboration by ./run_tests.sh facts infra/fifo_axi.
+# @brief	fifo_axi: the parameters an instantiator binds and every pin, held to
+#	the tools' elaboration by ./run_tests.sh facts infra/fifo_axi.
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
@@ -17,13 +17,17 @@ param	LOG_VERBOSE	{int unsigned}	-default
 param	LOG_FLUSH_CYCLES	{int unsigned}	-default
 param	COUNT_WIDTH	{int unsigned}	-default
 
-pin	count	out	-clock ap_clk
-pin	maxcount	out	-clock ap_clk
+clock	ap_clk
+reset	ap_rst_n
+stream	s_axis_input	receiver
+stream	m_axis_output	transmitter
+pin	count	out
+pin	maxcount	out
 
-case	shift	{DEPTH=16 DATA_WIDTH=8}	-widths {s_axis_input_tdata=8 count=32 maxcount=32}
-case	distributed	{DEPTH=100 DATA_WIDTH=16 RAM_STYLE="distributed"}
-case	block	{DEPTH=600 DATA_WIDTH=13 RAM_STYLE="block"}
-case	ultra	{DEPTH=5000 DATA_WIDTH=72 RAM_STYLE="ultra"}
-case	narrow	{DEPTH=600 DATA_WIDTH=13 COUNT_WIDTH=10}	-widths {count=10 maxcount=10}
-case	gauge	{DEPTH=37 DATA_WIDTH=8 GAUGE=1}	-views {simulation}
-case	gauge_log	{DATA_LOGFILE="fifo_axi_gauge.log" LOG_VERBOSE=1 LOG_FLUSH_CYCLES=100}	-from gauge
+case	shift	{DEPTH {16} DATA_WIDTH {8}}	-widths {s_axis_input_tdata {8} count {32} maxcount {32}}
+case	distributed	{DEPTH {100} DATA_WIDTH {16} RAM_STYLE {"distributed"}}
+case	block	{DEPTH {600} DATA_WIDTH {13} RAM_STYLE {"block"}}
+case	ultra	{DEPTH {5000} DATA_WIDTH {72} RAM_STYLE {"ultra"}}
+case	narrow	{DEPTH {600} DATA_WIDTH {13} COUNT_WIDTH {10}}	-widths {count {10} maxcount {10}}
+case	gauge	{DEPTH {37} DATA_WIDTH {8} GAUGE {1}}	-views {simulation}
+case	gauge_log	{DATA_LOGFILE {"fifo_axi_gauge.log"} LOG_VERBOSE {1} LOG_FLUSH_CYCLES {100}}	-from gauge

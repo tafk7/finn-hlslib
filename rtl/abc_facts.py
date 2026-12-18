@@ -85,94 +85,104 @@ SEVERE = re.compile(r"^(CRITICAL WARNING|ERROR):\s*(?:\[([^\]]+)\])?")
 
 
 # ---------------------------------------------------------------------------
-# The canonical pins: the README's convention
+# The pins a facts file declares: each line expanded by its protocol
 
-CLOCKS = {"ap_clk": "in", "ap_clk2x": "in", "ap_rst_n": "in"}
-_AXIS = re.compile(
-    r"(?P<bus>(?P<side>[sm])_axis(?:_\w+?)?)_(?P<signal>tdata|tvalid|tready|tlast|tkeep)"
-)
-_AXILITE = re.compile(r"s_axilite_(?P<signal>[A-Z]+)")
-_AXI4 = re.compile(r"m_axi_(?P<bus>\w+?)_(?P<signal>[A-Z]+)")
-#: the directions at a manager or transmitter, by signal
-_AXIS_OUT = {"tdata": "out", "tvalid": "out", "tready": "in", "tlast": "out", "tkeep": "out"}
-_LITE_OUT = {
-    **{s: "out" for s in ("AWADDR", "AWPROT", "AWVALID", "WDATA", "WSTRB", "WVALID")},
-    **{s: "out" for s in ("BREADY", "ARADDR", "ARPROT", "ARVALID", "RREADY")},
-    **{s: "in" for s in ("AWREADY", "WREADY", "BRESP", "BVALID", "ARREADY")},
-    **{s: "in" for s in ("RDATA", "RRESP", "RVALID")},
+#: an AXI stream's signals and their directions at a transmitter
+STREAM = {"tdata": "out", "tvalid": "out", "tready": "in", "tlast": "out", "tkeep": "out"}
+#: AXI-Lite's signals and their directions at a subordinate
+AXILITE = {
+    **{s: "in" for s in ("AWADDR", "AWPROT", "AWVALID", "WDATA", "WSTRB", "WVALID")},
+    **{s: "in" for s in ("BREADY", "ARADDR", "ARPROT", "ARVALID", "RREADY")},
+    **{s: "out" for s in ("AWREADY", "WREADY", "BRESP", "BVALID", "ARREADY")},
+    **{s: "out" for s in ("RDATA", "RRESP", "RVALID")},
 }
-_ADDRESS = ("ID", "ADDR", "LEN", "SIZE", "BURST", "LOCK", "CACHE", "PROT", "QOS", "REGION", "USER")
-_AXI4_OUT = {
-    **{c + s: "out" for c in ("AW", "AR") for s in (*_ADDRESS, "VALID")},
-    "AWREADY": "in",
-    "ARREADY": "in",
-    "WREADY": "in",
-    "BREADY": "out",
-    "RREADY": "out",
-    **{"W" + s: "out" for s in ("DATA", "STRB", "LAST", "USER", "VALID")},
-    **{"B" + s: "in" for s in ("ID", "RESP", "USER", "VALID")},
-    **{"R" + s: "in" for s in ("ID", "DATA", "RESP", "LAST", "USER", "VALID")},
+_ADDRESS = ("ID", "ADDR", "LEN", "SIZE", "BURST", "LOCK", "CACHE", "PROT", "VALID")
+#: the signals the library's AXI4 managers carry, by channel, and their directions at
+#: a manager: no QOS, REGION or USER
+AXIMM = {
+    "read": {
+        **{"AR" + s: "out" for s in _ADDRESS},
+        "ARREADY": "in",
+        **{"R" + s: "in" for s in ("ID", "DATA", "RESP", "LAST", "VALID")},
+        "RREADY": "out",
+    },
+    "write": {
+        **{"AW" + s: "out" for s in _ADDRESS},
+        "AWREADY": "in",
+        **{"W" + s: "out" for s in ("DATA", "STRB", "LAST", "VALID")},
+        "WREADY": "in",
+        **{"B" + s: "in" for s in ("ID", "RESP", "VALID")},
+        "BREADY": "out",
+    },
 }
 #: the widths the protocols fix, by signal; a strobe or keep is its data's bytes
 FIXED = {
     **{s: 1 for s in ("tvalid", "tready", "tlast")},
-    **{s: 1 for s in _AXI4_OUT if s.endswith(("VALID", "READY", "LAST"))},
+    **{s: 1 for c in AXIMM.values() for s in c if s.endswith(("VALID", "READY", "LAST"))},
+    **{s: 1 for s in AXILITE if s.endswith(("VALID", "READY"))},
     **{c + s: w for c in ("AW", "AR") for s, w in [("PROT", 3), ("LEN", 8), ("SIZE", 3)]},
     **{c + s: w for c in ("AW", "AR") for s, w in [("BURST", 2), ("LOCK", 1), ("CACHE", 4)]},
-    **{c + s: w for c in ("AW", "AR") for s, w in [("QOS", 4), ("REGION", 4)]},
     "BRESP": 2,
     "RRESP": 2,
 }
 BYTES_OF = {"tkeep": "tdata", "WSTRB": "WDATA"}
+_FLIP = {"in": "out", "out": "in"}
 
 
 @dataclass(frozen=True)
 class Expected:
-    """What the facts and the convention say of a pin: its direction, the width the
-    protocol fixes (or the data pin whose bytes it counts), and why it is expected."""
+    """A pin as a line of the facts declares it: its direction, the width its protocol
+    fixes (or the data pin whose bytes it counts), and the line (directive, name)."""
 
     direction: str
-    width: int | None = None
-    bytes_of: str | None = None
-    by: str = "the convention"
+    width: int | None
+    bytes_of: str | None
+    key: tuple[str, str]
+    line: int
 
 
-def expected_pin(facts: "reader.Facts", name: str) -> Expected | None:
-    """A pin as the facts state it or the canonical convention names it; None where
-    neither does."""
-    for p in facts.pins:
-        if p.name == name:
-            return Expected(p.direction, by=f"pin {p.name}")
-    for s in facts.streams:
-        if name.startswith(s.prefix + "_t"):
-            signal = name[len(s.prefix) + 1 :]
-            if signal in _AXIS_OUT:
-                d = _AXIS_OUT[signal]
-                d = d if s.role == "transmitter" else {"in": "out", "out": "in"}[d]
-                return _with_width(Expected(d, by=f"stream {s.prefix}"), signal, s.prefix + "_")
-    if name in CLOCKS:
-        return Expected(CLOCKS[name], 1)
-    hit = _AXIS.fullmatch(name)
-    if hit:
-        d = _AXIS_OUT[hit["signal"]]
-        d = d if hit["side"] == "m" else {"in": "out", "out": "in"}[d]
-        return _with_width(Expected(d), hit["signal"], hit["bus"] + "_")
-    hit = _AXILITE.fullmatch(name)
-    if hit and hit["signal"] in _LITE_OUT:
-        d = {"in": "out", "out": "in"}[_LITE_OUT[hit["signal"]]]
-        return _with_width(Expected(d), hit["signal"], "s_axilite_")
-    hit = _AXI4.fullmatch(name)
-    if hit and hit["signal"] in _AXI4_OUT:
-        return _with_width(
-            Expected(_AXI4_OUT[hit["signal"]]), hit["signal"], f"m_axi_{hit['bus']}_"
-        )
-    return None
-
-
-def _with_width(e: Expected, signal: str, prefix: str) -> Expected:
-    if signal in BYTES_OF:
-        return Expected(e.direction, None, prefix + BYTES_OF[signal], e.by)
-    return Expected(e.direction, FIXED.get(signal), None, e.by)
+def declared_pins(facts: "reader.Facts") -> dict[str, Expected]:
+    """Every pin the facts' lines declare, each line expanded by its protocol. A pin two
+    lines declare, or a signal -absent names that its bus does not carry, is refused,
+    naming the file and line."""
+    out: dict[str, Expected] = {}
+    for d in facts.declarations:
+        key, where = (d.directive, d.named), f"{facts.path}:{d.line}: {d.directive} {d.named}"
+        pins: list[tuple[str, str, str]] = []  # (pin, direction, signal)
+        if isinstance(d, (reader.Clock, reader.Reset)):
+            pins.append((d.pin, "in", ""))
+        elif isinstance(d, reader.Pin):
+            pins.append((d.name, d.direction, ""))
+        elif isinstance(d, reader.Stream):
+            for signal in ("tdata", "tvalid", "tready", *d.extra):
+                direction = STREAM[signal]
+                pins.append(
+                    (
+                        f"{d.prefix}_{signal}",
+                        direction if d.role == "transmitter" else _FLIP[direction],
+                        signal,
+                    )
+                )
+        else:
+            if isinstance(d, reader.AxiLite):
+                signals = dict(AXILITE)
+            else:
+                signals = {k: v for c in d.channels for k, v in AXIMM[c].items()}
+            for signal in d.absent:
+                if signals.pop(signal, None) is None:
+                    raise ValueError(f"{where}: -absent {signal}, which the bus does not carry")
+            pins += [(f"{d.prefix}_{s}", direction, s) for s, direction in signals.items()]
+        for pin, direction, signal in pins:
+            if pin in out:
+                other = out[pin]
+                raise ValueError(
+                    f"{where}: declares {pin}, which {' '.join(other.key)} at line"
+                    f" {other.line} declares"
+                )
+            width = 1 if isinstance(d, (reader.Clock, reader.Reset)) else FIXED.get(signal)
+            bytes_of = pin[: -len(signal)] + BYTES_OF[signal] if signal in BYTES_OF else None
+            out[pin] = Expected(direction, width, bytes_of, key, d.line)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -660,13 +670,13 @@ class Selection:
                 self.compiled = self.compiled and ok
         return self.compiled
 
-    def wrapper(self, label: str, instances: Mapping[str, Mapping[str, Any]], body=()) -> str:
-        """A module instantiating the top once per instance at its parameters, pins
-        open, and the body's lines after them; its name."""
+    def wrapper(self, label: str, instances: Mapping[str, Mapping[str, str]], body=()) -> str:
+        """A module instantiating the top once per instance at its parameters (each a
+        literal's text), pins open, and the body's lines after them; its name."""
         name = f"{WRAPPER}_{label}"
         lines = [f"module {name};"]
         for instance, parameters in instances.items():
-            association = ", ".join(f".{k}({reader.render(v)})" for k, v in parameters.items())
+            association = ", ".join(f".{k}({v})" for k, v in parameters.items())
             lines.append(f"\t{self.top} #({association}) {instance} ();")
         lines += list(body)
         (self.dir / f"{name}.sv").write_text("\n".join(lines + ["endmodule"]) + "\n")
@@ -1039,6 +1049,8 @@ class Check:
     ):
         self.module = module
         self.facts = reader.facts(module)
+        #: every pin the facts declare
+        self.declared = declared_pins(self.facts)
         self.work = work
         self.part = part or PART
         self.project = project
@@ -1080,7 +1092,7 @@ class Check:
         for key, cases in groups.items():
             sel = Selection(self, key)
             self.selections[key] = sel
-            failure, invs = sel.read({c.name: c.parameters for c in cases})
+            failure, invs = sel.read({c.name: c.texts for c in cases})
             if failure:
                 self.faults.add(("cases",), f"in {sel.name}: {failure}")
                 continue
@@ -1101,9 +1113,7 @@ class Check:
                 continue
             cases = groups[key]
             parts = {c.name: c.part for c in cases if c.part}
-            designs, cells, _ = vivado(
-                sel, {c.name: c.parameters for c in cases}, probes_v[key], parts
-            )
+            designs, cells, _ = vivado(sel, {c.name: c.texts for c in cases}, probes_v[key], parts)
             self.designs[sel.name] = designs
             invs = self.inventories.get(sel.name)
             for c in cases:
@@ -1194,66 +1204,52 @@ class Check:
                         self.listed.setdefault(name, set()).add(sel_name)
 
     def compare_pins(self, inv: Inventory, case: "reader.Case", at: str) -> None:
-        facts = self.facts
+        """The tools' pins against the pins the facts declare, both ways: each pin listed
+        is declared, with its direction and the width its protocol fixes, and each pin
+        declared is listed; a tie fits its pin, each -widths entry holds, and Vivado's
+        pins equal XSim's."""
+        declared = self.declared
         for name, pin in sorted(inv.pins.items()):
-            e = expected_pin(facts, name)
+            e = declared.get(name)
             if e is None:
-                self.faults.add(
-                    ("pin", name),
-                    "a pin of the top that is neither canonical nor stated (pin, stream)",
-                )
+                self.faults.add(("pin", name), f"a pin of the top in {at} that no line declares")
                 continue
-            line = next((p.line for p in facts.pins if p.name == name), None)
             if pin.direction != e.direction:
                 self.faults.add(
-                    ("pin", name), f"an {pin.direction}put, {e.by} says {e.direction}put", line
+                    e.key,
+                    f"{name} is an {pin.direction}put in {at}, not an {e.direction}put",
+                    e.line,
                 )
             if e.width is not None and pin.width != e.width:
                 self.faults.add(
-                    ("pin", name),
-                    f"{pin.width} bits wide in {at}, its protocol fixes {e.width}",
-                    line,
+                    e.key, f"{name} is {pin.width} bits wide in {at}, not {e.width}", e.line
                 )
-            if (
-                e.bytes_of is not None
-                and e.bytes_of in inv.pins
-                and pin.width * 8 != inv.pins[e.bytes_of].width
-            ):
+            data = inv.pins.get(e.bytes_of) if e.bytes_of else None
+            if data is not None and pin.width * 8 != data.width:
                 self.faults.add(
-                    ("pin", name), f"{pin.width} bits in {at}, not the bytes of {e.bytes_of}", line
+                    e.key,
+                    f"{name} is {pin.width} bits in {at}, not a bit per byte of {e.bytes_of}",
+                    e.line,
                 )
-        for p in facts.pins:
-            if p.name not in inv.pins:
-                self.faults.add(("pin", p.name), f"stated, but no pin of the top in {at}", p.line)
-                continue
-            if p.clock is not None:
-                clock = inv.pins.get(p.clock)
-                if clock is None or clock.direction != "in" or clock.width != 1:
+        for name, e in declared.items():
+            if name not in inv.pins:
+                self.faults.add(e.key, f"declares {name}, which the top lacks in {at}", e.line)
+        for d in self.facts.declarations:
+            if isinstance(d, reader.Pin) and d.tie is not None and d.name in inv.pins:
+                bits = inv.pins[d.name].width
+                if d.tie >= 2**bits:
                     self.faults.add(
-                        ("pin", p.name),
-                        f"its clock {p.clock} is no one-bit input of the top",
-                        p.line,
+                        (d.directive, d.name),
+                        f"its tie {d.tie} does not fit its {bits} bits in {at}",
+                        d.line,
                     )
-            if p.tie is not None and not 0 <= p.tie < 2 ** inv.pins[p.name].width:
-                self.faults.add(
-                    ("pin", p.name),
-                    f"its tie {p.tie} does not fit its {inv.pins[p.name].width} bits in {at}",
-                    p.line,
-                )
-        for s in facts.streams:
-            if f"{s.prefix}_tvalid" not in inv.pins:
-                self.faults.add(
-                    ("stream", s.prefix),
-                    f"stated, but the top has no {s.prefix}_tvalid in {at}",
-                    s.line,
-                )
         for pin, bits in case.widths.items():
             got = inv.pins.get(pin)
-            if got is None:
+            if pin not in declared:
                 self.faults.add(
-                    ("case", case.name), f"-widths names {pin}, no pin of the top", case.line
+                    ("case", case.name), f"-widths names {pin}, which no line declares", case.line
                 )
-            elif got.width != bits:
+            elif got is not None and got.width != bits:
                 self.faults.add(
                     ("case", case.name),
                     f"{pin} is {got.width} bits wide in {inv.selection}, the case says {bits}",
@@ -1264,9 +1260,11 @@ class Check:
             v = {p.name: (p.direction, p.width) for p in inv.vivado_pins.values()}
             for name in sorted(set(x) | set(v)):
                 if x.get(name) != v.get(name):
+                    e = declared.get(name)
                     self.faults.add(
-                        ("pin", name),
-                        f"Vivado reads {v.get(name)}, XSim {x.get(name)} (direction, bits) in {at}",
+                        e.key if e else ("pin", name),
+                        f"Vivado reads {name} {v.get(name)}, XSim {x.get(name)} (direction, bits) in {at}",
+                        e.line if e else None,
                     )
 
     def compare_param(
@@ -1456,7 +1454,7 @@ class Check:
             for view, value, claim in self.domains(p):
                 if view == "synthesis":
                     label = f"v_{p.name}_{len(probes[key])}"
-                    probes[key][label] = {**case.parameters, p.name: value}
+                    probes[key][label] = {**case.texts, p.name: reader.render(value)}
                     expected[key][label] = (
                         "refused",
                         f"{p.name}={reader.render(value)} {claim}",
@@ -1479,7 +1477,7 @@ class Check:
                     continue
                 missing = "unstaged_" + named.parameters[p.name]
                 label = f"v_{p.name}_missing"
-                probes[key][label] = {**named.parameters, p.name: missing}
+                probes[key][label] = {**named.texts, p.name: reader.render(missing)}
                 expected[key][label] = ("refused-file", missing, p.name)
 
     def vivado_probe_results(self, sel: Selection, designs: Mapping[str, Design], expected) -> None:
@@ -1522,7 +1520,7 @@ class Check:
             return
         key, case = found
         sel = self.selections[key]
-        given = dict(case.parameters)
+        given = dict(case.texts)
         # every listed constant the facts do not state is a localparam: overriding it is refused
         sources_done: set[tuple] = set()
         for skey, s in self.selections.items():
@@ -1532,7 +1530,7 @@ class Check:
             sources_done.add(ident)
             first = groups[skey][0]
             for name in sorted(n for n, sels in self.listed.items() if s.name in sels):
-                ok, _, text = s.elaborate(f"local_{name}", {"probe": {**first.parameters, name: 1}})
+                ok, _, text = s.elaborate(f"local_{name}", {"probe": {**first.texts, name: "1"}})
                 refused = not ok and LOCALPARAM in text
                 self.note(
                     f"probe override of {name} in {s.name} (XSim): {'refused as a localparam' if refused else 'NOT refused as a localparam'}: {first_lines(text)}"
@@ -1584,7 +1582,9 @@ class Check:
             value = c.value
             if p.type == "shortreal":
                 value = _walk(c.value, lambda bits: struct.unpack(">f", bytes.fromhex(bits))[0])
-            ok, _, text = sel.elaborate(f"given_{p.name}", {"probe": {**given, p.name: value}})
+            ok, _, text = sel.elaborate(
+                f"given_{p.name}", {"probe": {**given, p.name: reader.render(value)}}
+            )
             self.note(
                 f"probe {p.name} given at its default {reader.render(value)} in {sel.name} (XSim): {'accepted' if ok else 'REFUSED: ' + first_lines(text)}"
             )
@@ -1603,7 +1603,7 @@ class Check:
                 s = self.selections[skey]
                 self.probes += 1
                 ok, text = s.simulate(
-                    f"domain_{p.name}_{self.probes}", {**scase.parameters, p.name: value}
+                    f"domain_{p.name}_{self.probes}", {**scase.texts, p.name: reader.render(value)}
                 )
                 what = f"{p.name}={reader.render(value)} {claim}"
                 self.note(
@@ -1618,7 +1618,7 @@ class Check:
                 continue
             skey, scase = tie
             s = self.selections[skey]
-            ok, text = s.simulate(f"tie_{p.name}", {**scase.parameters, p.name: p.alone})
+            ok, text = s.simulate(f"tie_{p.name}", {**scase.texts, p.name: reader.render(p.alone)})
             what = f"{p.name}={reader.render(p.alone)} alone, tied to {' '.join(p.tied)}"
             self.note(
                 f"probe {what} in {s.name} (XSim): {'ACCEPTED' if ok else 'refused: ' + first_lines(text)}"

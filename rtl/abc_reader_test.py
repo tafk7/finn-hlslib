@@ -322,7 +322,7 @@ class Facts(unittest.TestCase):
             self.assertRaises(ValueError) as caught,
         ):
             abc_reader.facts("g/top")
-        expected = message.format(path=root / "g/top.facts")
+        expected = message.replace("{path}", str(root / "g/top.facts"))
         self.assertTrue(str(caught.exception).startswith(expected), str(caught.exception))
 
     def test_every_facts_file_reads(self):
@@ -336,15 +336,23 @@ class Facts(unittest.TestCase):
             """\
             # a top
             param\tW\t{int unsigned}\t-min 1 -max 64
-            param\tD\tlogic\t-packed {W} -dims {N 2*N} -default
-            param\tN\t{int unsigned}\t-default -tied {W} -alone 3
-            param\tS\tuntyped\t-default -values {"a" "b c"} -synthesis {"a"}
+            param\tD\tlogic\t-packed {W} -dims {N {2 * N}} -default
+            param\tN\t{int unsigned}\t-default -tied {W} -alone {3}
+            param\tS\tuntyped\t-default -values {"a" {"b c"} "1" 1} -synthesis {"a"}
             param\tF\tstring\t-default -opens prefix -missing ignored
-            pin\tcount\tout\t-clock ap_clk
-            pin\tgo\tin\t-tie 0
-            stream\ts_params\treceiver
-            case\tbase\t{W=8 S="a" D='{'{1, 2}, '{3, 4}}}\t-widths {count=4}
-            case\tnarrow\t{W=4 S="b c"}\t-from base -omit {D} -views {simulation} -part xc7z020clg400-1
+            clock\tap_clk
+            clock\tap_clk2x
+            reset\tap_rst_n
+            stream\ts_axis_params\treceiver
+            stream\tm_axis\ttransmitter\t-with {tlast tkeep}\t-clock ap_clk2x
+            axilite\t-prefix s_axi\t-absent {AWPROT ARPROT}
+            aximm\tddr\t-read
+            aximm\tout\t-prefix m_axi_o\t-absent {BID}
+            pin\tcount\tout
+            pin\tgo\tin\t-tie {0}
+            case\tbase\t{W {8} S {"a"} D {'{'{1, 2}, '{3, 4}}}}\t-widths {count {4}} \\
+            \t-generate {@python@ @src@/gen.py {a b}}
+            case\tnarrow\t{W {4} S {"b c"}}\t-from base -omit {D} -views {simulation} -part xc7z020clg400-1
             mismatch\tm\tp\t{top.sv:10 top.sv:12}\t{truncated by design}
             """
         )
@@ -354,30 +362,77 @@ class Facts(unittest.TestCase):
         self.assertEqual(
             (w.type, w.minimum, w.maximum, w.default, w.line), ("int unsigned", 1, 64, False, 2)
         )
-        self.assertEqual((d.packed, d.dims, d.default), (("W",), ("N", "2*N"), True))
+        self.assertEqual((d.packed, d.dims, d.default), (("W",), ("N", "2 * N"), True))
         self.assertEqual((n.tied, n.alone), (("W",), 3))
-        self.assertEqual((s.type, s.values, s.synthesis), ("untyped", ("a", "b c"), ("a",)))
+        self.assertEqual((s.type, s.values, s.synthesis), ("untyped", ("a", "b c", "1", 1), ("a",)))
         self.assertEqual((fp.opens, fp.missing), ("prefix", "ignored"))
+        r = abc_reader
         self.assertEqual(
-            f.pins,
-            (abc_reader.Pin("count", "out", 7, "ap_clk"), abc_reader.Pin("go", "in", 8, None, 0)),
+            f.declarations,
+            (
+                r.Clock("ap_clk", 7),
+                r.Clock("ap_clk2x", 8),
+                r.Reset("ap_rst_n", 9, "ap_clk"),
+                r.Stream("s_axis_params", "receiver", 10),
+                r.Stream("m_axis", "transmitter", 11, ("tlast", "tkeep"), "ap_clk2x"),
+                r.AxiLite("s_axi", 12, ("AWPROT", "ARPROT")),
+                r.AxiMM("ddr", "m_axi_ddr", 13, ("read",)),
+                r.AxiMM("out", "m_axi_o", 14, ("read", "write"), ("BID",)),
+                r.Pin("count", "out", 15),
+                r.Pin("go", "in", 16, "ap_clk", 0),
+            ),
         )
-        self.assertEqual(f.streams, (abc_reader.Stream("s_params", "receiver", 9),))
         base, narrow = f.cases
         self.assertEqual(base.parameters, {"W": 8, "S": "a", "D": ((1, 2), (3, 4))})
+        self.assertEqual(base.texts, {"W": "8", "S": '"a"', "D": "'{'{1, 2}, '{3, 4}}"})
         self.assertEqual(
-            (base.views, base.widths, base.part), (("synthesis", "simulation"), {"count": 4}, None)
+            (base.views, base.widths, base.part, base.generate, base.line),
+            (
+                ("synthesis", "simulation"),
+                {"count": 4},
+                None,
+                ("@python@", "@src@/gen.py", "a b"),
+                17,
+            ),
         )
         self.assertEqual(narrow.parameters, {"W": 4, "S": "b c"})
         self.assertEqual(
-            (narrow.views, narrow.widths, narrow.part), (("simulation",), {}, "xc7z020clg400-1")
+            (narrow.views, narrow.widths, narrow.part, narrow.generate),
+            (("simulation",), {}, "xc7z020clg400-1", base.generate),
         )
         self.assertEqual(f.views, ("synthesis", "simulation"))
         (m,) = f.mismatches
         self.assertEqual(
-            (m.module, m.port, m.sites, m.reason),
-            ("m", "p", (("top.sv", 10), ("top.sv", 12)), "truncated by design"),
+            (m.module, m.port, m.sites, m.reason, m.line),
+            ("m", "p", (("top.sv", 10), ("top.sv", 12)), "truncated by design", 20),
         )
+
+    def test_values_verbatim(self):
+        # a quote is an ordinary character: a string's value keeps its quotes, and a
+        # string of a blank or of a quote is written as the literal it is
+        f = self.read(
+            """\
+            param\tL\tuntyped\t-default
+            param\tR\tshortreal\t-dims {2} -default
+            case\tblank\t{L {" "}}
+            case\tquote\t{L {"\\""} R {'{1.5, -2e3}}}
+            case\tnumber\t{L {1}}
+            case\tdigits\t{L {"1"}}
+            case\tbased\t{L {8'hff}}
+            """
+        )
+        got = {c.name: (c.texts["L"], c.parameters["L"]) for c in f.cases}
+        self.assertEqual(
+            got,
+            {
+                "blank": ('" "', " "),
+                "quote": ('"\\""', '"'),
+                "number": ("1", 1),
+                "digits": ('"1"', "1"),
+                "based": ("8'hff", 255),
+            },
+        )
+        self.assertEqual(f.cases[1].parameters["R"], (1.5, -2000.0))
 
     def test_literals(self):
         for text, value in [
@@ -392,16 +447,47 @@ class Facts(unittest.TestCase):
             ('" "', " "),
             ('""', ""),
             (r'"a\"b"', 'a"b'),
+            (r'"a\\"', "a\\"),
+            (r'"\n\t\101\x42"', "\n\tAB"),
             ("'{1, 2, 3}", (1, 2, 3)),
             ("'{'{1,2},'{3,4}}", ((1, 2), (3, 4))),
             ("""'{"a", "b,c"}""", ("a", "b,c")),
+            ("""'{"a\\\\", "b"}""", ("a\\", "b")),
+            ("""'{"}", "{"}""", ("}", "{")),
         ]:
             with self.subTest(text=text):
                 self.assertEqual(abc_reader.literal(text), value)
-        for value in (0, -3, 1.5, "x", 'a"b', (1, (2, 3)), ("a", "b")):
+        for value in (
+            0,
+            -3,
+            1.5,
+            "x",
+            'a"b',
+            "a\\",
+            'a\\"',
+            "\n\x01",
+            (1, (2, 3)),
+            ("a", "b"),
+            ("a\\", "b"),
+            ('a"b', "c"),
+            ('a\\"', "b"),
+        ):
             with self.subTest(value=value):
                 self.assertEqual(abc_reader.literal(abc_reader.render(value)), value)
-        for text in ("block", "1.", "'{1,", "0x10"):
+        for text in (
+            "block",
+            "1.",
+            "'{1,",
+            "0x10",
+            '"a" "b"',
+            '"" ""',
+            '"a',
+            '"a\\q"',
+            "'{1, {2}",
+            "'{1, 2}}",
+            "'{}",
+            "'{1,,2}",
+        ):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 abc_reader.literal(text)
 
@@ -410,66 +496,140 @@ class Facts(unittest.TestCase):
             abc_reader.facts("g/top")
 
     def test_refusals_name_file_and_line(self):
-        case = "case\tbase\t{W=8}\n"
+        case = "case\tbase\t{W {8}}\n"
         for text, message in [
             ("\nimport x\n", "{path}:2: import is a directive of an .abc file"),
             ("read_sv x.sv\n", "{path}:1: read_sv is a directive of an .abc file"),
             ("parameter W int\n", "{path}:1: unknown facts directive parameter"),
+            ("{param} W int\n", "{path}:1: a braced word where a directive begins"),
             ("param W integer\n", "{path}:1: param W: type integer is none of"),
             (
                 "param W int -packed {4}\n",
                 "{path}:1: param W: -packed is for a bit or logic vector",
             ),
             ("param W string -min 1\n", "{path}:1: param W: -min and -max bound an integral type"),
+            ("param W int -min abc -default\n", "{path}:1: param W: -min: abc: not a literal"),
+            ("param W int -max 1.5\n", "{path}:1: param W: -max takes an integer"),
+            ("param W int -min 10 -max 5\n", "{path}:1: param W: -min 10 lies above -max 5"),
+            ("param W int -min 2 -values {1 2}\n", "{path}:1: param W: 1 lies outside -min"),
             (
                 "param W {int unsigned} -values {-1}\n",
                 "{path}:1: param W: -1 is no value of int unsigned",
             ),
+            ('param S string -values {"unterminated}\n', '{path}:1: param S: "unterminated: a'),
             (
                 "param W int -values {1 2} -synthesis {3}\n",
                 "{path}:1: param W: -synthesis names values",
             ),
             ("param W int -tied {V}\n", "{path}:1: param W: -tied and -alone go together"),
+            ("param W int -tied {V V} -alone {1}\n", "{path}:1: param W: -tied: a name given"),
             ("param W string -opens file\n", "{path}:1: param W: -opens and -missing go together"),
             (
                 "param W int -opens file -missing ignored\n",
                 "{path}:1: param W: a parameter that names",
             ),
             ("param W int -default -sometimes\n", "{path}:1: unknown option -sometimes"),
+            ("param W int -default -min\n", "{path}:1: -min takes a value"),
+            ("param W int -default -default\n", "{path}:1: -default given twice"),
+            (
+                "param W {int unsigned} xdefault xmin 2\n",
+                "{path}:1: xdefault is no option (an option begins with -)",
+            ),
+            ("param W {int unsigned} {-default}\n", "{path}:1: -default is no option"),
             ("param W int\nparam W int\n", "{path}:2: param W stated twice"),
             ("param W bit -packed {V}\n" + case, "{path}:1: param W: extent V names no stated"),
-            ("param W int -tied {V} -alone 1\n" + case, "{path}:1: param W: -tied names other"),
+            ("param W int -tied {V} -alone {1}\n" + case, "{path}:1: param W: -tied names other"),
             ("param W int\n", "{path}: no case"),
             (
-                "param W int\ncase base {W=8} -from x\n",
+                "param W int\ncase base {W {8}} -from x\n",
                 "{path}:2: case base: -from x, no case before",
             ),
-            ("param W int\ncase base {W=8} -omit {V}\n", "{path}:2: case base: -omit V, which"),
-            ("param W int\ncase base {V=8}\n", "{path}:2: case base: V is no stated parameter"),
-            ("param W int\ncase base {W=8 X}\n", "{path}:2: case base: X is no NAME=value"),
-            ("param W int\ncase base {W=1.5}\n", "{path}:2: case base: W=1.5 is no value of int"),
-            ("param W int -max 4\ncase base {W=8}\n", "{path}:2: case base: W=8 lies outside"),
+            ("param W int\ncase base {W {8}} -omit {V}\n", "{path}:2: case base: -omit V, which"),
+            ("param W int\ncase base {V {8}}\n", "{path}:2: case base: V is no stated parameter"),
             (
-                "param W bit -synthesis {0}\ncase base {W=1}\n",
-                "{path}:2: case base: W=1 lies outside",
+                "param W int\ncase base {W=8}\n",
+                "{path}:2: case base: {W=8} is no list of name and braced-value pairs",
             ),
             (
-                "param W int\nparam V int\ncase base {W=1}\n",
+                "param W int\ncase base {W 8}\n",
+                "{path}:2: case base: W's value is braced, W {8}",
+            ),
+            (
+                "param W int\ncase base {W {8} X}\n",
+                "{path}:2: case base: {W {8} X} is no list of name and braced-value pairs",
+            ),
+            ("param W int\ncase base {W {8} W {9}}\n", "{path}:2: case base: W given twice"),
+            (
+                "param W int\ncase base {W {8}} -generate {echo hi}\ncase w {W=8}\n",
+                "{path}:3: case w: {W=8} is no list",
+            ),
+            ("param W int\ncase base {W {8}} -generate {}\n", "{path}:2: case base: -generate"),
+            (
+                "param W int\ncase base {W {1.5}}\n",
+                "{path}:2: case base: W {1.5} is no value of int",
+            ),
+            ("param W int -max 4\ncase base {W {8}}\n", "{path}:2: case base: W {8} lies outside"),
+            (
+                "param W bit -synthesis {0}\ncase base {W {1}}\n",
+                "{path}:2: case base: W {1} lies outside",
+            ),
+            (
+                "param W int\nparam V int\ncase base {W {1}}\n",
                 "{path}:3: case base: omits V, which has no default",
             ),
             (
-                "param W int\ncase base {W=1} -views {hardware}\n",
+                "param W int\ncase base {W {1}} -views {hardware}\n",
                 "{path}:2: case base: -views among",
             ),
             (
-                "param W int\ncase base {W=1} -widths {count=0}\n",
-                "{path}:2: case base: count=0 is no pin=bits",
+                "param W int\ncase base {W {1}} -widths {count {0}}\n",
+                "{path}:2: case base: -widths count {0} is no number of bits",
             ),
-            ("pin go out -tie 0\n", "{path}:1: pin go: -tie is an input's"),
+            (
+                "param W int\ncase base {W {1}} -widths {count=8}\n",
+                "{path}:2: case base: -widths: {count=8} is no list of name",
+            ),
+            ("clock\n", "{path}:1: clock takes a pin"),
+            ("clock ap_clk -clock ap_clk\n", "{path}:1: clock takes a pin"),
+            ("clock ap_clk\nclock ap_clk\n", "{path}:2: clock ap_clk declared twice"),
+            ("reset ap_rst_n\n" + case, "{path}:1: reset ap_rst_n: its clock ap_clk is declared"),
+            (
+                "clock ap_clk\nstream s_x receiver -clock no_such_clk\n",
+                "{path}:2: stream s_x: its clock no_such_clk is declared by no clock line",
+            ),
+            ("clock ap_clk\npin go out -tie {0}\n", "{path}:2: pin go: -tie is an input's"),
+            ("clock ap_clk\npin go in -tie {1.5}\n", "{path}:2: pin go: -tie takes an integer"),
             ("pin go sideways\n", "{path}:1: pin takes a name, in or out"),
             ("stream s_x source\n", "{path}:1: stream takes a prefix"),
+            ("stream s_x receiver -with {tuser}\n", "{path}:1: stream s_x: -with takes tlast"),
+            ("aximm m -read -write\n", "{path}:1: aximm m: -read or -write, not both"),
+            ("axilite s_axi\n", "{path}:1: s_axi is no option"),
             ("mismatch m p {top.sv} {why}\n", "{path}:1: mismatch: top.sv is no file:line"),
             ("mismatch m p {top.sv:1}\n", "{path}:1: mismatch takes a module, a port"),
+        ]:
+            with self.subTest(text=text):
+                self.assertRefused(text, message)
+
+    def test_malformed_braces_refused(self):
+        # unbalanced and stray braces, wherever they stand, name the file and line
+        head = "param W {int unsigned}\nparam S string -default\n"
+        for text, message in [
+            (head + 'case base {S {"{"}}\n', "{path}:3: a { that no } closes"),
+            (head + "case base {W {8}} }\n", "{path}:3: a } that closes no {"),
+            (head + "case base {W {8}}}\n", "{path}:3: '}' follows a closing }"),
+            (
+                head + "case base {W {8}}\nmismatch m p {f.sv:1} {reason with } brace}\n",
+                "{path}:4: a } that closes no {",
+            ),
+            (head + "case base {W {8}} -omit {} x}\n", "{path}:3: a } that closes no {"),
+            (head + "case base {W {8 }\n", "{path}:3: a { that no } closes"),
+            (head + "case base {W {8}} -widths {} {\n\n", "{path}:3: a { that no } closes"),
+            (head + "case base {W {8}} -views {} {}x\n", "{path}:3: 'x' follows a closing }"),
+            (head + "param V bit -default -values '{1,\n", "{path}:3: '{1,: braces that"),
+            (head + "case base {W {8}} -views {{} }}\n", "{path}:3: '}' follows a closing }"),
+            (head + "case base {W {8 } -omit {S}\n", "{path}:3: a { that no } closes"),
+            (head + "case base {W {8}} -omit {} {S}}\n", "{path}:3: '}' follows a closing }"),
+            (head + 'case base {S {"x}"}}\n', "{path}:3: '}' follows a closing }"),
         ]:
             with self.subTest(text=text):
                 self.assertRefused(text, message)
