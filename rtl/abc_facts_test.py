@@ -186,6 +186,11 @@ class Types(unittest.TestCase):
             with self.subTest(want=want, typename=r["typename"]):
                 self.assertEqual(self.candidates(r), [want])
 
+    def test_untyped_digits(self):
+        # an untyped parameter given the string "1": XSim lists its text 1, Vivado a string
+        r = self.readings("", False, True, ((7, 0),), "1", "1", "string")
+        self.assertEqual(self.candidates(r), ["untyped"])
+
 
 class Tree:
     """A temporary rtl/ tree with a top's .abc and .facts, as the reader's root."""

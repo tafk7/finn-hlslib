@@ -510,7 +510,9 @@ def typed(kind: str, width: tuple[tuple[int, int], ...], r: Mapping[str, Any]) -
     if not listed:
         return False
     if kind == "untyped":
-        return vivado_type in (None, "int") or not (_DECIMAL.match(text) or _BINARY.match(text))
+        # only a parameter declared without a type has a blank $typename; its value
+        # may be any, a string of digits as well as a number
+        return True
     if vivado_type not in (None, "string"):
         return False
     if kind in ("int unsigned", "int"):
