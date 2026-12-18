@@ -1581,9 +1581,9 @@ class Check:
             c = inv.constants.get(p.name)
             if c is None or c.value is None:
                 continue
-            value = (
-                c.value if p.type != "shortreal" else struct.unpack(">f", bytes.fromhex(c.value))[0]
-            )
+            value = c.value
+            if p.type == "shortreal":
+                value = _walk(c.value, lambda bits: struct.unpack(">f", bytes.fromhex(bits))[0])
             ok, _, text = sel.elaborate(f"given_{p.name}", {"probe": {**given, p.name: value}})
             self.note(
                 f"probe {p.name} given at its default {reader.render(value)} in {sel.name} (XSim): {'accepted' if ok else 'REFUSED: ' + first_lines(text)}"

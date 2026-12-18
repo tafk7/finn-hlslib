@@ -336,6 +336,31 @@ class Compare(unittest.TestCase):
 
 
 class Probes(unittest.TestCase):
+    def test_shortreal_array_given_by_no_case(self):
+        # bound by name at the value the base case reads, element by element
+        with Tree(FACTS + "param\tK\tshortreal\t-dims {2}\t-default\n") as root:
+            check = abc_facts.Check("g/top", root / "work", None, None, [])
+            case = check.facts.cases[0]
+            inv = inventory("base", "simulation")
+            inv.constants["K"] = abc_facts.Constant(
+                "K", "1.0,2.0", ((0, 1),), value=("3f800000", "40000000")
+            )
+            check.inventories = {"simulation": {"base": inv}}
+            check.selections = {"simulation": abc_facts.Selection(check, "simulation")}
+            bound = {}
+
+            def elaborate(label, instances, body=(), debug="off"):
+                bound[label] = instances["probe"]
+                return True, "", ""
+
+            with mock.patch.object(abc_facts.Selection, "elaborate", side_effect=elaborate):
+                try:
+                    check.xsim_probes({"simulation": [case]})
+                except TypeError as error:
+                    self.fail(f"the probe of a shortreal array given by no case: {error}")
+            self.assertEqual(bound["given_K"]["K"], (1.0, 2.0))
+
+
     def test_vivado_acceptance_by_whole_line(self):
         # a refused case whose name begins another's, which Vivado accepted
         with Tree(FACTS) as root:
