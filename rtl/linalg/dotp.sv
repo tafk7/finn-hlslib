@@ -34,6 +34,17 @@
  *	TH > 1 interleaves the accumulation of TH independent dot products cycle
  *	by cycle (the TH vectors of a weight tile): feedback goes through the C
  *	port from a ring of TH-1 registers.
+ *
+ *	ACCU_WIDTH sizes each result: p[l] carries the low ACCU_WIDTH bits of
+ *	the sum above, and the caller chooses to read them as two's complement
+ *	or as unsigned. They are the sum itself when, in the caller's reading,
+ *	ACCU_WIDTH bits hold the sum and the sum over each subset of its
+ *	products x[l][s] * y[s], since the slice of each SIMD index s
+ *	accumulates its own share of them before the shares meet. ACCU_WIDTH
+ *	may be below the width of a product of the operand types: weights
+ *	fixed at build time give each product a range that includes 0, and the
+ *	sum of those ranges then bounds every subset too. A sum outside the
+ *	caller's bound may come out wrong without an error from the core.
  ***************************************************************************/
 
 module dotp import dotp_pkg::*; #(
@@ -102,10 +113,6 @@ module dotp import dotp_pkg::*; #(
 	localparam int unsigned  B_WIDTH = b_width(VERSION);	// width of the B datapath
 	localparam int unsigned  P_WIDTH = p_width(VERSION);	// width of the P datapath
 
-	// Product width: a signed result of two unsigned operands needs a sign bit,
-	// one of two signed operands omits the redundant one (range corner).
-	localparam int unsigned  PRODUCT_WIDTH = X_WIDTH + Y_WIDTH + !(X_SIGNED || Y_SIGNED) - (X_SIGNED && Y_SIGNED);
-
 	initial begin
 		if(!(VERSION inside { DSP48E1, DSP48E2, DSP58 })) begin
 			$error("%m: VERSION=%0d is not a supported DSP version (1=DSP48E1, 2=DSP48E2, 3=DSP58).", VERSION);
@@ -137,8 +144,8 @@ module dotp import dotp_pkg::*; #(
 				B_WIDTH, B_WIDTH - 1 + Y_SIGNED);
 			$finish;
 		end
-		if(ACCU_WIDTH < PRODUCT_WIDTH) begin
-			$error("%m: ACCU_WIDTH=%0d is too narrow for a %0d-bit product.", ACCU_WIDTH, PRODUCT_WIDTH);
+		if(ACCU_WIDTH == 0) begin
+			$error("%m: ACCU_WIDTH is 0, a result needs at least one bit.");
 			$finish;
 		end
 	end
