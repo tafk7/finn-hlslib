@@ -138,13 +138,18 @@ class LibraryTree(unittest.TestCase):
 
 
 class Constraints(Case):
-    """`read_xdc [synth|impl] [-top] <file>...`, as abc.tcl reads it."""
+    """`read_xdc [synth|impl] [-top | -ref <module>] <file>...`, as abc.tcl reads it."""
 
     def read(self, line: str) -> list:
+        """The constraints of a module reading `line`, which the reader must accept."""
         with Tree(
             {"g/m.abc": f"read_sv m.sv\n{line}\n", "g/m.sv": "", "g/a.xdc": "", "g/b.xdc": ""}
         ):
-            return [s for s in abc_reader.sources("g/m") if s.kind == "xdc"]
+            try:
+                srcs = abc_reader.sources("g/m")
+            except ValueError as refusal:
+                self.fail(f"{line!r} refused: {refusal}")
+            return [s for s in srcs if s.kind == "xdc"]
 
     def test_default(self):
         (s,) = self.read("read_xdc a.xdc")
@@ -169,6 +174,30 @@ class Constraints(Case):
         with Tree({"g/top.abc": "import m\n", "g/m.abc": "read_xdc a.xdc\n", "g/a.xdc": ""}):
             (s,) = abc_reader.sources("g/top")
             self.assertEqual(s.ref, "m")
+
+    def test_scope_named(self):
+        (s,) = self.read("read_xdc impl -ref core a.xdc")
+        self.assertEqual((s.steps, s.ref), (("implementation",), "core"))
+        (s,) = self.read("read_xdc -ref core synth a.xdc")
+        self.assertEqual((s.steps, s.ref), (("synthesis",), "core"))
+        srcs = self.read("read_xdc -ref core a.xdc b.xdc")
+        self.assertEqual(names(srcs), ["a.xdc", "b.xdc"])
+        self.assertEqual(
+            {(s.steps, s.ref) for s in srcs}, {(("synthesis", "implementation"), "core")}
+        )
+
+    def test_two_scopes_refused(self):
+        files = {"g/m.abc": "read_xdc -top -ref core a.xdc\n", "g/a.xdc": ""}
+        self.assertRefused(files, "g/m", "{root}/g/m.abc:1: read_xdc: -top and -ref together")
+        files = {"g/m.abc": "\nread_xdc -ref core impl -ref m a.xdc\n", "g/a.xdc": ""}
+        self.assertRefused(files, "g/m", "{root}/g/m.abc:2: read_xdc: -ref and -ref together")
+
+    def test_scope_without_module_refused(self):
+        files = {"g/m.abc": "read_xdc -ref -top a.xdc\n", "g/a.xdc": ""}
+        self.assertRefused(files, "g/m", "{root}/g/m.abc:1: read_xdc: -ref takes a module")
+        self.assertRefused(
+            {"g/m.abc": "read_xdc impl -ref\n"}, "g/m", "{root}/g/m.abc:1: read_xdc: -ref"
+        )
 
     def test_vivado_arguments_refused_with_file_and_line(self):
         text = "# header\nread_sv m.sv \\\n\tn.sv\nread_xdc -- -quiet a.xdc\n"

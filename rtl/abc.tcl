@@ -39,9 +39,26 @@ proc read_xdc {args} {
 	}
 	set used "synthesis implementation"
 	set reff "-ref $ref"
+	set scope {}
 	while {[llength $args] > 0} {
-		switch [lindex $args 0] {
-			-top  { set args [lreplace $args 0 0]; set reff {} }
+		switch -- [lindex $args 0] {
+			-top -
+			-ref {
+				# The scope: the whole design, or a module other than the reading one
+				if { $scope ne {} } {
+					error "abc: read_xdc: $scope and [lindex $args 0] together"
+				}
+				set scope [lindex $args 0]
+				if { $scope eq "-top" } {
+					set args [lreplace $args 0 0]; set reff {}
+				} else {
+					set module [lindex $args 1]
+					if { $module eq {} || [string match -* $module] } {
+						error "abc: read_xdc: -ref takes a module"
+					}
+					set args [lreplace $args 0 1]; set reff [list -ref $module]
+				}
+			}
 			impl  { set args [lreplace $args 0 0]; set used "implementation" }
 			synth { set args [lreplace $args 0 0]; set used "synthesis" }
 			default {

@@ -14,8 +14,9 @@ directives (`setup_tb`, `setup_netlist_tb`, `setup_top`, `config`, `part`, `gene
 `require_result`) contribute no sources; `configs()` reads the `config` ones.
 
 A constraint keeps what its `read_xdc` states: the steps it serves and the module it
-is scoped to (`-ref`), as `abc.tcl` passes them to Vivado. A `read_xdc --` hands its
-arguments to Vivado unread, so the reader refuses it, naming the file and line.
+is scoped to, as `abc.tcl` passes them to Vivado's `-ref`: the reading module, the
+one `-ref <module>` names, or none under `-top`. A `read_xdc --` hands its arguments
+to Vivado unread, so the reader refuses it, naming the file and line.
 
 `view simulation`, before a module's reads, makes its sources simulation-only, as
 `abc.tcl` keeps them out of synthesis and implementation; the synthesis view of a
@@ -59,9 +60,10 @@ class Source:
 
     A constraint (xdc) also carries the steps it is used in, synthesis and
     implementation unless `read_xdc` names one, and `ref`, the module it is scoped
-    to (the module whose .abc reads it), None under `-top`. A source of a module
-    with `view simulation` is `simulation_only`. A source that opens data files by
-    name says where the tool finds them, `opens` `beside` or `listed`.
+    to (the module whose .abc reads it, or the one `-ref` names), None under `-top`.
+    A source of a module with `view simulation` is `simulation_only`. A source that
+    opens data files by name says where the tool finds them, `opens` `beside` or
+    `listed`.
     """
 
     path: Path
@@ -180,10 +182,19 @@ def _xdc(frame: _Frame, args: list[str], where: str) -> list[Source]:
         raise ValueError(f"{where}: read_xdc: a simulation-only module reads no constraints")
     steps: tuple[str, ...] = ("synthesis", "implementation")
     scope: str | None = frame.ref
-    while args and args[0] in ("-top", "synth", "impl"):
+    scoped = None
+    while args and args[0] in ("-top", "-ref", "synth", "impl"):
         qualifier, *args = args
-        if qualifier == "-top":
-            scope = None
+        if qualifier in ("-top", "-ref"):
+            if scoped:
+                raise ValueError(f"{where}: read_xdc: {scoped} and {qualifier} together")
+            scoped = qualifier
+            if qualifier == "-top":
+                scope = None
+            elif not args or args[0].startswith("-"):
+                raise ValueError(f"{where}: read_xdc: -ref takes a module")
+            else:
+                scope, *args = args
         else:
             steps = ("synthesis",) if qualifier == "synth" else ("implementation",)
     for a in args:

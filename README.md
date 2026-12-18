@@ -175,7 +175,7 @@ ABC file directives (processed as Tcl by `abc.tcl`):
 | `import <dep> ...` | Recursively source dependency `.abc` files (deduplicating). `@group/mod` anchors at `rtl/`; bare names resolve relative to the importer. `:` pops the preceding path as a prefix. |
 | `read_sv <file> ...` | Add SystemVerilog sources to the project |
 | `read_vhdl <file> ...` | Add VHDL sources to the project (read as VHDL-2019) |
-| `read_xdc [synth\|impl] [-top] <file>` | Add XDC constraints (defaults: `-unmanaged -ref $ref`). `--` bypasses to Vivado's own semantics. |
+| `read_xdc [synth\|impl] [-top \| -ref <module>] <file>` | Add XDC constraints (defaults: `-unmanaged -ref $ref`). `-top` scopes them to the whole design, `-ref <module>` to the named module instead of the reading one. `--` bypasses to Vivado's own semantics. |
 | `view simulation` | Before the module's reads: its sources serve simulation only (`USED_IN simulation`), as a simulation model does. A module without it serves both. |
 | `component <dir> <vlnv>` | A packaged IP: `<dir>` holds an IP-XACT `component.xml` of the VLNV, which an integrator instantiates from its IP repositories. The project takes `<dir>` as an IP repository; a VLNV its catalog lacks is an error. |
 | `opens beside\|listed <file> ...` | The module's sources `<file>` open data files by name when elaborated; a bare name is found beside the source (`beside`, VHDL file I/O) or among the synthesis sources (`listed`, `$readmem`). It changes no build; each `<file>` must be one the module reads. |
@@ -196,8 +196,9 @@ take effect. Part precedence: target `:<part>`, then configuration, then `part`,
 lists a module's sources, its dependencies' first, as `abc.tcl` adds them. Tools that build IPs
 from the library (the FINN compiler) use it for their file lists. In Python, `sources()` returns
 each file as a `Source`: its path and kind (`sv`, `vhdl2019`, `xdc`), and for a constraint the
-steps it serves (`steps`) and the module it is scoped to (`ref`, `None` under `-top`); a source
-of a `view simulation` module is `simulation_only`. `sources(module, view="synthesis")` and
+steps it serves (`steps`) and the module it is scoped to (`ref`: the reading module, the one
+`-ref` names, or `None` under `-top`); a source of a `view simulation` module is
+`simulation_only`. `sources(module, view="synthesis")` and
 `abc_reader.py files --view synthesis <group>/<module>` leave those out. `components(module)`
 returns the packaged IPs of a module and its imports as (directory, VLNV). A source named by
 `opens` carries `opens`, `beside` or `listed`. The reader refuses `read_xdc --`, whose arguments
