@@ -1063,7 +1063,11 @@ def _declaration(cmd: str, words: list[_Word], line: int, path: Path) -> Declara
 
 
 def _case(
-    words: list[_Word], line: int, path: Path, cases: dict[str, Case], top: tuple[str, str]
+    words: list[_Word],
+    line: int,
+    path: Path,
+    cases: dict[str, Case],
+    top: tuple[str, tuple[str, ...]],
 ) -> Case:
     """A `case` line; `top` is the module and the options its closure declares."""
     where = f"{path}:{line}"
@@ -1080,8 +1084,9 @@ def _case(
         if base is None:
             raise ValueError(f"{where}: {at}: -from {o['from'].text}, no case before it")
     module, declared = top
-    if "options" in o:
-        chosen = _names(o["options"], path, f"{at}: -options")
+    given_options = o.get("options")
+    if isinstance(given_options, _Word):
+        chosen = _names(given_options, path, f"{at}: -options")
     elif base is not None:
         chosen = base.options
     elif declared:
@@ -1224,9 +1229,9 @@ def _main(argv: list[str]) -> None:
     selected = None if a.options is None else tuple(n for n in a.options.split(",") if n)
     try:
         if a.command == "files":
-            lines = [s.path for s in sources(a.module, a.view, selected)]
+            lines = [str(s.path) for s in sources(a.module, a.view, selected)]
         elif a.command == "procedures":
-            lines = procedures(a.module, selected)
+            lines = [str(f) for f in procedures(a.module, selected)]
         else:
             lines = list(options(a.module))
         for line in lines:
