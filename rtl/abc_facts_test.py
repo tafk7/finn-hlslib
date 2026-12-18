@@ -15,6 +15,7 @@ import io
 import tempfile
 import textwrap
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -227,6 +228,29 @@ class Types(unittest.TestCase):
         # an untyped parameter given the string "1": XSim lists its text 1, Vivado a string
         r = self.readings("", False, True, ((7, 0),), "1", "1", "string")
         self.assertEqual(self.candidates(r), ["untyped"])
+
+    def test_bit_vector_read_as_an_int(self):
+        # a bit [31:0] parameter given 32'h4b45_524e: Vivado 2024.2's RTL elaboration
+        # reads it as an int, in decimal
+        bits = "01001011010001010101001001001110"
+        r = self.readings("bit[31:0]", False, True, ((31, 0),), bits, "1262834254", "int")
+        self.assertEqual(self.candidates(r), ["bit"])
+        self.assertEqual(
+            self.candidates({**r, "vivado": "32'b" + bits, "vivado_type": "string"}), ["bit"]
+        )
+        # an int is no bit vector, and a scalar bit is never read as an int
+        self.assertEqual(self.candidates({**r, "vivado": "4b45524e"}), [])
+        scalar = self.readings("bit", False, True, (), "1", "1", "int")
+        self.assertEqual(self.candidates(scalar), [])
+
+    def test_bit_vector_with_its_top_bit_set(self):
+        # an int's top bit is its sign: Vivado's -2 is the bit [31:0] value 32'hffff_fffe
+        p = reader.Param("V", "bit", 1, packed=("32",))
+        c = abc_facts.Constant("V", "1" * 31 + "0", ((31, 0),), "-2", "int", True, None, 0xFFFFFFFE)
+        self.assertEqual(abc_facts.vivado_elements(p, c), [0xFFFFFFFE])
+        self.assertEqual(
+            abc_facts.vivado_elements(p, replace(c, vivado="4294967294")), [0xFFFFFFFE]
+        )
 
 
 class Tree:

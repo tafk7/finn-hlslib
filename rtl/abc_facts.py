@@ -527,6 +527,18 @@ def typed(kind: str, width: tuple[tuple[int, int], ...], r: Mapping[str, Any]) -
         # only a parameter declared without a type has a blank $typename; its value
         # may be any, a string of digits as well as a number
         return True
+    if kind in ("bit", "logic"):
+        if packed != width or signed:
+            return False
+        if not (_BINARY.match(text) if packed else text in ("0", "1")):
+            return False
+        if vivado is None:
+            return True
+        # Vivado 2024.2's RTL elaboration reads a bit [31:0] parameter as an int, in
+        # decimal, and a 1-bit one as a sized binary string
+        if vivado_type == "int":
+            return bool(packed) and bool(_DECIMAL.match(vivado))
+        return vivado_type in (None, "string") and bool(_SIZED_ANY.match(vivado))
     if vivado_type not in (None, "string"):
         return False
     if kind in ("int unsigned", "int"):
@@ -537,12 +549,6 @@ def typed(kind: str, width: tuple[tuple[int, int], ...], r: Mapping[str, Any]) -
                 _SIZED_ANY.match(vivado) if kind == "int unsigned" else _DECIMAL.match(vivado)
             )
         return True
-    if kind in ("bit", "logic"):
-        if packed != width or signed:
-            return False
-        if not (_BINARY.match(text) if packed else text in ("0", "1")):
-            return False
-        return vivado is None or bool(_SIZED_ANY.match(vivado))
     if kind == "shortreal":
         if packed != () or not _REALTEXT.match(text):
             return False
@@ -580,6 +586,9 @@ def vivado_elements(p: "reader.Param", c: Constant) -> list[Any] | None:
             out = [v - (1 << step) if v >> (step - 1) else v for v in out]
         return out
     if count == 1 and _DECIMAL.match(text) and p.type != "shortreal":
+        if p.type in ("bit", "logic") and c.ranges:
+            # a vector read as an int: its top bit is the int's sign
+            return [int(text) % (1 << math.prod(abs(a - b) + 1 for a, b in c.ranges))]
         return [int(text)]
     if count == 1 and _REALTEXT.match(text) and p.type == "shortreal":
         return [real_bits(float(text))]
