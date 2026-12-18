@@ -6,8 +6,8 @@
  * @author	Thomas Keller <github@tafk.dev>
  * @details
  *  Stationary weights whose values are narrow within their type bound each
- *  output's sum to a range. ACCU_WIDTH holds that range and, on the
- *  lane-sliced core, is at least the product width. Non-negative ranges
+ *  output's sum to a range. ACCU_WIDTH holds that range in the fewest bits
+ *  on both cores, mostly fewer than a full product's. Non-negative ranges
  *  may be read unsigned. Frames reach every output's extremes, also split
  *  across the SIMD elements in opposite directions,
  *  and add random and all-zero activations. Every output is compared with
@@ -18,7 +18,8 @@
  *  with an unknown bit is a mismatch. Every case runs to its end and
  *  reports its compared outputs and mismatches; the lane-sliced cases also
  *  report the core's lane offsets, its widest low and high parts and the
- *  widths of its shared sum wires. Prints a final RESULT line.
+ *  widths of its shared sum wires. Prints a final RESULT line, also when a
+ *  core ends the simulation before every case completed.
  ***************************************************************************/
 
 module dotp_accu_tb;
@@ -47,7 +48,7 @@ module dotp_accu_tb;
 		style_e  style;
 		bit  unsigned_read;	// ACCU_WIDTH is the unsigned width, p read unsigned
 	} cfg_t;
-	localparam int unsigned  TEST_COUNT = 13;
+	localparam int unsigned  TEST_COUNT = 14;
 	localparam cfg_t  TESTS[TEST_COUNT] = '{
 		'{ 0, 1,  3, 4,    3, 8,  8, 0, 0, 0, MIXED,  0 },	// 2 lanes, 2 pipes (last partial)
 		'{ 0, 1,  7, 5,    2, 4,  8, 0, 0, 1, SPARSE, 0 },	// 2 lanes, 4 pipes
@@ -61,7 +62,8 @@ module dotp_accu_tb;
 		'{ 0, 3,  2, 6,    3, 8,  8, 0, 0, 1, NONNEG, 1 },
 		'{ 0, 3, 10, 5,    3, 3,  3, 0, 1, 1, SPARSE, 0 },	// 5 lanes, 2 pipes
 		'{ 1, 3,  2, 3,    3, 8,  8, 1, 0, 0, MIXED,  0 },
-		'{ 1, 3,  3, 9,    2, 8,  8, 0, 0, 0, NONNEG, 1 }
+		'{ 1, 3,  3, 9,    2, 8,  8, 0, 0, 0, NONNEG, 1 },
+		'{ 0, 1,  2, 2,    2,12, 12, 0, 0, 0, SPARSE, 0 }	// 1 lane per slice, 2 pipes
 	};
 
 	//-----------------------------------------------------------------------
@@ -136,11 +138,21 @@ module dotp_accu_tb;
 	int unsigned  Errors = 0;
 	int unsigned  TotalCompared = 0;
 	bit [TEST_COUNT-1:0]  done = '0;
+	bit  Reported = 0;
 	always_comb begin
 		if(&done) begin
+			Reported = 1;
 			if(Errors == 0)  $display("RESULT PASS compared_elements=%0d", TotalCompared);
 			else             $display("RESULT FAIL errors=%0d compared_elements=%0d", Errors, TotalCompared);
 			$finish;
+		end
+	end
+	final begin
+		if(!Reported) begin
+			automatic int unsigned  incomplete = 0;
+			for(int unsigned  t = 0; t < TEST_COUNT; t++)  if(!done[t])  incomplete++;
+			$display("RESULT FAIL incomplete=%0d compared_elements=%0d: the simulation ended before every case completed",
+				incomplete, TotalCompared);
 		end
 	end
 
@@ -152,8 +164,8 @@ module dotp_accu_tb;
 		localparam int unsigned  SIMD = CFG.simd;
 		localparam int unsigned  K    = CFG.nf * SIMD;
 		localparam int unsigned  RANGE_WIDTH = accu_width(CFG);
-		localparam int unsigned  FLOOR = CFG.weight_width + CFG.activation_width - CFG.signed_activations;
-		localparam int unsigned  ACCU_WIDTH = !CFG.int8 && RANGE_WIDTH < FLOOR? FLOOR : RANGE_WIDTH;
+		localparam int unsigned  PRODUCT_WIDTH = CFG.weight_width + CFG.activation_width - CFG.signed_activations;
+		localparam int unsigned  ACCU_WIDTH = RANGE_WIDTH;
 		localparam int unsigned  FRAMES = 4*PE + 9;	// per output: max, min, two splits; 8 random; 1 zero
 		typedef logic signed [CFG.weight_width    -1:0]  weight_t;
 		typedef logic        [CFG.activation_width-1:0]  activation_t;
@@ -236,7 +248,7 @@ module dotp_accu_tb;
 			$display("Test #%0d: WEIGHT_WIDTH=%0d ACTIVATION_WIDTH=%0d SIGNED_ACTIVATIONS=%0d NARROW_WEIGHTS=%0d tree=%0d style=%0d unsigned_read=%0d",
 				t, CFG.weight_width, CFG.activation_width, CFG.signed_activations, CFG.narrow_weights, CFG.tree, CFG.style, CFG.unsigned_read);
 			$display("Test #%0d: ACCU_WIDTH=%0d read %0s (WEIGHT_WIDTH + ACTIVATION_WIDTH - SIGNED_ACTIVATIONS = %0d)",
-				t, ACCU_WIDTH, CFG.unsigned_read? "unsigned" : "signed", FLOOR);
+				t, ACCU_WIDTH, CFG.unsigned_read? "unsigned" : "signed", PRODUCT_WIDTH);
 			// Zero beats through reset and the DSP startup recovery
 			en = 1;
 			last = 0;
