@@ -703,12 +703,20 @@ class Analysis:
                 self.compiled = self.compiled and ok
         return self.compiled
 
-    def wrapper(self, label: str, instances: Mapping[str, Mapping[str, str]], body=()) -> str:
+    def wrapper(
+        self, label: str, instances: Mapping[str, Mapping[str, str]], body: Sequence[str] = ()
+    ) -> str:
         """A module instantiating the top once per instance at its parameters (each a
         literal's text), pins open, and the body's lines after them; its name."""
         return write_wrapper(self.dir, self.top, label, instances, body)
 
-    def elaborate(self, label: str, instances, body=(), debug="off") -> tuple[bool, str, str]:
+    def elaborate(
+        self,
+        label: str,
+        instances: Mapping[str, Mapping[str, str]],
+        body: Sequence[str] = (),
+        debug: str = "off",
+    ) -> tuple[bool, str, str]:
         """Analyse a wrapper and elaborate it: (accepted, snapshot, transcript); XSim's
         warning of a parameter the top does not have counts as refusal."""
         if not self.compile():
@@ -789,7 +797,11 @@ class Analysis:
 
 
 def write_wrapper(
-    directory: Path, top: str, label: str, instances: Mapping[str, Mapping[str, str]], body=()
+    directory: Path,
+    top: str,
+    label: str,
+    instances: Mapping[str, Mapping[str, str]],
+    body: Sequence[str] = (),
 ) -> str:
     """A module instantiating the top once per instance at its parameters (each a
     literal's text), pins open, and the body's lines after them, written in the
@@ -1301,7 +1313,7 @@ class Check:
 
     # -- comparison of the readings with the facts
 
-    def compare(self, groups) -> None:
+    def compare(self, groups: Mapping[str, Sequence["reader.Case"]]) -> None:
         """Each case's readings against the facts: its pins, then each parameter."""
         facts = self.facts
         declared = {p.name: p for p in facts.params}
@@ -1390,7 +1402,12 @@ class Check:
                     )
 
     def compare_param(
-        self, p: "reader.Param", inv: Inventory, case: "reader.Case", at: str, values
+        self,
+        p: "reader.Param",
+        inv: Inventory,
+        case: "reader.Case",
+        at: str,
+        values: Mapping[str, int],
     ) -> None:
         """A parameter's readings in a case against its facts: whether the tools list
         it, its extents as XSim reads them, Vivado's value beside XSim's, and the value
@@ -1535,7 +1552,9 @@ class Check:
 
     # -- probes
 
-    def base(self, groups, view: str | None = None) -> tuple[str, "reader.Case"] | None:
+    def base(
+        self, groups: Mapping[str, Sequence["reader.Case"]], view: str | None = None
+    ) -> tuple[str, "reader.Case"] | None:
         """The first case read in a view (in the first view at all where None), and the
         view: what a probe moves one value of."""
         for key, cases in groups.items():
@@ -1596,7 +1615,7 @@ class Check:
         )
         return d
 
-    def vivado_probes(self, groups) -> None:
+    def vivado_probes(self, groups: Mapping[str, Sequence["reader.Case"]]) -> None:
         """The probes Vivado runs, each a design in a process of its own: each domain in
         the synthesis view, and each file a top refuses to miss."""
         found = self.base(groups, "synthesis")
@@ -1674,7 +1693,7 @@ class Check:
                 f"{name}={what!r} with no file there is refused, but no message names the file",
             )
 
-    def xsim_probes(self, groups) -> None:
+    def xsim_probes(self, groups: Mapping[str, Sequence["reader.Case"]]) -> None:
         """The probes XSim runs: localparams overridden, defaults, parameters given by
         no case, domains in the simulation view, ties."""
         facts = self.facts
@@ -1815,7 +1834,7 @@ class Check:
 
     # -- Vivado's messages in the cases' designs
 
-    def check_messages(self, groups) -> None:
+    def check_messages(self, groups: Mapping[str, Sequence["reader.Case"]]) -> None:
         """In each case's design: a width mismatch (Synth 8-689) at the binding to the top
         fails, one inside it unless a mismatch names it; every unopened file is one a
         parameter stated -opens names there, by its value; every other message of
