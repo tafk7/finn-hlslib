@@ -287,6 +287,19 @@ reading in `readings.json` and every tool's transcript in `logs/`, under
 check incomplete: it exits non-zero, saying why. `python3 rtl/abc_facts_test.py` tests the check
 without the tools.
 
+The hierarchy pin regression for `clk2x_gate` runs as a standalone Vivado
+block-design test. From the repository root, with Vivado on `PATH`:
+
+```bash
+mkdir -p build/clk2x_gate
+(cd build/clk2x_gate && vivado -mode batch -source ../../rtl/infra/clk2x_gate_test.tcl)
+```
+
+It checks 32-bit streams through one and two hierarchy levels and refuses an
+unconnected hierarchy pin. Its last line is `RESULT PASS` or `RESULT FAIL`.
+The command can be rerun in the same directory; it replaces the test project.
+This standalone regression is not run by `rtl/run_tests.sh` or the Jenkins CI job.
+
 ### HLS: the HBC flow
 
 `hls/run_tests.sh` discovers the `.hbc` files and runs their tests in parallel (up to
