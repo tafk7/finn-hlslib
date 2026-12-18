@@ -17,11 +17,11 @@ shopt -s nullglob globstar
 # Limit the number of parallel worker processes for simulation.
 ((${MAX_WORKERS:=6}))
 
-# Choose between simulating testbench or synthesis validation, or listing the
-# project's files
+# Choose between simulating testbench or synthesis validation, listing the
+# project's files, or checking a top's facts
 mode=sim
 case "$1" in
-sim|postsim|synth|impl|time|files)
+sim|postsim|synth|impl|time|files|facts)
 	mode="$1";
 	shift
 	;;
@@ -68,18 +68,20 @@ function run_test {
 
 # Whether an .abc file is a test target of the mode: discovery skips modules that
 # only provide sources for others (named explicitly, they still report the gap);
-# every module has files
+# every module has files, and a top with a .facts file beside its .abc has facts
 function accept_spec {
 	case "$mode" in
 	files)  true ;;
+	facts)  [ -f "${1%.abc}.facts" ] ;;
 	sim)  grep -qE '^[[:space:]]*setup_tb[[:space:]]' "$1" ;;
 	postsim)  grep -qE '^[[:space:]]*setup_(netlist_)?tb[[:space:]]' "$1" && grep -qE '^[[:space:]]*setup_top[[:space:]]' "$1" ;;
 	*)  grep -qE '^[[:space:]]*setup_top[[:space:]]' "$1" ;;
 	esac
 }
 
-# Named configurations of an .abc file
+# Named configurations of an .abc file (the facts of a top state their own cases)
 function list_configs {
+	if [ "$mode" = facts ]; then return; fi
 	sed -nE 's/^[[:space:]]*config[[:space:]]+([^[:space:]]+).*/\1/p' "$1"
 }
 

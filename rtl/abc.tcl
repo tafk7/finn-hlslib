@@ -348,6 +348,16 @@ namespace eval abc {
 		}
 	}
 
+	# The caller's Python (ABC_PYTHON, else python3), to be run without Vivado's own
+	# Python environment
+	proc python {} {
+		# Vivado points PYTHONHOME and PYTHONPATH at its bundled interpreter
+		foreach v {PYTHON PYTHONHOME PYTHONPATH} {
+			if { [info exists ::env($v)] } { unset ::env($v) }
+		}
+		return [expr {[info exists ::env(ABC_PYTHON)] ? $::env(ABC_PYTHON) : "python3"}]
+	}
+
 	# Run the queued generators and add their HDL outputs to the project.
 	proc run_generators {gendir generics} {
 		variable  generators
@@ -356,11 +366,7 @@ namespace eval abc {
 		set save_dir [pwd]
 		cd $gendir
 		set ::env(ABC_GENERICS) $generics
-		set python [expr {[info exists ::env(ABC_PYTHON)] ? $::env(ABC_PYTHON) : "python3"}]
-		# Vivado points PYTHONHOME and PYTHONPATH at its bundled interpreter
-		foreach v {PYTHON PYTHONHOME PYTHONPATH} {
-			if { [info exists ::env($v)] } { unset ::env($v) }
-		}
+		set python [python]
 		foreach g $generators {
 			lassign $g src cmd
 			set cmd [string map [list @src@ $src @gen@ $gendir @python@ $python] $cmd]
@@ -431,6 +437,13 @@ namespace eval abc {
 			}
 		}
 		run_generators $gendir $generics
+		if { $mode eq "facts" } {
+			# the module's sources and their use, before any test setup reads more
+			set sources {}
+			foreach f [get_files -of_objects [current_fileset]] {
+				lappend sources "[file normalize $f]\t[get_property USED_IN $f]"
+			}
+		}
 
 		# Execute According to Target Mode
 		variable  top_setup
@@ -459,6 +472,27 @@ namespace eval abc {
 				foreach f [get_files -of_objects [current_fileset]] {
 					set sim [expr {"synthesis" in [get_property USED_IN $f] ? "" : " simulation"}]
 					puts "ABC_FILE [file normalize $f]$sim"
+				}
+			}
+			facts {
+				# Hold the top's facts file to XSim's and Vivado's elaboration:
+				# abc_facts.py runs each elaboration in a process of its own and
+				# prints an Error: line for each fact the tools contradict
+				set work [file join $projdir facts]
+				set listing [file join $projdir facts-sources.txt]
+				set f [open $listing w]
+				puts $f [join $sources "\n"]
+				close $f
+				set cmd [list [python] [file join $anchor abc_facts.py] check $target_path $work \
+					--part [get_property part [current_project]] --project $listing]
+				foreach g [lsort [glob -nocomplain -directory $gendir *.sv *.vhdl]] {
+					lappend cmd --generated $g
+				}
+				if { [catch {exec {*}$cmd 2>@1} out] } {
+					puts $out
+					puts "Error: the facts check of $target_path did not complete."
+				} else {
+					puts $out
 				}
 			}
 			sim {

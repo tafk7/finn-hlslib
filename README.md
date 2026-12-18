@@ -159,6 +159,7 @@ projects go to `build/rtl/<group>/<module>[@<config>].vivado/`, kept logs (`KEEP
 ./run_tests.sh sim linalg               # the test targets of a group
 ./run_tests.sh sim                      # all test targets, sim mode
 ./run_tests.sh files infra/fifo_axi     # the project's files, no simulation or synthesis
+./run_tests.sh facts infra/fifo_axi     # the top's facts file held to XSim and Vivado
 ```
 
 The `files` mode takes every module: it builds the project as the other modes do, with its
@@ -222,12 +223,40 @@ lists, `#` comments); its values are SystemVerilog literals (`16`, `8'hff`, `1.5
 | `param <NAME> <type> [<options>]` | A parameter an instantiator may bind (a localparam is not stated), of type `{int unsigned}`, `int`, `bit`, `logic`, `shortreal`, `string` or `untyped` (declared without one). `-packed {<extent> ...}`, `-dims {<extent> ...}`: a vector's packed and an array's unpacked extents, each a number, a parameter or an expression the tools evaluate. `-default`: the top gives it a default. `-values {<v> ...}`, `-min <n>`, `-max <n>`: the values it accepts, where fewer than its type holds; `-synthesis {<v> ...}`: those synthesis accepts, where fewer still (a simulation-only value). `-tied {<NAME> ...} -alone <v>`: the top's own check ties it to those parameters and refuses it moved alone to `<v>`. `-opens file\|prefix -missing ignored\|refused`: the value is the name, or the beginning of the names, of files the top opens when elaborated, and the top elaborates without a missing one or refuses it. |
 | `pin <name> in\|out [-clock <pin>] [-tie <v>]` | A pin outside the canonical names (a side-band signal), the clock it is synchronous to and, for an input, the value an unused one is tied to |
 | `stream <prefix> receiver\|transmitter [-clock <pin>]` | An AXI stream outside the canonical names: pins `<prefix>_tdata`, `_tvalid`, `_tready`, with `_tlast`, `_tkeep` |
-| `case <name> {NAME=v ...} [<options>]` | Values at which the tools elaborate the top, every parameter without a default among them. `-from <case>` starts from an earlier case's values, views, variants and part; `-omit {<NAME> ...}` drops values. `-views {synthesis simulation}` (both by default), `-variants {<name> ...}`, `-part <part>`, and `-widths {<pin>=<bits> ...}`, pin widths the case expects |
+| `case <name> {NAME=v ...} [<options>]` | Values at which the tools elaborate the top, every parameter without a default among them. `-from <case>` starts from an earlier case's values, views and part; `-omit {<NAME> ...}` drops values. `-views {synthesis simulation}` (both by default), `-part <part>`, and `-widths {<pin>=<bits> ...}`, pin widths the case expects |
 | `mismatch <module> <port> {<file>:<line> ...} <reason>` | A connection inside the top to `<module>`'s `<port>` whose ends differ in width, at those sites, intended for the reason given |
 
 `abc_reader.facts("<group>/<top>")` returns them. The reader refuses a build directive in a
 facts file, a facts directive in an `.abc`, and a facts file that contradicts itself (a case
 outside a stated domain, or without a parameter that has no default).
+
+`./run_tests.sh facts <group>/<top>` (every top with a facts file, without a target) holds the
+file to the tools, both ways, through `rtl/abc_facts.py`. Each case is an instance of the top,
+elaborated in each of its views from the sources the reader selects (the synthesis view leaves
+the simulation-only ones out): XSim lists its pins and parameters, a short simulation of the
+wrapper reads what the listing does not state exactly, and in the synthesis view Vivado's RTL
+elaboration reads each case as a design of its own. Each claim that a tool must refuse something
+is probed by an elaboration of its own:
+
+- every pin the tools list is canonical (its direction and the protocol's widths by its name) or
+  stated, every stated pin exists, each `-widths` holds, and Vivado reads the pins XSim reads;
+- every parameter stated is one of the top with the stated type and extents, each case's values
+  read back, and Vivado reads the values XSim reads; every other constant the tools list is a
+  localparam (overriding it is refused); omitting a parameter without `-default` is refused, and
+  omitting one with it is accepted;
+- a value outside `-values`, `-min`, `-max` is refused in each view, outside `-synthesis` by
+  synthesis, and a `-tied` parameter moved alone by the top's own check in simulation;
+- every file a design could not open (`Synth 8-4445`, `8-3302`) is named by the value of an
+  `-opens` parameter; a `-missing ignored` one has a case showing it, a `-missing refused` one is
+  refused without its file;
+- a width mismatch (`Synth 8-689`) at a case's binding to the top fails, one inside it unless a
+  `mismatch` names its module, port and site, and each `mismatch` is shown by some case; any other
+  critical warning or error in a case's design fails.
+
+The check prints one `Error:` line per contradicted fact, and an `abc: facts` line for each
+reading and probe with its outcome; its work, with every tool's transcript, is kept under
+`build/rtl/<group>/<top>.vivado/facts/`. `python3 rtl/abc_facts_test.py` tests the comparison
+without the tools.
 
 ### HLS: the HBC flow
 
@@ -276,7 +305,8 @@ Kernels include each other relative to `hls/` (`#include "tensor.hpp"`,
 
 ## Developer setup
 
-Install the pre-commit hooks (whitespace, EOF, shellcheck, ruff, the `abc_reader.py` tests) once:
+Install the pre-commit hooks (whitespace, EOF, shellcheck, ruff, the `abc_reader.py` and
+`abc_facts.py` tests) once:
 
 ```bash
 pip install pre-commit && pre-commit install

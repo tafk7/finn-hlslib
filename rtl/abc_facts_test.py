@@ -1,0 +1,374 @@
+#!/usr/bin/env python3
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+# @author	Thomas Keller <github@tafk.dev>
+"""Tests of abc_facts.py without the tools: its readings of the tools' texts (as
+XSim and Vivado 2024.2 print them), the canonical pins, the type table, and the
+comparison of readings with a facts file, one Error line per contradicted fact.
+
+Usage: python3 rtl/abc_facts_test.py [-v]
+"""
+
+import importlib.util
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location("abc_facts", HERE / "abc_facts.py")
+abc_facts = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(abc_facts)
+reader = abc_facts.reader
+
+
+class Texts(unittest.TestCase):
+    """The tools' texts, as XSim and Vivado 2024.2 print them."""
+
+    def test_described(self):
+        parse = abc_facts.parse_described
+        self.assertEqual(parse("    Port(IN): {a[3:0]}"), ("a", "in", ((3, 0),)))
+        self.assertEqual(parse("    Port(OUT): {b}"), ("b", "out", ()))
+        self.assertEqual(parse("    Parameter: {U[31:0]}"), ("U", None, ((31, 0),)))
+        self.assertEqual(parse("    Parameter: {M[0:3][7:0]}"), ("M", None, ((0, 3), (7, 0))))
+        with self.assertRaises(ValueError):
+            parse("    Variable: {Mem[0:3][7:0]}")
+
+    def test_values(self):
+        self.assertEqual(abc_facts.split_value("'{1,2},'{3,4}"), (("1", "2"), ("3", "4")))
+        self.assertEqual(abc_facts.split_value("01011010"), "01011010")
+        self.assertEqual(abc_facts.string_of("3:616263"), "abc")
+        self.assertEqual(abc_facts.string_of("0:00"), "")
+        self.assertEqual(abc_facts.untyped_of("32'h6175746f", "auto"), "auto")
+        self.assertEqual(abc_facts.untyped_of("8'h00", " "), "")
+        self.assertEqual(abc_facts.untyped_of("8'h20", " "), " ")
+        self.assertEqual(abc_facts.untyped_of("32'h00000003", "3"), 3)
+        self.assertEqual(abc_facts.untyped_of("32'hffffffff", "-1"), -1)
+
+    def test_vivado_rows(self):
+        rows = "\n".join(
+            [
+                "OWN\tNAME\t<r>",
+                "OWN\tRAM_STYLE\t<>",
+                "TYPE\td\tProperty  Type    Read-only  Value",
+                "TYPE\td\tNAME      string  true       c",
+                "TYPE\td\tRAM_STYLE string  false      auto",
+                "VALUE\td\tRAM_STYLE\t<auto>",
+                "TYPE\td\tU         string  false      32'b00000000000000000000000000000100",
+                "TYPE\td\tY         int     false      3",
+                "VALUE\td\tNAME\t<c>",
+                "VALUE\td\tU\t<32'b00000000000000000000000000000100>",
+                "VALUE\td\tY\t<3>",
+                "PIN\td\tclk\tIN\t\t1",
+                "PIN\td\tdat[0]\tOUT\tdat\t2",
+                "PIN\td\tdat[1]\tOUT\tdat\t2",
+            ]
+        )
+        properties, pins = abc_facts.vivado_rows(rows, ["d"])["d"]
+        self.assertEqual(
+            properties, {"U": ("string", "32'b00000000000000000000000000000100"), "Y": ("int", "3")}
+        )
+        properties, _ = abc_facts.vivado_rows(rows, ["d"], ["U", "RAM_STYLE"])["d"]
+        self.assertEqual(properties["RAM_STYLE"], ("string", "auto"))
+        self.assertEqual(pins["clk"], abc_facts.Pin("clk", "in", ()))
+        self.assertEqual(pins["dat"].width, 2)
+
+    def test_messages_by_design(self):
+        log = "\n".join(
+            [
+                "Command: synth_design -rtl -top a -part p",
+                (
+                    "CRITICAL WARNING: [Synth 8-4445] could not open $readmem data file"
+                    " 'x_threshs_0_0.dat'; please make sure the file is added"
+                ),
+                "Command: synth_design -rtl -top b -part p",
+                "ERROR: [Synth 8-6058] Synth Error: refused [f.sv:3]",
+            ]
+        )
+        found = abc_facts.designs_of(log)
+        self.assertEqual(
+            abc_facts.unopened_in(found["a"][0]), [("Synth 8-4445", "x_threshs_0_0.dat")]
+        )
+        self.assertTrue(abc_facts.SEVERE.match(found["b"][0]))
+
+    def test_refusals(self):
+        text = "INFO: x\nError: p_init: P=1 refused\nTime: 0 ps\n"
+        self.assertEqual(abc_facts.simulation_refusals(text), ["Error: p_init: P=1 refused"])
+        warn = "WARNING: [VRFC 10-2861] module 'p' does not have a parameter named Q [w.sv:1]"
+        self.assertIn("VRFC 10-2861", abc_facts.first_lines(warn))
+
+
+class Pins(unittest.TestCase):
+    """The canonical names fix a pin's direction and, for a protocol signal, its width."""
+
+    FACTS = abc_facts.reader.Facts(
+        "t",
+        Path("t.facts"),
+        (),
+        (reader.Pin("count", "out", 1, "ap_clk"),),
+        (reader.Stream("s_params", "receiver", 2),),
+        (),
+        (),
+    )
+
+    def test_canonical(self):
+        e = abc_facts.expected_pin
+        for name, direction, width in [
+            ("ap_clk", "in", 1),
+            ("ap_rst_n", "in", 1),
+            ("s_axis_tdata", "in", None),
+            ("s_axis_tready", "out", 1),
+            ("s_axis_set_tvalid", "in", 1),
+            ("m_axis_output_tready", "in", 1),
+            ("m_axis_output_tdata", "out", None),
+            ("s_axilite_AWADDR", "in", None),
+            ("s_axilite_AWREADY", "out", 1),
+            ("s_axilite_BRESP", "out", 2),
+            ("s_axilite_RREADY", "in", 1),
+            ("m_axi_weights_ARLEN", "out", 8),
+            ("m_axi_weights_RDATA", "in", None),
+            ("s_params_tdata", "in", None),
+            ("s_params_tready", "out", 1),
+            ("count", "out", None),
+        ]:
+            with self.subTest(pin=name):
+                got = e(self.FACTS, name)
+                self.assertEqual((got.direction, got.width), (direction, width))
+        self.assertEqual(e(self.FACTS, "s_axilite_WSTRB").bytes_of, "s_axilite_WDATA")
+        self.assertEqual(e(self.FACTS, "s_axis_in0_tkeep").bytes_of, "s_axis_in0_tdata")
+        for name in ("clk", "idat", "s_axilite_FOO", "maxcount"):
+            with self.subTest(pin=name):
+                self.assertIsNone(e(self.FACTS, name))
+
+
+class Types(unittest.TestCase):
+    """Each parameter's readings leave one type: XSim 2024.2's $typename names an int
+    unsigned `int`, and its signedness tells the two apart."""
+
+    def readings(self, typename, signed, listed, packed, text, vivado, vivado_type, scalar=True):
+        return {
+            "typename": typename,
+            "signed": signed,
+            "listed": listed,
+            "packed": packed,
+            "text": text,
+            "vivado": vivado,
+            "vivado_type": vivado_type,
+            "scalar": scalar,
+        }
+
+    def candidates(self, r):
+        out = []
+        for t in reader.TYPES:
+            w = abc_facts.element_type(r["typename"])[1] if t in ("bit", "logic") else ()
+            if abc_facts.typed(t, w, r):
+                out.append(t)
+        return out
+
+    def test_one_type_each(self):
+        word = ((31, 0),)
+        for want, r in [
+            ("int unsigned", self.readings("int", False, True, word, "4", "32'b100", "string")),
+            ("int", self.readings("int", True, True, word, "-1", "-1", "string")),
+            ("bit", self.readings("bit", False, True, (), "0", "1'b0", "string")),
+            (
+                "logic",
+                self.readings(
+                    "logic[7:0]", False, True, ((7, 0),), "01011010", "8'b01011010", "string"
+                ),
+            ),
+            ("untyped", self.readings("", False, True, word, "auto", "auto", "string")),
+            ("untyped", self.readings("", False, True, word, "3", "3", "int")),
+            ("string", self.readings("string", None, False, (), "", "abc", "string")),
+            ("shortreal", self.readings("shortreal", True, True, (), "1.5", "1.500000", "string")),
+        ]:
+            with self.subTest(want=want, typename=r["typename"]):
+                self.assertEqual(self.candidates(r), [want])
+
+
+class Tree:
+    """A temporary rtl/ tree with a top's .abc and .facts, as the reader's root."""
+
+    def __init__(self, facts: str):
+        self.facts = facts
+
+    def __enter__(self) -> Path:
+        self._dir = tempfile.TemporaryDirectory()
+        root = Path(self._dir.name).resolve()
+        (root / "g").mkdir()
+        (root / "g/top.abc").write_text("read_sv top.sv\n")
+        (root / "g/top.sv").write_text("")
+        (root / "g/top.facts").write_text(textwrap.dedent(self.facts))
+        self._root = mock.patch.object(reader, "ROOT", root)
+        self._root.start()
+        return root
+
+    def __exit__(self, *exc) -> None:
+        self._root.stop()
+        self._dir.cleanup()
+
+
+FACTS = """\
+param\tW\t{int unsigned}
+param\tS\tuntyped\t-default
+pin\tcount\tout\t-clock ap_clk
+case\tbase\t{W=8}\t-widths {s_axis_tdata=8}
+"""
+
+
+def inventory(case: str, view: str, w: int = 8, value: int = 8, **change) -> "abc_facts.Inventory":
+    """The readings of a top `top #(int unsigned W, parameter S = "")` with ports
+    ap_clk, s_axis_tdata[W-1:0], s_axis_tvalid, s_axis_tready, count[31:0]."""
+    Pin, Constant = abc_facts.Pin, abc_facts.Constant
+    pins = {
+        "ap_clk": Pin("ap_clk", "in", ()),
+        "s_axis_tdata": Pin("s_axis_tdata", "in", ((w - 1, 0),)),
+        "s_axis_tvalid": Pin("s_axis_tvalid", "in", ()),
+        "s_axis_tready": Pin("s_axis_tready", "out", ()),
+        "count": Pin("count", "out", ((31, 0),)),
+    }
+    pins.update(change.pop("pins", {}))
+    pins = {n: p for n, p in pins.items() if p is not None}
+    inv = abc_facts.Inventory(case, view, view, pins=pins)
+    inv.constants = {
+        "W": Constant("W", str(value), ((31, 0),), given=True, value=value),
+        "S": Constant("S", " ", ((7, 0),), exact="8'h00", value=""),
+    }
+    inv.constants.update(change.pop("constants", {}))
+    inv.typenames = {"W": "int", "S": ""}
+    inv.signed = {"W": False, "S": False}
+    if view == "synthesis":
+        inv.vivado_pins = dict(pins)
+        inv.constants["W"].vivado, inv.constants["W"].vivado_type = f"32'b{value:032b}", "string"
+        inv.constants["S"].vivado, inv.constants["S"].vivado_type = "", "string"
+    assert not change, change
+    return inv
+
+
+class Compare(unittest.TestCase):
+    """The readings against the facts, both ways: one Error line per contradicted fact,
+    whatever the number of cases and views that show it."""
+
+    def check(self, facts: str, **change) -> list[str]:
+        with Tree(facts) as root:
+            check = abc_facts.Check("g/top", root / "work", None, None, [])
+            groups = {}
+            for view in ("synthesis", "simulation"):
+                cases = list(check.facts.cases)
+                groups[view] = cases
+                check.inventories[view] = {c.name: inventory(c.name, view, **change) for c in cases}
+            check.compare(groups)
+            check.check_types()
+            return check.faults.report(check.facts)
+
+    def test_clean(self):
+        self.assertEqual(self.check(FACTS), [])
+
+    def test_pin_direction(self):
+        errors = self.check(FACTS.replace("count\tout", "count\tin"))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertRegex(
+            errors[0], r"^Error: g/top.facts:3: top pin count: an output, pin count says input"
+        )
+
+    def test_pin_unstated(self):
+        errors = self.check(FACTS.replace("pin\tcount\tout\t-clock ap_clk\n", ""))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(
+            "top pin count: a pin of the top that is neither canonical nor stated", errors[0]
+        )
+
+    def test_pin_absent(self):
+        errors = self.check(FACTS, pins={"count": None})
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("top pin count: stated, but no pin of the top", errors[0])
+
+    def test_protocol_width(self):
+        wide = abc_facts.Pin("s_axis_tvalid", "in", ((1, 0),))
+        errors = self.check(FACTS, pins={"s_axis_tvalid": wide})
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("top pin s_axis_tvalid: 2 bits wide", errors[0])
+
+    def test_case_width(self):
+        errors = self.check(FACTS.replace("s_axis_tdata=8", "s_axis_tdata=16"))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertRegex(errors[0], r"g/top.facts:4: top case base: s_axis_tdata is 8 bits wide")
+
+    def test_type(self):
+        errors = self.check(FACTS.replace("W\t{int unsigned}", "W\tint"))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertRegex(
+            errors[0],
+            r"g/top.facts:1: top param W: stated int, but the tools' readings leave int unsigned",
+        )
+
+    def test_parameter_absent(self):
+        errors = self.check(
+            FACTS.replace(
+                "param\tS\tuntyped\t-default\n",
+                "param\tS\tuntyped\t-default\nparam\tV\tbit\t-default\n",
+            )
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("top param V: no parameter of the top", errors[0])
+
+    def test_value_read_back(self):
+        errors = self.check(FACTS, value=9)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("top case base: W reads 9", errors[0])
+
+    def test_vivado_against_xsim(self):
+        with Tree(FACTS) as root:
+            check = abc_facts.Check("g/top", root / "work", None, None, [])
+            inv = inventory("base", "synthesis")
+            inv.constants["W"].vivado = "32'b00000000000000000000000000001001"
+            check.inventories = {"synthesis": {"base": inv}}
+            check.compare({("synthesis", ()): list(check.facts.cases)})
+            errors = check.faults.report(check.facts)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("top param W: Vivado reads", errors[0])
+
+
+class Probes(unittest.TestCase):
+    def test_outside(self):
+        p = reader.Param
+        self.assertEqual(abc_facts.outside(p("R", "untyped", 1), ["auto", "block"]), "autoblock_")
+        self.assertEqual(abc_facts.outside(p("G", "bit", 1), [0]), 1)
+        self.assertEqual(abc_facts.outside(p("D", "int unsigned", 1), [4, 8]), 2)
+        self.assertEqual(abc_facts.outside(p("D", "int unsigned", 1), [1, 2]), 3)
+
+    def test_domains(self):
+        with Tree(
+            """\
+            param\tR\tuntyped\t-default -values {"a" "b"}
+            param\tD\t{int unsigned}\t-min 2 -max 9
+            param\tG\tbit\t-default -synthesis {0}
+            param\tU\t{int unsigned}\t-default -min 0
+            case\tbase\t{D=4}
+            """
+        ) as root:
+            check = abc_facts.Check("g/top", root / "work", None, None, [])
+            got = {p.name: check.domains(p) for p in check.facts.params}
+        self.assertEqual([v for _, v, _ in got["R"]], ["ab_", "ab_"])
+        self.assertEqual(
+            [(view, v) for view, v, _ in got["D"]][::2], [("synthesis", 1), ("synthesis", 10)]
+        )
+        self.assertEqual([(view, v) for view, v, _ in got["G"]], [("synthesis", 1)])
+        self.assertEqual(got["U"], [])
+
+    def test_one_line_per_fact(self):
+        faults = abc_facts.Faults()
+        faults.add(("param", "R"), "a", 3)
+        faults.add(("param", "R"), "b")
+        faults.add(("param", "R"), "a")
+        faults.add(("pin", "x"), "c")
+        facts = reader.Facts("t", Path("/x/t.facts"), (), (), (), (), ())
+        self.assertEqual(
+            faults.report(facts),
+            ["Error: /x/t.facts:3: t param R: a; b", "Error: /x/t.facts: t pin x: c"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

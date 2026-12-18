@@ -39,5 +39,11 @@ repos:
         name: abc_reader.py tests
         entry: python3 rtl/abc_reader_test.py
         language: system
-        files: ^rtl/(.*\.abc|abc_reader.*\.py)$
+        files: ^rtl/(.*\.(abc|facts)|abc_reader.*\.py)$
+        pass_filenames: false
+      - id: abc-facts
+        name: abc_facts.py tests
+        entry: python3 rtl/abc_facts_test.py
+        language: system
+        files: ^rtl/abc_(reader|facts).*\.py$
         pass_filenames: false
