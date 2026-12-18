@@ -12,7 +12,8 @@
  *  implementation for moderate depths at wide data widths, and a
  *  memory-backed implementation for deep FIFOs. The RAM_STYLE parameter
  *  ("auto", "shift", "distributed", "block", "ultra") can force a
- *  specific backing; "auto" selects by DEPTH and DATA_WIDTH.
+ *  specific backing; "auto" selects by DEPTH and DATA_WIDTH. Any other
+ *  value is refused.
  *
  *  DEPTH is the occupancy the FIFO sustains at full rate. Its `irdy` is
  *  registered, without a combinational path from `ordy`, so a FIFO that
@@ -70,6 +71,13 @@ module fifo #(
 			$error("%m: DEPTH of %0d must be 2 or above.", DEPTH);
 			$finish;
 		end
+		case(RAM_STYLE)
+		"auto", "shift", "distributed", "block", "ultra": begin end
+		default: begin
+			$error("%m: Unsupported RAM_STYLE \"%s\".", RAM_STYLE);
+			$finish;
+		end
+		endcase
 	end
 
 	//-----------------------------------------------------------------------
