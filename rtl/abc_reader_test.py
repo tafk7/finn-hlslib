@@ -523,6 +523,10 @@ class Facts(unittest.TestCase):
             ),
             ("param W int -tied {V}\n", "{path}:1: param W: -tied and -alone go together"),
             ("param W int -tied {V V} -alone {1}\n", "{path}:1: param W: -tied: a name given"),
+            (
+                'param W int\nparam S string -default -tied {W} -alone "bad"\n' + case,
+                '{path}:2: param S: -alone\'s value is braced, -alone {"bad"}',
+            ),
             ("param W string -opens file\n", "{path}:1: param W: -opens and -missing go together"),
             (
                 "param W int -opens file -missing ignored\n",
@@ -599,6 +603,10 @@ class Facts(unittest.TestCase):
             ),
             ("clock ap_clk\npin go out -tie {0}\n", "{path}:2: pin go: -tie is an input's"),
             ("clock ap_clk\npin go in -tie {1.5}\n", "{path}:2: pin go: -tie takes an integer"),
+            (
+                "clock ap_clk\npin go in -tie 0\nparam W int\n" + case,
+                "{path}:2: pin go: -tie's value is braced, -tie {0}",
+            ),
             ("pin go sideways\n", "{path}:1: pin takes a name, in or out"),
             ("stream s_x source\n", "{path}:1: stream takes a prefix"),
             ("stream s_x receiver -with {tuser}\n", "{path}:1: stream s_x: -with takes tlast"),

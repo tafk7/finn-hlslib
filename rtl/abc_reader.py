@@ -767,6 +767,13 @@ def _literal(text: str, where: str, what: str) -> Value:
         raise ValueError(f"{where}: {what}: {error}") from None
 
 
+def _braced(word: _Word, where: str, at: str, option: str) -> str:
+    """A value an option takes braced, `-<option> {<v>}`: its text verbatim."""
+    if not word.braced:
+        raise ValueError(f"{where}: {at}: -{option}'s value is braced, -{option} {{{word.text}}}")
+    return word.text
+
+
 def _integer(word: _Word, where: str, what: str) -> int:
     value = _literal(word.text, where, what)
     if not isinstance(value, int):
@@ -833,6 +840,7 @@ def _param(words: list[_Word], line: int, path: Path) -> Param:
     def word(key: str) -> str | None:
         return o[key].text if key in o else None
 
+    alone = _literal(_braced(o["alone"], where, at, "alone"), where, at) if "alone" in o else None
     p = Param(
         name.text,
         type_,
@@ -845,7 +853,7 @@ def _param(words: list[_Word], line: int, path: Path) -> Param:
         maximum=_integer(o["max"], where, f"{at}: -max") if "max" in o else None,
         synthesis=tuple(_literal(w.text, where, at) for w in listed("synthesis")),
         tied=_names(o["tied"], path, f"{at}: -tied") if "tied" in o else (),
-        alone=_literal(o["alone"].text, where, at) if "alone" in o else None,
+        alone=alone,
         opens=word("opens"),
         missing=word("missing"),
     )
@@ -938,6 +946,8 @@ def _declaration(cmd: str, words: list[_Word], line: int, path: Path) -> Declara
     if len(words) < 2 or head[1] not in ("in", "out"):
         raise ValueError(f"{where}: pin takes a name, in or out, and options")
     o = _options(words[2:], set(), {"clock", "tie"}, where)
+    if "tie" in o:
+        _braced(o["tie"], where, f"pin {head[0]}", "tie")
     tie = _integer(o["tie"], where, f"pin {head[0]}: -tie") if "tie" in o else None
     if tie is not None and (head[1] != "in" or tie < 0):
         raise ValueError(f"{where}: pin {head[0]}: -tie is an input's, a value of its bits")
