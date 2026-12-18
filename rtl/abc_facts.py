@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright Advanced Micro Devices, Inc.
+# Copyright (C) Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 # @author	Thomas Keller <github@tafk.dev>
 """The facts check: a canonical top's facts file (`<top>.facts`, read by

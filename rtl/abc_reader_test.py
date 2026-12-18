@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright Advanced Micro Devices, Inc.
+# Copyright (C) Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 # @author	Thomas Keller <github@tafk.dev>
 """Tests of abc_reader.py: on the library's own .abc files, and on small trees
