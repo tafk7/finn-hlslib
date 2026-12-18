@@ -131,6 +131,20 @@ class LibraryTree(unittest.TestCase):
         self.assertEqual(xdc[0].steps, ("implementation",))
         self.assertEqual(xdc[0].ref, "clk2x_domain")
 
+    def test_thresholding_stage_pointers(self):
+        """thresholding's pointer constraint is a module of its own, scoped to
+        thresholding, which an instantiator names where the pointers exist."""
+        for m in ("nonlin/thresholding", "nonlin/thresholding_axi"):
+            with self.subTest(module=m):
+                self.assertEqual([s for s in abc_reader.sources(m) if s.kind == "xdc"], [])
+        (s,) = abc_reader.sources("nonlin/thresholding_stage_pointers")
+        self.assertEqual(
+            (s.path, s.kind, s.steps, s.ref),
+            (HERE / "nonlin/thresholding.xdc", "xdc", ("implementation",), "thresholding"),
+        )
+        xdc = [s for s in abc_reader.sources("nonlin/thresholding_impl") if s.kind == "xdc"]
+        self.assertEqual(xdc, [s])
+
     def test_sources_carry_no_constraint_fields(self):
         for s in abc_reader.sources("infra/clk2x_domain"):
             if s.kind != "xdc":

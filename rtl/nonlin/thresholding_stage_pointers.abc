@@ -1,0 +1,13 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	thresholding_stage_pointers: the replication constraint of the
+#	stage pointers of thresholding, for the instances that have them (more
+#	than one search stage, or DEEP_PIPELINE). An instantiator names this
+#	module beside the top that instantiates thresholding.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+read_xdc	impl -ref thresholding thresholding.xdc

@@ -1,9 +1,10 @@
 # Copyright (C) Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 #
-# Implementation constraints of the module thresholding, read for each of its
-# instances (SCOPED_TO_REF thresholding, USED_IN implementation; see
-# HWCustomOp.get_xdc_files).
+# Implementation constraints of the module thresholding (SCOPED_TO_REF
+# thresholding, USED_IN implementation; see HWCustomOp.get_xdc_files), read by
+# the module thresholding_stage_pointers for the instances that have the
+# registers below.
 #
 # The search pointers of the pipeline stages (genStages[*].genPE[*].P_reg[ptr],
 # with DEEP_PIPELINE also Pf_reg[ptr]) are identical across the PEs in their

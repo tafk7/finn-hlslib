@@ -1,0 +1,19 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	thresholding_impl: implementation of thresholding_axi with the
+#	stage pointer constraint, at a configuration that has the pointers.
+# @author	Thomas Keller <github@tafk.dev>
+#
+# Run as
+#   ./run_tests.sh impl nonlin/thresholding_impl
+# The implementation log shows thresholding.xdc applied within the
+# thresholding instance.
+#############################################################################
+
+import	thresholding_axi thresholding_stage_pointers
+
+setup_top	thresholding_axi
+
+config	pointers	{} -top {WI=8 WT=8 N=15 C=64 PE=4 CMP="cmp_sfixed_t" USE_AXILITE=1}

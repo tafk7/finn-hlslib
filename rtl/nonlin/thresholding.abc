@@ -9,5 +9,4 @@
 read_sv	thresholding_pkg.sv thresholding.sv
 # thresholding.sv reads <THRESHOLDS_PATH>threshs_<pe>_<stage>.dat with $readmemh
 opens	listed thresholding.sv
-read_xdc	impl thresholding.xdc
 setup_tb	thresholding_tb
