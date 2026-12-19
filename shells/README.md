@@ -74,6 +74,12 @@ procedure names no IP version.
 
 ## Validation
 
+The minimal shell was validated with Vivado 2024.2, 2025.2 and 2026.1 using
+`run_tests.sh bd` to build and validate block designs on all eight boards below.
+Implementation and contract checks were run with Vivado 2025.2 only:
+`run_tests.sh impl` built bitstreams meeting timing on the three boards marked
+for a bitstream, and the shell's contract checks passed.
+
 `minimal_zynqmp.sbc` lists the boards the shell is validated on, each with its board
 part and the memory the board has. Each runs as the test `minimal_zynqmp@<board>`:
 
