@@ -9,6 +9,7 @@ Usage: python3 rtl/abc_reader_test.py [-v]
 """
 
 import importlib.util
+import itertools
 import shutil
 import subprocess
 import sys
@@ -29,6 +30,48 @@ _spec.loader.exec_module(abc_reader)
 
 def names(srcs: list) -> list[str]:
     return [s.path.name for s in srcs]
+
+
+#: the kind each suffix of a source is read as
+SUFFIXES = {".v": "verilog", ".sv": "sv", ".vhdl": "vhdl2019", ".vhd": "vhdl2019", ".xdc": "xdc"}
+
+
+def suffix_faults(modules: list[str]) -> list[str]:
+    """Each read, in each module's closure, of a source as a kind that is not its
+    suffix's, naming the module: every occurrence, so that one module's read of a
+    file cannot hide another's."""
+    faults = []
+    for m in modules:
+        for s in abc_reader.sources(m):
+            if s.kind != SUFFIXES[s.path.suffix]:
+                path = s.path.relative_to(abc_reader.ROOT)
+                faults.append(f"{m} reads {path} as {s.kind}, not {SUFFIXES[s.path.suffix]}")
+    return faults
+
+
+def selections(module: str) -> tuple[list[tuple[str, ...]], list[tuple[str, ...]], list[str]]:
+    """Every selection of a module's options (every set of its names, in their order):
+    those the reader reads, those it refuses because a name is reached on no import
+    -option of the closure so selected (a name declared only beneath an option not
+    taken), and the faults: a source read that does not exist, any other refusal."""
+    declared = abc_reader.options(module)
+    read, refused, faults = [], [], []
+    for size in range(len(declared) + 1):
+        for chosen in itertools.combinations(declared, size):
+            try:
+                found = abc_reader.sources(module, options=chosen)
+            except ValueError as refusal:
+                if not any(
+                    f"option {o} is reached on no import -option" in str(refusal) for o in chosen
+                ):
+                    faults.append(f"{module} {chosen}: {refusal}")
+                refused.append(chosen)
+                continue
+            read.append(chosen)
+            faults += [
+                f"{module} {chosen}: {s.path} does not exist" for s in found if not s.path.is_file()
+            ]
+    return read, refused, faults
 
 
 class Tree:
@@ -148,25 +191,25 @@ class LibraryTree(unittest.TestCase):
         self.assertEqual(xdc, [s])
 
     def test_kind_is_the_suffix(self):
-        """Each source of the library is read as its suffix says: a .v file as plain
-        Verilog (read_v), a .sv file as SystemVerilog, a .vhdl file as VHDL-2019."""
-        suffixes = {
-            ".v": "verilog",
-            ".sv": "sv",
-            ".vhdl": "vhdl2019",
-            ".vhd": "vhdl2019",
-            ".xdc": "xdc",
+        """Each module reads each source of its closure as the suffix says: a .v file
+        as plain Verilog (read_v), a .sv file as SystemVerilog, a .vhdl file as
+        VHDL-2019; each read is checked where it stands, in each module."""
+        modules = [str(p.relative_to(HERE).with_suffix("")) for p in sorted(HERE.glob("**/*.abc"))]
+        self.assertEqual(suffix_faults(modules), [])
+        kinds = {
+            (s.path.relative_to(HERE).as_posix(), s.kind)
+            for m in ("infra/clk2x_domain", "infra/sim_ctrl", "infra/fifo")
+            for s in abc_reader.sources(m)
         }
-        found: dict[Path, str] = {}
-        for p in sorted(HERE.glob("**/*.abc")):
-            for s in abc_reader.sources(str(p.relative_to(HERE).with_suffix(""))):
-                found[s.path] = s.kind
-        for path, kind in found.items():
-            with self.subTest(source=str(path.relative_to(HERE))):
-                self.assertEqual(kind, suffixes[path.suffix])
-        self.assertEqual(found[HERE / "infra/clk2x_domain.v"], "verilog")
-        self.assertEqual(found[HERE / "infra/sim_ctrl.v"], "verilog")
-        self.assertEqual(found[HERE / "infra/fifo.sv"], "sv")
+        self.assertEqual(
+            kinds,
+            {
+                ("infra/clk2x_domain.v", "verilog"),
+                ("infra/clk2x_domain.xdc", "xdc"),
+                ("infra/sim_ctrl.v", "verilog"),
+                ("infra/fifo.sv", "sv"),
+            },
+        )
 
     def test_sources_carry_no_constraint_fields(self):
         for s in abc_reader.sources("infra/clk2x_domain"):
@@ -248,16 +291,19 @@ class DotProduct(unittest.TestCase):
         self.assertEqual(len(full), 23)
 
     def test_every_module_reads_under_each_selection(self):
-        """Under every selection of its options, each module reads: none, each alone,
-        all; the default is every option."""
+        """Each module reads under every selection of its options an instantiator can
+        name, none and all among them; a selection naming an option reached on no import
+        -option of the closure so selected is refused, by name; the default is every
+        option."""
         for p in sorted(HERE.glob("**/*.abc")):
             m = str(p.relative_to(HERE).with_suffix(""))
             declared = abc_reader.options(m)
-            self.assertEqual(abc_reader.sources(m), abc_reader.sources(m, options=declared))
-            for chosen in [(), *((o,) for o in declared)]:
-                with self.subTest(module=m, options=chosen):
-                    srcs = abc_reader.sources(m, options=chosen)
-                    self.assertTrue(all(s.path.is_file() for s in srcs), names(srcs))
+            with self.subTest(module=m):
+                self.assertEqual(abc_reader.sources(m), abc_reader.sources(m, options=declared))
+                read, _, faults = selections(m)
+                self.assertEqual(faults, [])
+                self.assertIn((), read)
+                self.assertIn(declared, read)
 
 
 class Constraints(Case):
@@ -409,6 +455,20 @@ class Languages(Case):
                 ("c.vhdl", "vhdl2019", False, None),
             ],
         )
+
+    def test_each_read_checked_where_it_stands(self):
+        """A second module reading a .v file as SystemVerilog is named, whichever
+        module the library lists first: no read of a file hides another's."""
+        files = {
+            "g/sim.abc": "read_v s.v\n",
+            "g/clk.abc": "read_v c.v\nread_sv s.v\n",
+            "g/s.v": "",
+            "g/c.v": "",
+        }
+        with Tree(files):
+            for order in (["g/clk", "g/sim"], ["g/sim", "g/clk"]):
+                with self.subTest(order=order):
+                    self.assertEqual(suffix_faults(order), ["g/clk reads g/s.v as sv, not verilog"])
 
 
 class Procedures(Case):
@@ -603,6 +663,15 @@ class Options(Case):
             with self.subTest(line=line):
                 files = {"g/top.abc": line + "\n", "g/a.abc": "", "g/b.abc": ""}
                 self.assertRefused(files, "g/top", "{root}/g/top.abc:1: import -")
+
+    def test_a_nested_option(self):
+        """y is declared only beneath x: the selections an instantiator can name read,
+        y alone is refused, and nothing else is."""
+        with Tree(self.FILES):
+            read, refused, faults = selections("g/top")
+        self.assertEqual(faults, [])
+        self.assertEqual(read, [(), ("x",), ("x", "y")])
+        self.assertEqual(refused, [("y",)])
 
     def test_a_string_is_no_selection(self):
         """Each entry point checks a selection before it converts it: a string's
