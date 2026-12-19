@@ -35,16 +35,23 @@
  *	by cycle (the TH vectors of a weight tile): feedback goes through the C
  *	port from a ring of TH-1 registers.
  *
- *	ACCU_WIDTH sizes each result: p[l] carries the low ACCU_WIDTH bits of
- *	the sum above, and the caller chooses to read them as two's complement
- *	or as unsigned. They are the sum itself when, in the caller's reading,
- *	ACCU_WIDTH bits hold the sum and the sum over each subset of its
- *	products x[l][s] * y[s], since the slice of each SIMD index s
- *	accumulates its own share of them before the shares meet. ACCU_WIDTH
- *	may be below the width of a product of the operand types: weights
- *	fixed at build time give each product a range that includes 0, and the
- *	sum of those ranges then bounds every subset too. A sum outside the
- *	caller's bound may come out wrong without an error from the core.
+ *	ACCU_WIDTH is the width of each result p[l], which the caller reads as
+ *	two's complement or as unsigned. p[l] is the sum above when, in that
+ *	reading, ACCU_WIDTH bits hold the sum and the sum over each subset of
+ *	its products x[l][s] * y[s], as the slice of each SIMD index s
+ *	accumulates its own share of them before the shares meet, and when the
+ *	same holds for every other lane packed into the same slices. ACCU_WIDTH
+ *	may be below the width of a product of the operand types: weights fixed
+ *	at build time give each product a range that includes 0, and the sum of
+ *	those ranges then bounds every subset too. Outside this bound no bits of
+ *	a result are promised: a lane whose sums exceed ACCU_WIDTH bits can
+ *	corrupt the results of the other lanes in its slices, and the core does
+ *	not always report it.
+ *
+ *	Reset: rst must stay high for at least dotp_depth(SIMD) cycles with en
+ *	high. The compressor trees' registers have no reset; enabled cycles
+ *	under rst flush them, and after a shorter reset a stale carry can enter
+ *	the next result.
  ***************************************************************************/
 
 module dotp import dotp_pkg::*; #(

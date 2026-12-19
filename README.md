@@ -137,6 +137,17 @@ FINN backend together, point FINN at a checkout with `FINN_RESOURCES_FINNLIB=/pa
 Other tools can do the same: `rtl/abc_reader.py files <group>/<module>` prints a module's sources,
 its dependencies' first.
 
+### The dot products' accumulator width
+
+`dotprod` and `dotp_axi` pass ACCU_WIDTH to the dot-product core unchanged. A result is exact when,
+read as two's complement or as unsigned, ACCU_WIDTH bits hold its sum and the sum over each subset
+of its products; on the lane-sliced core `dotp`, this must hold for every output packed into the
+same DSP slices. ACCU_WIDTH may be narrower than one product of the operand types, as an
+accumulator sized to the range of fixed weights is. Outside that bound no bits of a result are
+promised, and on `dotp` an output that exceeds it can corrupt the other outputs of its slices.
+`dotp` also needs `rst` held for at least `dotp_depth(SIMD)` cycles with `en` high; its header
+states both.
+
 ## Build and test
 
 Both flows run their tests in parallel and report a summary; a test is a module or kernel, or one
