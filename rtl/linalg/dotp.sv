@@ -195,8 +195,10 @@ module dotp import dotp_pkg::*; #(
 			bit_slack -= extra;
 		end
 
-		// Last lane bounded by the smaller of ACCU_WIDTH or P datapath
-		res[NUM_LANES] = res[NUM_LANES-1] + ACCU_WIDTH;
+		// Last lane bounded by the smaller of ACCU_WIDTH or P datapath. An
+		// ACCU_WIDTH of 0 still gets one bit here, so that its reducers elaborate
+		// and the parameter check above reports it.
+		res[NUM_LANES] = res[NUM_LANES-1] + (ACCU_WIDTH > 0? ACCU_WIDTH : 1);
 		if(res[NUM_LANES] > P_WIDTH)  res[NUM_LANES] = P_WIDTH;
 
 		return  res;
