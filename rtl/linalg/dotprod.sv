@@ -404,7 +404,7 @@ module dotprod #(
 		assign	m_axis_output_tvalid = r_vld;
 		assign	r_rdy = m_axis_output_tready;
 	end : genOutputPass
-	assign	m_axis_output_tdata = OUTPUT_STREAM_WIDTH_BA'(o_dat);
+	assign	m_axis_output_tdata = (OUTPUT_STREAM_WIDTH_BA > 0? OUTPUT_STREAM_WIDTH_BA : 1)'(o_dat);
 
 `default_nettype wire
 endmodule : dotprod
