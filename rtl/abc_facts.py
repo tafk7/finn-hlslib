@@ -1187,6 +1187,33 @@ def shaped_by(facts: "reader.Facts", name: str) -> set[str]:
     return out
 
 
+#: the element a probe fills an array with where it re-dimensions it, by type
+_ZERO = {"int unsigned": "'0", "int": "'0", "bit": "'0", "logic": "'0", "shortreal": "0.0"}
+
+
+def probe_binding(
+    facts: "reader.Facts",
+    texts: Mapping[str, str],
+    moved: Mapping[str, str] | None = None,
+    omitted: Iterable[str] = (),
+) -> dict[str, str]:
+    """A probe's binding: a case's values (each a literal's text) with `moved` bound and
+    `omitted` left out. Each array it gives whose unpacked extents name a parameter it
+    moves or leaves out is bound to `'{default: <zero>}`, which the tools shape to the
+    extents at the probe's values: the case's value has the case's extents, which the
+    tools would refuse before the top's own check is reached."""
+    moved = dict(moved or {})
+    changed = set(moved) | set(omitted)
+    out = {k: v for k, v in texts.items() if k not in changed}
+    out.update(moved)
+    for p in facts.params:
+        if p.name in changed or p.name not in out or p.type not in _ZERO:
+            continue
+        if any(re.search(rf"\b{re.escape(n)}\b", d) for d in p.dims for n in changed):
+            out[p.name] = f"'{{default: {_ZERO[p.type]}}}"
+    return out
+
+
 @dataclass
 class Prepared:
     """A case made ready: its directory, the sources its -generate wrote, and its values
@@ -1800,7 +1827,11 @@ class Check:
                 if view != "synthesis":
                     continue
                 what = f"{p.name}={reader.render(value)} {claim}"
-                d = self.vivado_probe(case, p.name, {**texts, p.name: reader.render(value)})
+                d = self.vivado_probe(
+                    case,
+                    p.name,
+                    probe_binding(self.facts, texts, {p.name: reader.render(value)}),
+                )
                 severe = "\n".join(x for x in d.lines if SEVERE.match(x))
                 how = (
                     "accepted" if d.accepted else refusal(severe)[0] if d.refused else "incomplete"
@@ -1929,7 +1960,7 @@ class Check:
             left = shaped_by(facts, p.name)
             self.probes += 1
             ok, _, text = sel.elaborate(
-                f"default_{p.name}", {"probe": {k: v for k, v in given.items() if k not in left}}
+                f"default_{p.name}", {"probe": probe_binding(facts, given, omitted=left)}
             )
             self.note(
                 f"probe {p.name} left to its default in {sel.name} (XSim): "
@@ -1974,7 +2005,9 @@ class Check:
                 self.probes += 1
                 how, text = s.simulate(
                     f"domain_{p.name}_{self.probes}",
-                    {**self.prepared[scase.name].texts, p.name: reader.render(value)},
+                    probe_binding(
+                        facts, self.prepared[scase.name].texts, {p.name: reader.render(value)}
+                    ),
                 )
                 what = f"{p.name}={reader.render(value)} {claim}"
                 self.judge(p.name, what, "in simulation (XSim)", how, text)
@@ -1988,7 +2021,9 @@ class Check:
             self.probes += 1
             how, text = s.simulate(
                 f"tie_{p.name}",
-                {**self.prepared[scase.name].texts, p.name: reader.render(p.alone)},
+                probe_binding(
+                    facts, self.prepared[scase.name].texts, {p.name: reader.render(p.alone)}
+                ),
             )
             what = f"{p.name}={reader.render(p.alone)} alone, tied to {' '.join(p.tied)}"
             self.judge(p.name, what, f"(XSim, {s.name})", how, text)

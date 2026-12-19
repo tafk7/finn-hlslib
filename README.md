@@ -306,7 +306,11 @@ elaboration reads a reference design, then each case, each in a process of its o
 that a tool must refuse something is probed by an elaboration of its own, from the first case
 read, with that case's generated files and every option of the view (but a `-missing refused`
 parameter, below, which starts from the first synthesis case that names a file, with that case's
-generated files). A probe moves a binding, so an option it lacks never refuses it; but it takes no
+generated files). A probe that moves a parameter, or leaves it to its default, binds each array
+the case gives whose `-dims` name it `'{default: '0}` (a shortreal one `'{default: 0.0}`), which
+the tools shape to its extents at the probe's values: the case's value has the case's extents,
+which the tools refuse before the top's own check is reached.
+A probe moves a binding, so an option it lacks never refuses it; but it takes no
 other case's generated files, so a unit only another case generates is missing from it, as is,
 in synthesis, a simulation-only module. A refusal shows a domain or a tie only where the top's
 own check makes it: Vivado's `$error` or `$fatal` at elaboration (`Synth 8-6058`), XSim's at

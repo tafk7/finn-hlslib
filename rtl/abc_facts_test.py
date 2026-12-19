@@ -942,6 +942,83 @@ class ProbeEvidence(unittest.TestCase):
         )
 
 
+#: a top whose arrays C and R are shaped by K, which its own check bounds and ties to L
+SHAPED = """\
+param\tK\t{int unsigned}\t-default\t-min 1\t-tied {L}\t-alone {2}
+param\tL\t{int unsigned}\t-default
+param\tG\tbit\t-default\t-synthesis {0}
+param\tC\tlogic\t-packed {32}\t-dims {{1 + 2*K} 2}
+param\tR\tshortreal\t-dims {K}
+param\tD\t{int unsigned}\t-dims {2}
+clock\tap_clk
+case\tbase\t{K {1} L {1} G {0} C {'{'{1, 2}, '{3, 4}, '{5, 6}}} R {'{1.5}} D {'{7, 8}}}
+"""
+
+
+class Redimensioned(unittest.TestCase):
+    """A probe that moves or leaves out a parameter that shapes an array the case gives
+    binds the array `'{default: <zero>}`, which the tools shape to the probe's extents;
+    the case's value at the case's extents is refused before the top's own check."""
+
+    def bindings(self) -> dict[str, dict[str, str]]:
+        """Each probe's binding by its label, every probe refused by the top's check."""
+        with Tree(SHAPED) as root:
+            check = abc_facts.Check("g/top", root / "work")
+            for c in check.facts.cases:
+                check.prepared[c.name] = check.prepare(c)
+            groups = {v: list(check.facts.cases) for v in ("synthesis", "simulation")}
+            check.inventories = {
+                v: {c.name: inventory(c.name, v) for c in cases} for v, cases in groups.items()
+            }
+            bound: dict[str, dict[str, str]] = {}
+
+            def design(tools, directory, label, sources, top, instance, parameters, *rest):
+                bound[label] = dict(parameters)
+                return abc_facts.Design(False, [CHECK_VIVADO], True), ""
+
+            def simulate(analysis, label, parameters):
+                bound[label] = dict(parameters)
+                return "check", CHECK_XSIM_RUN
+
+            def elaborate(analysis, label, instances, body=(), debug="off"):
+                bound[label] = dict(instances["probe"])
+                if label.startswith("omit_"):
+                    return False, "", f"ERROR: [VRFC 10-3617] {label[5:]} has no value\n"
+                return True, "", ""
+
+            with (
+                mock.patch.object(abc_facts, "vivado_design", side_effect=design),
+                mock.patch.object(
+                    abc_facts.Analysis, "simulate", autospec=True, side_effect=simulate
+                ),
+                mock.patch.object(
+                    abc_facts.Analysis, "elaborate", autospec=True, side_effect=elaborate
+                ),
+            ):
+                check.vivado_probes(groups)
+                check.xsim_probes(groups)
+            self.assertEqual(check.faults.report(check.facts), [])
+            return bound
+
+    def test_moved_and_left_out(self):
+        bound = self.bindings()
+        given = {"C": "'{'{1, 2}, '{3, 4}, '{5, 6}}", "R": "'{1.5}", "D": "'{7, 8}"}
+        shaped = {"C": "'{default: '0}", "R": "'{default: 0.0}", "D": "'{7, 8}"}
+        probes = {
+            "probe_1_K": ("K", "0", shaped),
+            "probe_2_G": ("G", "1", given),
+            "domain_K_9": ("K", "0", shaped),
+            "tie_K": ("K", "2", shaped),
+            "default_K": ("K", None, shaped),
+            "default_L": ("L", None, given),
+        }
+        for label, (name, value, arrays) in probes.items():
+            with self.subTest(probe=label):
+                self.assertIn(label, bound)
+                self.assertEqual(bound[label].get(name), value)
+                self.assertEqual({n: bound[label].get(n) for n in arrays}, arrays)
+
+
 #: a top with a check of W and an option `extra` whose leaf `ext` a withheld case lacks
 REFUSED = """\
 param\tW\t{int unsigned}\t-min 1
