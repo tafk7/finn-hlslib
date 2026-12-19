@@ -580,6 +580,110 @@ class Compare(unittest.TestCase):
         self.assertIn("top param W: Vivado reads", errors[0])
 
 
+#: a top with a logic array C of K + 1 rows of two 4-bit elements, and the case's value
+ARRAY = FACTS.replace(
+    "pin\tcount\tout\n",
+    "pin\tcount\tout\nparam\tK\t{int unsigned}\t-default\n"
+    "param\tC\tlogic\t-packed {4}\t-dims {{1 + K} 2}\n",
+).replace("{W {8}}", "{W {8} K {1} C {'{'{4'h3, 4'h5}, '{4'h0, 4'hf}}}}")
+#: XSim's readings of C: its listing in decimal, the readout's rows in binary
+C_LISTED = "'{3,5},'{0,15}"
+C_ROWS = [
+    ["BITS", "case_base", "C", "0,0", "0011"],
+    ["BITS", "case_base", "C", "0,1", "0101"],
+    ["BITS", "case_base", "C", "1,0", "0000"],
+    ["BITS", "case_base", "C", "1,1", "1111"],
+]
+
+
+class Arrays(unittest.TestCase):
+    """A bit or logic array read element by element: XSim's listing prints its elements in
+    decimal, the simulation's readout in binary, and Vivado reads it as one sized binary,
+    its first element first; each element and each extent is compared in both tools."""
+
+    def inventory(self, case: str, view: str, vivado: str) -> "abc_facts.Inventory":
+        inv = inventory(case, view)
+        Constant = abc_facts.Constant
+        inv.constants["K"] = Constant("K", "1", ((31, 0),), given=True, value=1)
+        ranges = ((0, 1), (0, 1), (3, 0))
+        exact = (("0011", "0101"), ("0000", "1111"))
+        p = reader.Param("C", "logic", 4, packed=("4",), dims=("1 + K", "2"))
+        value = abc_facts.shaped(abc_facts.typed_value(p, C_LISTED, exact), ranges[:2])
+        inv.constants["C"] = Constant("C", C_LISTED, ranges, given=True, exact=exact, value=value)
+        inv.typenames.update({"K": "int", "C": "logic[3:0]$[0:1][0:1]"})
+        inv.signed.update({"K": False, "C": False})
+        inv.evaluated["1 + K"] = 2
+        if view == "synthesis":
+            inv.constants["K"].vivado, inv.constants["K"].vivado_type = f"32'b{1:032b}", "string"
+            inv.constants["C"].vivado, inv.constants["C"].vivado_type = vivado, "string"
+        return inv
+
+    def check(self, facts: str = ARRAY, vivado: str = "16'b0011010100001111") -> list[str]:
+        with Tree(facts) as root:
+            check = abc_facts.Check("g/top", root / "work")
+            groups = {view: list(check.facts.cases) for view in ("synthesis", "simulation")}
+            check.inventories = {
+                view: {c.name: self.inventory(c.name, view, vivado) for c in cases}
+                for view, cases in groups.items()
+            }
+            check.compare(groups)
+            check.check_types()
+            return check.faults.report(check.facts)
+
+    def test_read_out_in_binary(self):
+        with Tree(ARRAY) as root:
+            facts = abc_facts.Check("g/top", root / "work").facts
+        body = "\n".join(abc_facts.readout(facts, ["case_base"]))
+        self.assertIn(
+            'foreach (case_base.C[i0, i1]) $display("READ\\tBITS\\tcase_base\\tC\\t%0d,%0d\\t%b"'
+            ", i0, i1, case_base.C[i0][i1]);",
+            body,
+        )
+
+    def test_readings_by_element(self):
+        with Tree(ARRAY) as root:
+            facts = abc_facts.Check("g/top", root / "work").facts
+        inv = abc_facts.Inventory("base", "simulation", "simulation")
+        rows = C_ROWS + [["TYPENAME", "case_base", n, "<>"] for n in ("W", "S", "K", "C")]
+        self.assertIsNone(abc_facts.readings(facts, rows, {"base": inv}))
+        read = inv.constants.get("C", abc_facts.Constant("C"))
+        self.assertEqual(read.exact, (("0011", "0101"), ("0000", "1111")))
+
+    def test_value_from_the_bits(self):
+        p = reader.Param("C", "logic", 4, packed=("4",), dims=("1 + K", "2"))
+        exact = (("0011", "0101"), ("0000", "1x1z"))
+        self.assertEqual(abc_facts.typed_value(p, "'{3,5},'{0,10}", exact), ((3, 5), (0, "1x1z")))
+
+    def test_clean(self):
+        self.assertEqual(self.check(), [])
+
+    def test_a_wrong_element(self):
+        errors = self.check(ARRAY.replace("4'hf}}}", "4'he}}}"))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("top case base: C reads ((3, 5), (0, 15)) in s", errors[0])
+        self.assertIn("the case gives ((3, 5), (0, 14))", errors[0])
+
+    def test_a_wrong_extent(self):
+        errors = self.check(ARRAY.replace("-dims {{1 + K} 2}", "-dims {{1 + K} 3}"))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("top param C: XSim reads ranges [(0, 1), (0, 1), (3, 0)]", errors[0])
+        self.assertIn("the facts say [(0, 1), (0, 2)]", errors[0])
+
+    def test_vivado_extent(self):
+        errors = self.check(vivado="12'b001101010000")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(
+            "top param C: Vivado reads 12 bits in synthesis case base, where XSim reads 4 "
+            "elements of 4 bits",
+            errors[0],
+        )
+
+    def test_vivado_element(self):
+        errors = self.check(vivado="16'b0011010100001110")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn('top param C: Vivado reads "16\'b0011010100001110", XSim', errors[0])
+
+
 #: a top that imports `ext` under the option `extra`
 OPTIONS = {
     "abc": "import -option extra ext\nread_sv top.sv\n",

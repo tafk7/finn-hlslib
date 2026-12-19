@@ -300,7 +300,8 @@ reader selects under the case's options (the synthesis view leaves the simulatio
 with the files its `-generate` wrote ahead of them: XSim analyses a view's sources once per
 selection and per case that generates sources, each in a directory of its own, and, per case,
 lists the pins and parameters of an instance in a wrapper of its own and reads, in a one-step
-simulation, what the listing does not state exactly; in the synthesis view, Vivado's RTL
+simulation, what the listing does not state exactly (a bit or logic array's elements, which it
+lists in decimal, one by one in binary); in the synthesis view, Vivado's RTL
 elaboration reads a reference design, then each case, each in a process of its own. Each claim
 that a tool must refuse something is probed by an elaboration of its own, from the first case
 read, with that case's generated files and every option of the view (but a `-missing refused`
@@ -319,7 +320,8 @@ the top: each fails the check, naming the probe and the tool's line. The checks:
   its direction and the protocol's width; each `-widths` holds; a tie fits its pin; Vivado reads
   the pins XSim reads;
 - every parameter stated is one of the top with the stated type and extents, each case's values
-  read back, and Vivado reads the values XSim reads; every other constant the tools list is a
+  read back element by element, and Vivado reads the values XSim reads, an array in as many bits
+  as XSim's extents hold; every other constant the tools list is a
   localparam (overriding it is refused); omitting a parameter without `-default` is refused, and
   omitting one with it is accepted;
 - a value outside `-values`, `-min`, `-max` is refused in each view, outside `-synthesis` by

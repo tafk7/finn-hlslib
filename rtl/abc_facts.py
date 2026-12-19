@@ -349,7 +349,8 @@ def _elements(value: Any) -> list[Any]:
 def typed_value(p: "reader.Param", xsim: str | None, exact: Any) -> Any:
     """A constant's effective value typed by the facts: integers for the integral types
     (a vector with an unknown bit stays its text), reals by their bits (as bits), strings
-    from the exact reading, nested tuples for arrays; None where no tool read it."""
+    and bit and logic arrays from the exact reading, nested tuples for arrays; None where
+    no tool read it."""
     if p.type == "string":
         return None if exact is None else string_of(exact)
     if p.type == "untyped":
@@ -364,6 +365,8 @@ def typed_value(p: "reader.Param", xsim: str | None, exact: Any) -> Any:
             return int(text) if re.fullmatch(r"-?\d+", text) else text
         return int(text, 2) if re.fullmatch(r"[01]+", text) else text
 
+    if p.type in ("bit", "logic") and p.dims and exact is not None:
+        return _walk(exact, atom)
     value = split_value(xsim)
     if p.type in ("bit", "logic") and not p.dims and isinstance(value, tuple):
         return atom("".join(_elements(value)))
@@ -933,7 +936,8 @@ def bound_texts(facts: "reader.Facts") -> list[str]:
 def readout(facts: "reader.Facts", instances: Sequence[str]) -> list[str]:
     """The wrapper's simulation reading, from each instance, what XSim's listing does
     not state exactly, a `READ` row each: a string's length and bytes, an untyped
-    parameter's width and bits, a shortreal's bits, each extent expression, each
+    parameter's width and bits, a shortreal's bits, a bit or logic array's elements in
+    binary (the listing prints them in decimal), each extent expression, each
     parameter's $typename and signedness. One step, so that time 0's checks run."""
     names = {p.name for p in facts.params}
     texts = bound_texts(facts)
@@ -960,14 +964,19 @@ def readout(facts: "reader.Facts", instances: Sequence[str]) -> list[str]:
                     f'\t\t$display("READ\\tUNTYPED\\t{inst}\\t{p.name}\\t%0d\'h%h", '
                     f"$bits({ref}), {ref});"
                 )
-            elif p.type == "shortreal" and p.dims:
+            elif p.dims and p.type in ("shortreal", "bit", "logic"):
                 index = [f"i{k}" for k in range(len(p.dims))]
                 fmt = ",".join(["%0d"] * len(index))
                 at = "".join(f"[{i}]" for i in index)
+                kind, shown, element = (
+                    ("REAL", "%h", f"$shortrealtobits({ref}{at})")
+                    if p.type == "shortreal"
+                    else ("BITS", "%b", f"{ref}{at}")
+                )
                 body.append(
                     f'\t\tforeach ({ref}[{", ".join(index)}]) '
-                    f'$display("READ\\tREAL\\t{inst}\\t{p.name}\\t{fmt}\\t%h",'
-                    f" {', '.join(index)}, $shortrealtobits({ref}{at}));"
+                    f'$display("READ\\t{kind}\\t{inst}\\t{p.name}\\t{fmt}\\t{shown}",'
+                    f" {', '.join(index)}, {element});"
                 )
             elif p.type == "shortreal":
                 body.append(
@@ -998,7 +1007,7 @@ def readings(
     """Fill the inventories from the readout's rows and type each value by the facts;
     a failure where a reading is missing."""
     texts = bound_texts(facts)
-    reals: dict[tuple[str, str], dict[tuple[int, ...], str]] = {}
+    arrays: dict[tuple[str, str], dict[tuple[int, ...], str]] = {}
     for row in rows:
         kind, inst = row[0], row[1][len("case_") :]
         inv = inventories.get(inst)
@@ -1010,12 +1019,12 @@ def readings(
             inv.signed[row[2]] = row[3].strip() == "1"
         elif kind in ("STRING", "UNTYPED") and len(row) == 4:
             inv.constants.setdefault(row[2], Constant(row[2])).exact = row[3]
-        elif kind == "REAL" and len(row) == 5:
+        elif kind in ("REAL", "BITS") and len(row) == 5:
             index = tuple(int(i) for i in row[3].split(",")) if row[3] else ()
-            reals.setdefault((inst, row[2]), {})[index] = row[4]
+            arrays.setdefault((inst, row[2]), {})[index] = row[4]
         elif kind == "BOUND" and len(row) == 4:
             inv.evaluated[texts[int(row[2])]] = int(row[3])
-    for (inst, name), elements in reals.items():
+    for (inst, name), elements in arrays.items():
         c = inventories[inst].constants.setdefault(name, Constant(name))
         if () in elements:
             c.exact = elements[()]
@@ -1561,7 +1570,21 @@ class Check:
                     f"XSim reads ranges {list(c.ranges)} in {at}, the facts say {list(unpacked)} "
                     f"then {'the value' if packed is None else list(packed)}",
                 )
-        if c.vivado is not None:
+        sized = None if c.vivado is None else re.match(r"(\d+)'b", c.vivado)
+        fits = True
+        if sized is not None and p.dims and p.type in ("bit", "logic"):
+            # an array's bits in Vivado's reading: its elements, XSim's extents, each
+            # element its packed bits
+            count = math.prod(abs(a - b) + 1 for a, b in c.ranges[: len(p.dims)])
+            width = math.prod(abs(a - b) + 1 for a, b in c.ranges[len(p.dims) :])
+            fits = int(sized.group(1)) == count * width
+            if not fits:
+                self.fault_param(
+                    p.name,
+                    f"Vivado reads {sized.group(1)} bits in {at}, where XSim reads {count} "
+                    f"elements of {width} bits",
+                )
+        if c.vivado is not None and fits:
             got = vivado_elements(p, c)
             mine = _elements(c.value)
             if got is None:
@@ -1618,6 +1641,10 @@ class Check:
             c = inv.constants.get(p.name)
             listed = c is not None and c.xsim is not None
             first = split_value(c.xsim) if listed else ""
+            if listed and p.type in ("bit", "logic") and p.dims and c.exact is not None:
+                # the listing prints a bit or logic array's elements in decimal: the
+                # type is read from the element's bits
+                first = c.exact
             while isinstance(first, tuple):
                 first = first[0] if first else ""
             r = {
