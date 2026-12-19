@@ -8,9 +8,14 @@
 
 param	ADDR_WIDTH	{int unsigned}
 param	IP_DATA_WIDTH	{int unsigned}	-max 32
-param	IP_ADDR_WIDTH	{int unsigned}	-default	-tied {ADDR_WIDTH}	-alone {11}
+param	IP_ADDR_WIDTH	{int unsigned}	-default
 
-# The word address plus two byte-select bits fits ADDR_WIDTH.
+tie	IP_ADDR_WIDTH	{11}	-with {ADDR_WIDTH {16}}	-from base
+unstated	relation	{IP_ADDR_WIDTH ADDR_WIDTH}	{axilite_stream.sv:79}	{IP_ADDR_WIDTH + 2 <= ADDR_WIDTH; the tie witnesses one tuple, not the predicate}
+# Unused inputs: s_axilite_AWADDR, AWPROT, AWVALID, WDATA, WVALID,
+# BREADY, ARADDR, ARPROT, ARVALID and RREADY = 0; s_axilite_WSTRB = 15;
+# m_axis_req_tready = 1; s_axis_rsp_tdata and s_axis_rsp_tvalid = 0.
+# Bus and stream lines have no per-input tie option.
 clock	ap_clk
 reset	ap_rst_n
 axilite

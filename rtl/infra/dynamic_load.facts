@@ -16,12 +16,10 @@ param	RAM_STYLE	untyped	-default
 
 clock	ap_clk
 reset	ap_rst_n	-clock ap_clk
-pin	ivld	in	-clock ap_clk	-tie {0}
-pin	irdy	out	-clock ap_clk
-pin	idat	in	-clock ap_clk	-tie {0}
-pin	ovld	out	-clock ap_clk
-pin	ordy	in	-clock ap_clk	-tie {1}
-pin	odat	out	-clock ap_clk
+stream	input	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock ap_clk
+# Unused inputs: idat = 0, ivld = 0.
+stream	output	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock ap_clk
+# Unused inputs: ordy = 1.
 
 case	base	{PE {2} SIMD {4} WEIGHT_WIDTH {8} MH {4} MW {8} N_REPS {1}} \
 	-widths {idat {16} odat {64}}

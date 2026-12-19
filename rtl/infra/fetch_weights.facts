@@ -14,7 +14,7 @@ param	MW	{int unsigned}	-min 1
 param	N_REPS	{int unsigned}	-min 1
 param	WEIGHT_WIDTH	{int unsigned}	-default	-min 1
 param	ADDR_BITS	{int unsigned}	-default
-param	DATA_BITS	{int unsigned}	-min 1
+param	DATA_BITS	{int unsigned}	-min 1	-pow2
 param	LEN_BITS	{int unsigned}	-default
 param	IDX_BITS	{int unsigned}	-default
 param	N_LAYERS	{int unsigned}
@@ -25,18 +25,15 @@ param	EN_OREG	{int unsigned}	-default
 param	N_DCPL_STGS	{int unsigned}	-default
 param	DBG	{int unsigned}	-default
 param	ADDRESS_OFFSET	bit	-packed {{ADDR_BITS}}	-default
-param	IWSIMD	{int unsigned}	-tied {MH MW}	-alone {3}
+param	IWSIMD	{int unsigned}
 param	OWSIMD	{int unsigned}
 
-# MH*MW must be divisible by IWSIMD.
-# When TH > 1, IWSIMD must divide PE*SIMD and PE*SIMD/IWSIMD <= TH.
-# The latter ties cannot be probed from the first, direct-mode case by the
-# current format; -tied has no condition or choice of probe case.
-# DATA_BITS must be a power of two. The current format cannot state this
-# non-interval domain without enumerating every accepted value.
-# With EN_OREG != 0, N_DCPL_STGS <= 7. The format cannot state a conditional
-# bound, and the skid capacity check's missing format argument prevents
-# the simulation probe from reaching that check.
+tie	IWSIMD	{3}	-with {MH {6}}	-from base
+tie	IWSIMD	{3}	-with {MH {6} SIMD {3}}	-from tiled
+tie	IWSIMD	{1}	-with {TH {8}}	-from tiled
+unstated	relation	{MH MW IWSIMD}	{fetch_weights.sv:184}	{MH*MW is divisible by IWSIMD; the tie witnesses one tuple, not the divisibility predicate}
+unstated	relation	{TH PE SIMD IWSIMD}	{fetch_weights.sv:176 fetch_weights.sv:180}	{when TH > 1, IWSIMD divides PE*SIMD and PE*SIMD/IWSIMD <= TH; the ties witness tuples, not the conditional predicates}
+unstated	relation	{EN_OREG N_DCPL_STGS}	{fetch_weights.sv:392 skid.sv:33}	{when EN_OREG != 0, N_DCPL_STGS <= 7; the refusal-only case witnesses the enabled context}
 clock	aclk
 reset	aresetn	-clock aclk
 pin	m_done	out	-clock aclk
@@ -75,18 +72,14 @@ pin	m_axi_ddr_bid	in	-clock aclk	-tie {0}
 pin	m_axi_ddr_bresp	in	-clock aclk	-tie {0}
 pin	m_axi_ddr_bready	out	-clock aclk
 pin	m_axi_ddr_bvalid	in	-clock aclk	-tie {0}
-pin	s_idx_tvalid	in	-clock aclk	-tie {0}
-pin	s_idx_tready	out	-clock aclk
-pin	s_idx_tdata	in	-clock aclk	-tie {0}
-pin	axis_dma_tvalid	out	-clock aclk
-pin	axis_dma_tready	in	-clock aclk	-tie {1}
-pin	axis_dma_tdata	out	-clock aclk
-pin	axis_dwc_tvalid	in	-clock aclk	-tie {0}
-pin	axis_dwc_tready	out	-clock aclk
-pin	axis_dwc_tdata	in	-clock aclk	-tie {0}
-pin	m_axis_tvalid	out	-clock aclk
-pin	m_axis_tready	in	-clock aclk	-tie {1}
-pin	m_axis_tdata	out	-clock aclk
+stream	s_idx	receiver	-pins {tdata s_idx_tdata tvalid s_idx_tvalid tready s_idx_tready}	-clock aclk
+# Unused inputs: s_idx_tdata = 0, s_idx_tvalid = 0.
+stream	axis_dma	transmitter	-pins {tdata axis_dma_tdata tvalid axis_dma_tvalid tready axis_dma_tready}	-clock aclk
+# Unused inputs: axis_dma_tready = 1.
+stream	axis_dwc	receiver	-pins {tdata axis_dwc_tdata tvalid axis_dwc_tvalid tready axis_dwc_tready}	-clock aclk
+# Unused inputs: axis_dwc_tdata = 0, axis_dwc_tvalid = 0.
+stream	m_axis	transmitter	-pins {tdata m_axis_tdata tvalid m_axis_tvalid tready m_axis_tready}	-clock aclk
+# Unused inputs: m_axis_tready = 1.
 pin	base_address	in	-clock aclk	-tie {0}
 
 case	base	{PE {2} SIMD {4} TH {1} MH {4} MW {8} N_REPS {1} WEIGHT_WIDTH {8} DATA_BITS {64} N_LAYERS {2} IWSIMD {4} OWSIMD {8}} \
@@ -118,3 +111,9 @@ case	layers256	{N_LAYERS {256} IDX_BITS {8}}	-from base	-widths {s_idx_tdata {8}
 mismatch	axi_dma_rd_u	m_axi_arid	{fetch_weights.sv:355}	{The two-bit ARID output zero-extends the DMA's one-bit zero ID.}
 mismatch	axi_dma_rd_u	m_axi_rid	{fetch_weights.sv:366}	{The DMA takes only the low bit of the two-bit RID input.}
 case	layers256_wide_idx	{IDX_BITS {16}}	-from layers256	-widths {s_idx_tdata {16}}
+
+# Small bus widths isolate DATA_BITS from the element-width relation.
+case	data1	{DATA_BITS {1} WEIGHT_WIDTH {1}}	-from base
+case	data2	{DATA_BITS {2} WEIGHT_WIDTH {1}}	-from base
+case	data4	{DATA_BITS {4} WEIGHT_WIDTH {1}}	-from base
+case	skid_capacity	{N_DCPL_STGS {8}}	-from base	-refused

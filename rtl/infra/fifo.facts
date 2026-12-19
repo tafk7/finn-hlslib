@@ -10,18 +10,13 @@ param	DEPTH	{int unsigned}	-min 2
 param	DATA_WIDTH	{int unsigned}
 param	RAM_STYLE	untyped	-default	-values {"auto" "shift" "distributed" "block" "ultra"}
 
-# The implemented capacity must fit $clog2(DEPTH+1)+1 occupancy bits. This
-# relation depends on DEPTH, DATA_WIDTH and RAM_STYLE; the format cannot
-# express the derived-capacity condition from the first, shallow case.
+unstated	relation	{DEPTH DATA_WIDTH RAM_STYLE}	{fifo.sv:174}	{the implementation capacity DEPTH_ACTUAL must fit $clog2(DEPTH+1)+1 occupancy bits; memory geometry and style select the capacity}
 clock	clk
-# rst is the active-high synchronous reset.
-pin	rst	in	-clock clk
-pin	idat	in	-clock clk	-tie {0}
-pin	ivld	in	-clock clk	-tie {0}
-pin	irdy	out	-clock clk
-pin	odat	out	-clock clk
-pin	ovld	out	-clock clk
-pin	ordy	in	-clock clk	-tie {1}
+reset	rst	-clock clk	-active high
+stream	input	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock clk
+# Unused inputs: idat = 0, ivld = 0.
+stream	output	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
+# Unused inputs: ordy = 1.
 pin	count	out	-clock clk
 pin	maxcount	out	-clock clk
 

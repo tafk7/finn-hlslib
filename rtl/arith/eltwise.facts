@@ -20,26 +20,22 @@ param	B_REP_D	{int unsigned}	-default
 param	B_REP_DIMS	bit	-packed {{B_REP_D ? B_REP_D : 1} {32}}	-default
 param	B_REP_COEFS	bit	-packed {{B_REP_D ? B_REP_D : 1} {32}}	-default
 
-# FORCE_BEHAVIORAL = 1 is a simulation-only setting. Its synthesis refusal
-# is a tool error, rather than the top's check, so -synthesis cannot state it.
-# With both inputs integer, B_SCALE must be 1.0, A_SIGNED must equal
-# B_SIGNED, and A_WIDTH must equal B_WIDTH. OP = "MUL" also needs B_SCALE
-# = 1.0 on the floating path. These conditional ties cannot be stated by
-# -tied, which probes only from the first, floating ADD case.
-# When B_REP_D > 0, every B_REP_DIMS entry must be positive. The format has
-# no domain over entries of a packed array under a condition.
+# FORCE_BEHAVIORAL = 1 is simulation-only on the floating path. Vivado
+# reports Synth 8-280 in binopf, outside the check's design-error list.
+# Integer-only arithmetic does not instantiate binopf and ignores this bit.
+tie	A_WIDTH	{12}	-with {B_WIDTH {12}}	-from int
+tie	A_SIGNED	{1}	-with {B_SIGNED {1}}	-from int
+unstated	relation	{A_FLOAT B_FLOAT A_WIDTH B_WIDTH A_SIGNED B_SIGNED B_SCALE}	{eltwise.sv:75 eltwise.sv:79 eltwise.sv:83}	{when both inputs are integer, B_SCALE = 1.0, A_SIGNED = B_SIGNED and A_WIDTH = B_WIDTH; ties and refusal-only cases witness tuples, not the conditional predicates}
+unstated	relation	{OP B_SCALE}	{binopf.sv:34}	{floating multiplication needs B_SCALE = 1.0; the refusal-only case witnesses one tuple, not the conditional predicate}
+unstated	element	{B_REP_D B_REP_DIMS}	{eltwise.sv:107 input_gen.sv:109}	{when B_REP_D > 0 every B_REP_DIMS entry is positive; no domain over packed-array entries}
 clock	clk
-# rst is the active-high synchronous reset.
-pin	rst	in	-clock clk
-pin	adat	in	-clock clk	-tie {0}
-pin	avld	in	-clock clk	-tie {0}
-pin	ardy	out	-clock clk
-pin	bdat	in	-clock clk	-tie {0}
-pin	bvld	in	-clock clk	-tie {0}
-pin	brdy	out	-clock clk
-pin	odat	out	-clock clk
-pin	ovld	out	-clock clk
-pin	ordy	in	-clock clk	-tie {1}
+reset	rst	-clock clk	-active high
+stream	a	receiver	-pins {tdata adat tvalid avld tready ardy}	-clock clk
+# Unused inputs: adat = 0, avld = 0.
+stream	b	receiver	-pins {tdata bdat tvalid bvld tready brdy}	-clock clk
+# Unused inputs: bdat = 0, bvld = 0.
+stream	o	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
+# Unused inputs: ordy = 1.
 
 case	base	{OP {"ADD"} PE {2}} \
 	-widths {adat {64} bdat {64} odat {64}}
@@ -69,3 +65,7 @@ case	a_signed	{A_FLOAT {0} A_WIDTH {8} A_SIGNED {1}}	-from base	-widths {adat {1
 case	b_signed	{B_FLOAT {0} B_WIDTH {8} B_SIGNED {1}}	-from base	-widths {adat {64} bdat {16} odat {64}}
 case	int_signed	{A_SIGNED {1} B_SIGNED {1}}	-from int	-widths {adat {16} bdat {16} odat {18}}
 case	sbr	{OP {"SBR"}}	-from base
+
+case	float_mul	{OP {"MUL"}}	-from base
+case	scaled_mul	{B_SCALE {0.5}}	-from float_mul	-refused
+case	scaled_int	{B_SCALE {0.5}}	-from int	-refused

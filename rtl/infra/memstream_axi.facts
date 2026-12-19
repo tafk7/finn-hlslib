@@ -16,8 +16,7 @@ param	HIGH_PERFORMANCE	bit	-default
 
 clock	clk
 clock	clk2x
-# rst is the active-high synchronous reset.
-pin	rst	in	-clock clk
+reset	rst	-clock clk	-active high
 pin	awready	out	-clock clk
 pin	awvalid	in	-clock clk	-tie {0}
 pin	awprot	in	-clock clk	-tie {0}
@@ -37,12 +36,10 @@ pin	rready	in	-clock clk	-tie {0}
 pin	rvalid	out	-clock clk
 pin	rresp	out	-clock clk
 pin	rdata	out	-clock clk
-pin	s_axis_0_tready	out	-clock clk
-pin	s_axis_0_tvalid	in	-clock clk	-tie {0}
-pin	s_axis_0_tdata	in	-clock clk	-tie {0}
-pin	m_axis_0_tready	in	-clock clk	-tie {1}
-pin	m_axis_0_tvalid	out	-clock clk
-pin	m_axis_0_tdata	out	-clock clk
+stream	s_axis_0	receiver	-pins {tdata s_axis_0_tdata tvalid s_axis_0_tvalid tready s_axis_0_tready}	-clock clk
+# Unused inputs: s_axis_0_tdata = 0, s_axis_0_tvalid = 0.
+stream	m_axis_0	transmitter	-pins {tdata m_axis_0_tdata tvalid m_axis_0_tvalid tready m_axis_0_tready}	-clock clk
+# Unused inputs: m_axis_0_tready = 1.
 
 case	base	{SETS {3} DEPTH {16} WIDTH {32}} \
 	-widths {m_axis_0_tdata {32} s_axis_0_tdata {8} awaddr {8}}

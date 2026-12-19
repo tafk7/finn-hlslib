@@ -10,6 +10,8 @@ param	DIRECTION_OUT	bit
 param	NUM_ITERS	{int unsigned}	-default
 param	DATA_WIDTH	{int unsigned}
 
+# Unused inputs: s_axis_tdata, s_axis_tvalid and s_axis_tlast = 0;
+# m_axis_tready = 1. Stream lines have no per-input tie option.
 clock	ap_clk
 reset	ap_rst_n
 stream	s_axis	receiver	-with {tlast}
