@@ -574,7 +574,7 @@ class Options(unittest.TestCase):
 
             def design(tools, directory, label, sources, *rest):
                 vivado.append((label, names(sources)))
-                return abc_facts.Design(False, [], True), ""
+                return abc_facts.Design(False, [CHECK_VIVADO], True), ""
 
             def elaborate(analysis, label, instances, body=(), debug="off"):
                 xsim.append((label, names(analysis.sources)))
@@ -582,7 +582,7 @@ class Options(unittest.TestCase):
 
             def simulate(analysis, label, parameters):
                 xsim.append((label, names(analysis.sources)))
-                return False, ""
+                return "check", CHECK_XSIM_RUN
 
             with (
                 mock.patch.object(abc_facts, "vivado_design", side_effect=design),
@@ -647,6 +647,130 @@ class Options(unittest.TestCase):
             )
             self.assertEqual(check.analysis("simulation", base).name, "simulation")
             self.assertEqual(check.notes, [])
+
+
+#: a top with no check of its own whose option needs a leaf only its later case generates
+TWO_CASES = """\
+param\tA\t{int unsigned}\t-default\t-max 1\t-tied {B}\t-alone {1}
+param\tB\t{int unsigned}\t-default
+clock\tap_clk
+pin\ty\tout
+case\tplain\t{A {0} B {0}}\t-options {}
+case\toptions\t{A {1} B {1}}\t-options {extra}\t-generate {@python@ -c {import pathlib; pathlib.Path('leaf.sv').write_text('')}}
+"""
+#: XSim's and Vivado's refusals of a unit they do not find, of a top's own check, and another
+NOT_FOUND_XSIM = (
+    "ERROR: [VRFC 10-2063] Module <leaf> not found while processing module instance <u> [ext.sv:2]"
+)
+NOT_FOUND_VIVADO = "ERROR: [Synth 8-439] module 'leaf' not found [ext.sv:2]"
+CHECK_VIVADO = "ERROR: [Synth 8-6058] Synth Error: A of 2 is above 1  [top.sv:3]"
+CHECK_XSIM_ELABORATION = "ERROR: [XSIM 43-4462] File top.sv, line 3: $error : A of %0d is above 1"
+CHECK_XSIM_RUN = "Error: A of 2 is above 1"
+OTHER = "ERROR: [VRFC 10-1775] range must be bounded by constant expressions [top.sv:4]"
+
+
+class ProbeEvidence(unittest.TestCase):
+    """A probe's refusal shows a domain or a tie only where the top's own check makes
+    it (or, for -synthesis, where synthesis lacks a simulation-only unit of the top's
+    closure): a unit missing otherwise, or an analysis that failed, is incomplete
+    evidence, and any other refusal is no check of the top; each is a fault."""
+
+    def probes(self, facts: str, vivado: str, xsim, abc: str = OPTIONS["abc"], **files) -> str:
+        """The faults of the Vivado and XSim probes of a tree's facts, where every
+        Vivado probe is refused with the line `vivado` and `xsim(label)` gives what each
+        XSim tool prints: (whether it exits with 0, its transcript)."""
+        files = {k: v for k, v in OPTIONS.items() if k != "abc"} | files
+        with Tree(facts, abc, **files) as root:
+            check = abc_facts.Check("g/top", root / "work")
+            for c in check.facts.cases:
+                check.prepared[c.name] = check.prepare(c)
+            groups = {v: list(check.facts.cases) for v in ("synthesis", "simulation")}
+            check.inventories = {
+                v: {c.name: inventory(c.name, v) for c in cases} for v, cases in groups.items()
+            }
+
+            def design(*args, **kwargs):
+                return abc_facts.Design(False, [vivado], True), ""
+
+            with (
+                mock.patch.object(abc_facts, "vivado_design", side_effect=design),
+                mock.patch.object(
+                    check.tools, "run", side_effect=lambda label, *a, **k: xsim(label)
+                ),
+            ):
+                check.vivado_probes(groups)
+                check.xsim_probes(groups)
+            return "\n".join(check.faults.report(check.facts))
+
+    @staticmethod
+    def refusing(step: str, text: str, ok: bool = False):
+        """XSim's tools: a domain or tie probe answered with `text` at `step` (xvlog,
+        xelab or xsim), every other call accepted."""
+
+        def xsim(label: str) -> tuple[bool, str]:
+            if f"-{step}-" in label and ("-domain_" in label or "-tie_" in label):
+                return ok, text + "\n"
+            return True, ""
+
+        return xsim
+
+    def test_a_unit_only_a_later_case_generates(self):
+        """The first case takes no option and generates nothing; the probes, which take
+        every option from it, lack the leaf only the later case generates: no evidence
+        for the maximum or the tie, which the top does not check at all."""
+        report = self.probes(TWO_CASES, NOT_FOUND_VIVADO, self.refusing("xelab", NOT_FOUND_XSIM))
+        self.assertIn("A=2 above -max 1 in synthesis (Vivado): incomplete evidence", report)
+        self.assertIn("A=2 above -max 1 in simulation (XSim): incomplete evidence", report)
+        self.assertIn("A=1 alone, tied to B (XSim, simulation): incomplete evidence", report)
+        self.assertIn("Module <leaf> not found", report)
+        self.assertIn("module 'leaf' not found", report)
+
+    def test_the_tops_own_check(self):
+        for where, xsim in (
+            ("at the simulation's step", self.refusing("xsim", CHECK_XSIM_RUN, ok=True)),
+            ("at elaboration", self.refusing("xelab", CHECK_XSIM_ELABORATION)),
+        ):
+            with self.subTest(where=where):
+                self.assertEqual(self.probes(TWO_CASES, CHECK_VIVADO, xsim), "")
+
+    def test_another_refusal_is_no_check(self):
+        report = self.probes(TWO_CASES, OTHER, self.refusing("xelab", OTHER))
+        self.assertIn("in synthesis (Vivado): refused, but not by the top's own check", report)
+        self.assertIn("in simulation (XSim): refused, but not by the top's own check", report)
+        self.assertIn(
+            "tied to B (XSim, simulation): refused, but not by the top's own check", report
+        )
+
+    def test_a_failed_analysis_is_incomplete(self):
+        def xsim(label: str) -> tuple[bool, str]:
+            if label.endswith("-xvlog"):
+                return False, "ERROR: [VRFC 10-4982] syntax error near 'endmodule' [ext.sv:3]\n"
+            return True, ""
+
+        report = self.probes(TWO_CASES, CHECK_VIVADO, xsim)
+        self.assertIn("A=2 above -max 1 in simulation (XSim): incomplete evidence", report)
+        self.assertIn("the analysis of", report)
+
+    def test_a_simulation_only_unit_shows_the_synthesis_restriction(self):
+        """The gauge is simulation-only: synthesis, which lacks it, refuses its value
+        outside -synthesis, as a build does; another unit missing shows nothing."""
+        facts = "param\tG\tbit\t-default\t-synthesis {0}\nclock\tap_clk\ncase\tbase\t{G {0}}\n"
+        abc = "import gauge\nread_sv top.sv\n"
+        files = {
+            "gauge_abc": "view simulation\nread_sv gauge.sv\n",
+            "gauge_sv": "module top_gauge;\nendmodule\n",
+        }
+        missing = "ERROR: [Synth 8-439] module '{}' not found [top.sv:9]"
+        report = self.probes(
+            facts, missing.format("top_gauge"), self.refusing("xsim", ""), abc, **files
+        )
+        self.assertEqual(report, "")
+        report = self.probes(
+            facts, missing.format("elsewhere"), self.refusing("xsim", ""), abc, **files
+        )
+        self.assertIn(
+            "G=1 outside -synthesis {0} in synthesis (Vivado): incomplete evidence", report
+        )
 
 
 class Languages(unittest.TestCase):
@@ -848,6 +972,17 @@ class Probes(unittest.TestCase):
             printed[0], r"^Error: facts of g/top: .*top\.facts:\d+: case base: \{W=8\}"
         )
         self.assertEqual(kept, printed)
+
+    def test_an_unexpected_error_keeps_its_traceback(self):
+        # only the reader's refusals of a facts file are printed alone
+        with Tree(FACTS) as root:
+            unexpected = ValueError("from a helper")
+            with (
+                mock.patch.object(reader, "facts", side_effect=unexpected),
+                self.assertRaises(ValueError) as raised,
+            ):
+                abc_facts.main(["check", "g/top", str(root / "work")])
+        self.assertIs(raised.exception, unexpected)
 
     def test_outside(self):
         p = reader.Param

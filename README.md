@@ -287,9 +287,17 @@ lists the pins and parameters of an instance in a wrapper of its own and reads, 
 simulation, what the listing does not state exactly; in the synthesis view, Vivado's RTL
 elaboration reads a reference design, then each case, each in a process of its own. Each claim
 that a tool must refuse something is probed by an elaboration of its own, from the first case
-read, with that case's generated files and every option of the view: a probe moves a binding, so
-it never lacks a unit for want of an option, and only a view's own exclusions (a simulation-only
-module in synthesis) are missing from it:
+read, with that case's generated files and every option of the view (but a `-missing refused`
+parameter, below, which starts from the first synthesis case that names a file, with that case's
+generated files). A probe moves a binding, so an option it lacks never refuses it; but it takes no
+other case's generated files, so a unit only another case generates is missing from it, as is,
+in synthesis, a simulation-only module. A refusal shows a domain or a tie only where the top's
+own check makes it: Vivado's `$error` or `$fatal` at elaboration (`Synth 8-6058`), XSim's at
+elaboration (`XSIM 43-4462`, `VRFC 10-8279`) or an `Error:`, `Fatal:` or `Failure:` line at the
+one-step simulation; or, for `-synthesis`, where synthesis lacks only the top's simulation-only
+units, as a build's does. A unit missing otherwise (`Synth 8-439`, `VRFC 10-2063`) or an analysis
+that failed is incomplete evidence, and any other refusal is no check of the top: each fails the
+check, naming the probe and the tool's line. The checks:
 
 - every pin the tools list belongs to a line, and every pin a line expands to is listed, with
   its direction and the protocol's width; each `-widths` holds; a tie fits its pin; Vivado reads
@@ -302,7 +310,8 @@ module in synthesis) are missing from it:
   synthesis, and a `-tied` parameter moved alone by the top's own check in simulation;
 - every file a design could not open (`Synth 8-4445`, `8-3302`) is named by the value of an
   `-opens` parameter; a `-missing ignored` one has a case showing it, a `-missing refused` one is
-  refused without its file, by a message naming it;
+  refused without its file, by a message naming it, probed from the first synthesis case that
+  names a file;
 - a width mismatch (`Synth 8-689`) at a case's binding to the top fails, one inside it unless a
   `mismatch` names its module, port and site, and each `mismatch` is shown by some case; any other
   critical warning or error in a case's design fails.

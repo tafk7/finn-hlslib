@@ -27,7 +27,11 @@ tool runs in a process of its own:
   localparam overridden, a parameter without default omitted, one with a default
   omitted, a value outside a stated domain, a tied parameter moved alone, a file a
   top refuses to miss not there. Each moves a case's binding, so it reads every
-  option of its view: a unit missing for want of an option is never evidence.
+  option of its view, with that case's generated files. A refusal shows a domain or
+  a tie only where the top's own check makes it (or, outside -synthesis, where
+  synthesis lacks only simulation-only units): a unit missing otherwise, or an
+  analysis that failed, is incomplete evidence, and any other refusal is no check of
+  the top; each is a fault.
 
 Each transcript is kept under `<work>/logs`, so that a refusal a probe expects never
 reaches the runner's count. The check prints one `Error:` line per fact the tools
@@ -84,6 +88,17 @@ MISMATCH = "Synth 8-689"
 UNOPENED = {
     "Synth 8-4445": re.compile(r"could not open \$readmem data file '(.*)'; please make sure"),
     "Synth 8-3302": re.compile(r"unable to open file '(.*)' in '[a-z+]+' mode"),
+}
+#: the messages in which a top's own check refuses its parameters: Vivado's RTL
+#: elaboration for an elaboration-time $error or $fatal, in a generate block or an
+#: initial block, and XSim's elaboration for a $error and a $fatal in a generate block
+#: (a check in an initial block reports at the one-step simulation, an Error line)
+OWN_CHECK = ("Synth 8-6058", "XSIM 43-4462", "VRFC 10-8279")
+#: the messages in which Vivado and XSim report a unit a design instantiates that
+#: they do not find, each pattern taking the unit's name
+UNRESOLVED = {
+    "Synth 8-439": re.compile(r"module '([^']+)' not found"),
+    "VRFC 10-2063": re.compile(r"Module <([^>]+)> not found"),
 }
 #: Vivado's echo of an elaboration, naming its design
 SYNTH_TOP = re.compile(r"Command: synth_design\b.*?-top (\S+)")
@@ -177,12 +192,12 @@ def declared_pins(facts: "reader.Facts") -> dict[str, Expected]:
                 signals = {k: v for c in d.channels for k, v in AXIMM[c].items()}
             for signal in d.absent:
                 if signals.pop(signal, None) is None:
-                    raise ValueError(f"{where}: -absent {signal}, which the bus does not carry")
+                    raise reader.Refusal(f"{where}: -absent {signal}, which the bus does not carry")
             pins += [(f"{d.prefix}_{s}", direction, s) for s, direction in signals.items()]
         for pin, direction, signal in pins:
             if pin in out:
                 other = out[pin]
-                raise ValueError(
+                raise reader.Refusal(
                     f"{where}: declares {pin}, which {' '.join(other.key)} at line"
                     f" {other.line} declares"
                 )
@@ -479,6 +494,55 @@ def simulation_refusals(transcript: str) -> list[str]:
     ]
 
 
+def checks_at_step(transcript: str) -> list[str]:
+    """The lines in which a simulation reports a design's own check, `Error:`,
+    `Fatal:` or `Failure:` as $error, $fatal and an assertion print them; a tool's
+    own error (`ERROR: [<id>]`) is none."""
+    return [
+        line.strip()
+        for line in transcript.splitlines()
+        if re.match(r"\s*(Error|Fatal|Failure):", line)
+    ]
+
+
+def refusal(transcript: str) -> tuple[str, str]:
+    """What refused an elaboration, from its transcript: ("check", the line) where the
+    top's own check did, ("unresolved", the line) where a unit was not found, else
+    ("other", the first error line)."""
+    lines = [line.strip() for line in transcript.splitlines()]
+    for kind, messages in (("check", OWN_CHECK), ("unresolved", UNRESOLVED)):
+        for line in lines:
+            if any(f"[{m}]" in line for m in messages):
+                return kind, line
+    return "other", first_lines(transcript)
+
+
+def unresolved_units(transcript: str) -> set[str]:
+    """The units a transcript reports as not found."""
+    return {
+        hit.group(1)
+        for line in transcript.splitlines()
+        for message, pattern in UNRESOLVED.items()
+        if f"[{message}]" in line
+        for hit in [pattern.search(line)]
+        if hit
+    }
+
+
+#: the units a source declares: a module, interface, program or package, a VHDL entity
+_UNIT = re.compile(
+    r"^\s*(?:(?:macro)?module|interface|program|package)\s+(?:(?:automatic|static)\s+)?"
+    r"([A-Za-z_][A-Za-z0-9_$]*)|^\s*entity\s+([A-Za-z_][A-Za-z0-9_]*)\s+is\b",
+    re.MULTILINE | re.IGNORECASE,
+)
+
+
+def declared_units(path: Path) -> set[str]:
+    """The units a source declares, lower case (VHDL's names know no case)."""
+    text = path.read_text(errors="replace")
+    return {(m.group(1) or m.group(2)).lower() for m in _UNIT.finditer(text)}
+
+
 def first_lines(transcript: str, count: int = 1) -> str:
     """The first error lines of a transcript, for a report."""
     lines = simulation_refusals(transcript) or [
@@ -745,17 +809,25 @@ class Analysis:
         text += more
         return ok and UNKNOWN not in text, name, text
 
-    def simulate(self, label: str, parameters: Mapping[str, str]) -> tuple[bool, str]:
+    def simulate(self, label: str, parameters: Mapping[str, str]) -> tuple[str, str]:
         """One instance elaborated and simulated for a step, so that the top's own
-        checks at time 0 run: (accepted, transcript)."""
+        checks run, at its elaboration or at time 0: what came of it, and the
+        transcript. `accepted`; `check`, refused by the top's own check (a check's
+        message at elaboration, an error at the step); `unresolved`, a unit not
+        found, and `analysis`, the analysis of the sources failed, both no evidence;
+        `other`, refused otherwise."""
+        if not self.compile():
+            return "analysis", self.compile_text
         ok, name, text = self.elaborate(label, {"probe": parameters}, ["\tinitial #1 $finish;"])
         if not ok:
-            return False, text
+            return refusal(text)[0], text
         ok, more = self.check.tools.run(
             f"{self.name}-xsim-{label}", ["xsim", f"snap_{name}", "-R"], self.dir
         )
         text += more
-        return ok and not simulation_refusals(more), text
+        if checks_at_step(more):
+            return "check", text
+        return "accepted" if ok and not simulation_refusals(more) else "other", text
 
     def read(self, case: str, parameters: Mapping[str, str]) -> tuple[str | None, Inventory | None]:
         """A case's instance read by XSim, in a wrapper of its own: its listing, then the
@@ -1584,6 +1656,46 @@ class Check:
                     return key, case
         return None
 
+    def simulation_only(self) -> set[str]:
+        """The units the simulation-only sources of the top's closure declare, every
+        option taken, lower case: those synthesis lacks, as a build's does."""
+        return {
+            unit
+            for s in reader.sources(self.module, "simulation")
+            if s.simulation_only and s.kind != "xdc"
+            for unit in declared_units(s.path)
+        }
+
+    def judge(self, name: str, what: str, at: str, how: str, text: str) -> None:
+        """A probe that must be refused: its outcome noted, and a fault unless its
+        refusal shows the claim. It shows it where the top's own check refuses it
+        (`check`), or, for -synthesis, where synthesis lacks only simulation-only
+        units (`simulation-only`). A unit missing otherwise (`unresolved`), or an
+        analysis that failed (`analysis`), is incomplete evidence; a refusal of
+        another kind (`other`) is no check of the top; neither shows the claim."""
+        line = first_lines(text) if how in ("analysis", "accepted") else refusal(text)[1]
+        outcome = {
+            "accepted": "ACCEPTED",
+            "check": "refused by the top's own check",
+            "simulation-only": "refused for want of a simulation-only unit, as synthesis is",
+            "unresolved": "INCOMPLETE EVIDENCE, a unit is missing",
+            "analysis": "INCOMPLETE EVIDENCE, the analysis failed",
+            "other": "REFUSED, but not by the top's own check",
+            "incomplete": "NOT COMPLETED",
+        }[how]
+        self.note(f"probe {what} {at}: {outcome}{'' if how == 'accepted' else ': ' + line}")
+        fault = {
+            "accepted": f"{what} {at}, but the tool accepts it",
+            "unresolved": f"{what} {at}: incomplete evidence: the probe lacks a unit, so its"
+            f" refusal is no check of the top: {line}",
+            "analysis": f"{what} {at}: incomplete evidence: the analysis of the probe's sources"
+            f" failed: {line}",
+            "other": f"{what} {at}: refused, but not by the top's own check: {line}",
+            "incomplete": f"{what} {at}: the tool did not complete the probe: {line}",
+        }.get(how)
+        if fault is not None:
+            self.fault_param(name, fault)
+
     def domains(self, p: "reader.Param") -> list[tuple[str, Any, str]]:
         """The probes of a parameter's domains: (view, value, the claim it tests)."""
         out = []
@@ -1621,8 +1733,7 @@ class Check:
         self, case: "reader.Case", label: str, parameters: Mapping[str, str]
     ) -> Design:
         """A probe elaborated by Vivado, from a case, in a process of its own: it moves
-        the case's binding, so it reads every option, never a unit missing for want of
-        one."""
+        the case's binding, so it reads every option, with the case's generated files."""
         self.probes += 1
         name = f"probe_{self.probes}_{label}"
         d, _ = vivado_design(
@@ -1652,20 +1763,17 @@ class Check:
                     continue
                 what = f"{p.name}={reader.render(value)} {claim}"
                 d = self.vivado_probe(case, p.name, {**texts, p.name: reader.render(value)})
-                severe = [x for x in d.lines if SEVERE.match(x)]
-                outcome = (
-                    "ACCEPTED" if d.accepted else "refused: " if d.refused else "NOT COMPLETED: "
+                severe = "\n".join(x for x in d.lines if SEVERE.match(x))
+                how = (
+                    "accepted" if d.accepted else refusal(severe)[0] if d.refused else "incomplete"
                 )
-                self.note(
-                    f"probe {what} in synthesis (Vivado): "
-                    f"{outcome}{'' if d.accepted else (severe or [''])[0]}"
-                )
-                if d.accepted:
-                    self.fault_param(p.name, f"{what}, but Vivado's RTL elaboration accepts it")
-                elif not d.refused:
-                    self.fault_param(
-                        p.name, f"{what}: Vivado did not complete the probe: {(severe or [''])[-1]}"
-                    )
+                if (
+                    how == "unresolved"
+                    and claim.startswith("outside -synthesis")
+                    and {u.lower() for u in unresolved_units(severe)} <= self.simulation_only()
+                ):
+                    how = "simulation-only"
+                self.judge(p.name, what, "in synthesis (Vivado)", how, severe)
             if p.missing == "refused":
                 named = next(
                     (
@@ -1719,7 +1827,8 @@ class Check:
     def xsim_probes(self, groups: Mapping[str, Sequence["reader.Case"]]) -> None:
         """The probes XSim runs: localparams overridden, defaults, parameters given by
         no case, domains in the simulation view, ties. Each moves a case's binding, so
-        each reads every option of its view, never a unit missing for want of one."""
+        each reads every option of its view, with the case's generated files; a domain
+        or a tie is shown only by the top's own check."""
         facts = self.facts
         found = self.base(groups)
         if found is None:
@@ -1825,17 +1934,12 @@ class Check:
                 skey, scase = sim
                 s = self.analysis(skey, scase, every=True)
                 self.probes += 1
-                ok, text = s.simulate(
+                how, text = s.simulate(
                     f"domain_{p.name}_{self.probes}",
                     {**self.prepared[scase.name].texts, p.name: reader.render(value)},
                 )
                 what = f"{p.name}={reader.render(value)} {claim}"
-                self.note(
-                    f"probe {what} in simulation (XSim): "
-                    f"{'ACCEPTED' if ok else 'refused: ' + first_lines(text)}"
-                )
-                if ok:
-                    self.fault_param(p.name, f"{what}, but XSim accepts it")
+                self.judge(p.name, what, "in simulation (XSim)", how, text)
         # ties: moved alone, the top's own check refuses it in simulation
         tie = sim or found
         for p in facts.params:
@@ -1844,17 +1948,12 @@ class Check:
             skey, scase = tie
             s = self.analysis(skey, scase, every=True)
             self.probes += 1
-            ok, text = s.simulate(
+            how, text = s.simulate(
                 f"tie_{p.name}",
                 {**self.prepared[scase.name].texts, p.name: reader.render(p.alone)},
             )
             what = f"{p.name}={reader.render(p.alone)} alone, tied to {' '.join(p.tied)}"
-            self.note(
-                f"probe {what} in {s.name} (XSim): "
-                f"{'ACCEPTED' if ok else 'refused: ' + first_lines(text)}"
-            )
-            if ok:
-                self.fault_param(p.name, f"{what}, but the top accepts it")
+            self.judge(p.name, what, f"(XSim, {s.name})", how, text)
 
     # -- Vivado's messages in the cases' designs
 
@@ -2061,8 +2160,9 @@ def main(argv: list[str]) -> int:
     log = work / "facts.log"
     try:
         check = Check(module, work)
-    except (ValueError, OSError) as error:
-        # a facts file the reader refuses: its one Error line, kept as a check's are
+    except (reader.Refusal, reader.NotFound) as error:
+        # a facts file the reader refuses: its one Error line, kept as a check's are;
+        # any other error keeps its traceback
         line = f"Error: facts of {module}: {error}"
         log.write_text(line + "\n")
         print(line)
