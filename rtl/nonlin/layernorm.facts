@@ -1,0 +1,29 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	layernorm: parameters, pins and elaboration cases, held to the tools
+#	by ./run_tests.sh facts nonlin/layernorm.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	N	{int unsigned}
+param	SIMD	{int unsigned}
+param	NUM_RSQRT_REFINEMENTS	{int unsigned}	-default
+param	FORCE_BEHAVIORAL	bit	-default	-synthesis {0}
+
+clock	clk
+# rst is synchronous and active high.
+pin	rst	in	-clock clk
+pin	xdat	in	-clock clk
+pin	xvld	in	-clock clk
+pin	xrdy	out	-clock clk
+pin	ydat	out	-clock clk
+pin	yvld	out	-clock clk
+pin	yrdy	in	-clock clk
+
+case	base	{N {8} SIMD {4}}	-part xcvc1902-vsva2197-2MP-e-S	-widths {rst {1} xvld {1} xrdy {1} yvld {1} yrdy {1} xdat {128} ydat {128}}
+case	n	{N {16}}	-from base	-widths {rst {1} xvld {1} xrdy {1} yvld {1} yrdy {1}}
+case	simd	{SIMD {2}}	-from base	-widths {rst {1} xvld {1} xrdy {1} yvld {1} yrdy {1}}
+case	refine	{NUM_RSQRT_REFINEMENTS {2}}	-from base	-widths {rst {1} xvld {1} xrdy {1} yvld {1} yrdy {1}}
+case	behavioral	{FORCE_BEHAVIORAL {1}}	-from base	-views {simulation}	-widths {rst {1} xvld {1} xrdy {1} yvld {1} yrdy {1}}

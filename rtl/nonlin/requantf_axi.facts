@@ -1,0 +1,30 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	requantf_axi: parameters, pins and elaboration cases, held to the tools
+#	by ./run_tests.sh facts nonlin/requantf_axi.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	N	{int unsigned}
+param	C	{int unsigned}
+param	PE	{int unsigned}	-default
+param	SCALES	shortreal	-dims {PE C/PE}
+param	BIASES	shortreal	-dims {PE C/PE}
+param	SIGNED_OUT	bit	-default
+param	FORCE_BEHAVIORAL	bit	-default	-synthesis {0}
+
+clock	ap_clk
+reset	ap_rst_n
+stream	s_axis	receiver
+stream	m_axis	transmitter
+
+case	base	{N {8} C {4} PE {2} SCALES {'{'{0.5, 0.375}, '{0.25, 1.0}}} BIASES {'{'{0.0, 0.5}, '{1.0, 2.0}}}}	-part xcvc1902-vsva2197-2MP-e-S	-widths {s_axis_tdata {64} m_axis_tdata {16}}
+case	pe1	{SCALES {'{'{0.5, 0.375, 0.25, 1.0}}} BIASES {'{'{0.0, 0.5, 1.0, 2.0}}}}	-from base	-omit {PE}
+case	n	{N {12}}	-from base
+case	c	{C {8} SCALES {'{'{0.5, 0.375, 0.25, 1.0}, '{0.5, 0.375, 0.25, 1.0}}} BIASES {'{'{0.0, 0.5, 1.0, 2.0}, '{0.0, 0.5, 1.0, 2.0}}}}	-from base
+case	scales	{SCALES {'{'{1.5, 0.375}, '{0.25, 1.0}}}}	-from base
+case	biases	{BIASES {'{'{0.0, 0.5}, '{1.0, 3.0}}}}	-from base
+case	signed_out	{SIGNED_OUT {1}}	-from base
+case	behavioral	{FORCE_BEHAVIORAL {1}}	-from base	-views {simulation}
