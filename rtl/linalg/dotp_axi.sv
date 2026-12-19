@@ -189,6 +189,13 @@ module dotp_axi import dotp_pkg::*; #(
 		end
 	end
 
+	// At elaboration, ahead of the cores: a zero ACCU_WIDTH leaves them results
+	// without bits, which the INT8 core would select out of range before any
+	// check of its own
+	if(ACCU_WIDTH == 0) begin : genAccuRefused
+		$fatal(1, "%m: ACCU_WIDTH is 0, a result needs at least one bit.");
+	end
+
 	uwire  rst = !ap_rst_n;
 
 	//=== Input Unflattening ================================================

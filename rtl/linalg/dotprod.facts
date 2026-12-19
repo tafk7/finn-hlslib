@@ -209,6 +209,7 @@ case	fabric_behavioral	{COMPRESSOR_BEHAVIORAL {1}}	-from fabric	-views {simulati
 case	fabric_withheld	{}	-from fabric	-options {}	-lacks {compress_dotp}
 
 # No result fits in no bits: the top's own check refuses ACCU_WIDTH 0, with and
-# without the compressor
+# without the compressor, and on the DSP58's INT8 core
 case	accu_zero	{ACCU_WIDTH {0}}	-from fc	-refused ACCU_WIDTH
 case	accu_zero_compressor	{ACCU_WIDTH {0}}	-from compressor	-refused ACCU_WIDTH
+case	accu_zero_int8	{ACCU_WIDTH {0}}	-from segment_simd18	-refused ACCU_WIDTH
