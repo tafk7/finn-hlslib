@@ -7,14 +7,15 @@
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
-param	H	{int unsigned}
-param	W	{int unsigned}
-param	CF	{int unsigned}
-param	DATA_WIDTH	{int unsigned}
-param	CROP_N	{int unsigned}
+param	H	{int unsigned}	-min 1
+param	W	{int unsigned}	-min 1
+param	CF	{int unsigned}	-min 1
+param	DATA_WIDTH	{int unsigned}	-min 1
+# CROP_N + CROP_S < H and CROP_W + CROP_E < W leave a nonempty image.
+param	CROP_N	{int unsigned}	-tied {H CROP_S}	-alone {3}
 param	CROP_E	{int unsigned}	-default
 param	CROP_S	{int unsigned}	-default
-param	CROP_W	{int unsigned}	-default
+param	CROP_W	{int unsigned}	-default	-tied {W CROP_E}	-alone {3}
 
 clock	clk
 # rst is synchronous and active high.

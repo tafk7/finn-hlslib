@@ -7,9 +7,11 @@
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
-param	N	{int unsigned}
+# N % SIMD == 0. The top also requires $clog2(N+1)+23 >= 24;
+# the format cannot state that expression, including unsigned overflow.
+param	N	{int unsigned}	-tied {SIMD}	-alone {6}
 param	SIMD	{int unsigned}
-param	NR_ITERS	{int unsigned}	-default
+param	NR_ITERS	{int unsigned}	-default	-min 1	-max 4
 param	TI_WIDTH	{int unsigned}	-default	-values {32}
 
 clock	clk

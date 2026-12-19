@@ -7,9 +7,17 @@
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
-param	DATA_WIDTH	{int unsigned}
-param	PE	{int unsigned}	-default
-param	NDIMS	{int unsigned}
+param	DATA_WIDTH	{int unsigned}	-min 1
+# PE divides OUT_SHAPE[NDIMS-1] and each input's innermost dimension
+# unless that input dimension is 1. The latter conditional rules cannot
+# be expressed as domains over array elements in the current format.
+param	PE	{int unsigned}	-default	-min 1	-tied {OUT_SHAPE COND_SHAPE X_SHAPE Y_SHAPE}	-alone {3}
+# NDIMS >= 1; a probe changing it must resize all four shape arrays,
+# which the current checker does not do.
+param	NDIMS	{int unsigned}	-min 1
+# Every shape entry is positive. At each dimension the input entries
+# must be 1 or a common non-1 value, and OUT_SHAPE must equal their
+# maximum. The format has no array-element domain or broadcast expression.
 param	OUT_SHAPE	{int unsigned}	-dims {NDIMS}	-default	-tied {COND_SHAPE X_SHAPE Y_SHAPE}	-alone {'{4, 4}}
 param	COND_SHAPE	{int unsigned}	-dims {NDIMS}	-default
 param	X_SHAPE	{int unsigned}	-dims {NDIMS}	-default

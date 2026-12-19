@@ -7,10 +7,10 @@
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
-param	W	{int unsigned}
-param	N	{int unsigned}
-param	PI	{int unsigned}
-param	PO	{int unsigned}
+param	W	{int unsigned}	-min 1
+param	N	{int unsigned}	-min 1
+param	PI	{int unsigned}	-min 1
+param	PO	{int unsigned}	-min 1
 param	PAD_ZEROS	bit	-default
 param	RELAX_THROUGHPUT	bit	-default
 

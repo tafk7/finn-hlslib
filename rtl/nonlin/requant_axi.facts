@@ -7,11 +7,20 @@
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
-param	VERSION	{int unsigned}	-default
+# requant derives multiplier widths only for these DSP versions.
+param	VERSION	{int unsigned}	-default	-values {1 2 3}
 param	K	{int unsigned}
 param	N	{int unsigned}
-param	C	{int unsigned}
+# PE must divide C. Changing PE also resizes SCALES and BIASES; the
+# current checker cannot probe PE alone with their base array values.
+param	C	{int unsigned}	-tied {PE}	-alone {5}
 param	PE	{int unsigned}	-default
+# requant checks each scale/bias pair after deriving the multiplier widths
+# s and x from VERSION and KC = SIGNED_IN ? K : K+1. With scale exponent
+# se = exponent_bits(SCALES)-127, shift = s-2-se must be nonnegative
+# and shift+N <= s+x+1. The bias exponent be = exponent_bits(BIASES)-127
+# must satisfy be <= x-N. The format cannot state these coupled domains
+# over array elements; see requant.sv's derive_PARAMS and genParamChecks.
 param	SCALES	shortreal	-dims {PE C/PE}
 param	BIASES	shortreal	-dims {PE C/PE}
 param	SIGNED_OUT	bit	-default

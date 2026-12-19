@@ -7,18 +7,22 @@
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
-param	C	{int unsigned}
-param	PE	{int unsigned}	-default
-param	W	{int unsigned}
-param	IH	{int unsigned}	-default
-param	IW	{int unsigned}
+# PE must divide C.
+param	C	{int unsigned}	-min 1	-tied {PE}	-alone {5}
+param	PE	{int unsigned}	-default	-min 1	-tied {C}	-alone {3}
+param	W	{int unsigned}	-min 1
+param	IH	{int unsigned}	-default	-min 1
+param	IW	{int unsigned}	-min 1
 param	PAD_N	{int unsigned}	-default
 param	PAD_S	{int unsigned}	-default
 param	PAD_W	{int unsigned}	-default
 param	PAD_E	{int unsigned}	-default
 param	PAD_VALUE	logic	-packed {W}	-default
 param	EAGER	bit	-default
-param	TOKENS	bit	-default
+# TOKENS requires PAD_N + PAD_S == 0. Moving TOKENS alone from base
+# violates this check; PAD_N/PAD_S moved with TOKENS=0 are unrestricted.
+# The format cannot probe those padding parameters from the tokens case.
+param	TOKENS	bit	-default	-tied {PAD_N PAD_S}	-alone {1}
 param	TOKENS_W	logic	-packed {{PAD_W > 0 ? PAD_W : 1} C W}	-default
 param	TOKENS_E	logic	-packed {{PAD_E > 0 ? PAD_E : 1} C W}	-default
 

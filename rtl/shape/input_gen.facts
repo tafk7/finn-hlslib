@@ -9,14 +9,23 @@
 
 param	DATA_WIDTH	{int unsigned}
 param	FM_SIZE	{int unsigned}
-param	D	{int unsigned}
+# D >= 1; a probe changing D must also resize DIMS and COEFS, which the
+# current checker does not do. DIMS entries must each be positive; the
+# format has no domain over individual array elements.
+param	D	{int unsigned}	-min 1
 param	DIMS	{int unsigned}	-dims {D}
 param	COEFS	{int unsigned}	-dims {D}
 param	I	{int unsigned}	-default
 param	P	{int unsigned}	-default
+# B is the unsigned product of PDIMS.
 param	PDIMS	{int unsigned}	-dims {P}	-default	-tied {B}	-alone {'{2}}
 param	PCOEFS	{int unsigned}	-dims {P}	-default
 param	B	{int unsigned}	-default	-tied {PDIMS}	-alone {2}
+# BANKED = (B > 1) || (I > 1) || (NB > 1). When BANKED, NB >= B,
+# NB >= I and CAP > 0. When I > 1, K == 1, NB % I == 0 and
+# FM_SIZE % I == 0. The format has no conditional domain or tie, and
+# probes start from the unbanked base. Moving I or NB alone to 2 also
+# leaves CAP=0, so it cannot isolate their other relationships.
 param	NB	{int unsigned}	-default
 param	K	{int unsigned}	-default
 param	SKEW	bit	-default

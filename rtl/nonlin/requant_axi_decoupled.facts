@@ -7,13 +7,16 @@
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
+# requant_decoupled has no VERSION domain check.
 param	VERSION	{int unsigned}	-default
 param	K	{int unsigned}
 param	N	{int unsigned}
 param	C	{int unsigned}
-param	PE	{int unsigned}	-default
+# PE must divide C.
+param	PE	{int unsigned}	-default	-tied {C}	-alone {3}
 param	SHIFT_MIN	{int unsigned}
-param	SHIFT_MAX	{int unsigned}
+# SHIFT_MAX >= SHIFT_MIN.
+param	SHIFT_MAX	{int unsigned}	-tied {SHIFT_MIN}	-alone {19}
 param	SIGNED_OUT	bit	-default
 param	SIGNED_IN	bit	-default
 

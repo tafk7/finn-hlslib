@@ -7,8 +7,10 @@
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
-param	IBITS	{int unsigned}
-param	OBITS	{int unsigned}
+# vpc checks PI=IBITS, PO=OBITS and N=IBITS*OBITS for nonzero values.
+# The unsigned product must also be nonzero; the format has no product domain.
+param	IBITS	{int unsigned}	-min 1
+param	OBITS	{int unsigned}	-min 1
 
 clock	ap_clk
 reset	ap_rst_n
