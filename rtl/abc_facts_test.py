@@ -16,6 +16,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -220,7 +221,7 @@ class Pins(unittest.TestCase):
 
     def declared(self, text: str) -> dict:
         with Tree(text + "case\tbase\t{}\n") as root:
-            return abc_facts.declared_pins(reader.facts("g/top")), root
+            return reader.declared_pins(reader.facts("g/top")), root
 
     def test_expansion(self):
         got, _ = self.declared(
@@ -476,9 +477,9 @@ class Compare(unittest.TestCase):
             log = (root / "work" / "facts.log").read_text().splitlines()
         self.assertEqual(
             report[-1],
-            "abc: facts top: part xcvc1902-vsva2197-2MP-e-S, 5 pins and 2 parameters compared in"
-            " 1 reading of 1 case (synthesis and simulation), 0 elaborations: 1 side,"
-            " 1 contradicted",
+            "abc: facts top: part xcvc1902-vsva2197-2MP-e-S, 0 readings attempted of 1 accepted"
+            " case, 0 read; 5 pins and 2 parameters compared in 1 XSim reading (synthesis and"
+            " simulation), 0 elaborations: 1 side, 1 contradicted",
         )
         self.assertEqual(log, report)
 
@@ -556,7 +557,7 @@ class Compare(unittest.TestCase):
         Pin = abc_facts.Pin
         lite = {
             f"s_axi_{s}": Pin(f"s_axi_{s}", d, ((4, 0),) if s.endswith("ADDR") else ())
-            for s, d in abc_facts.AXILITE.items()
+            for s, d in reader.AXILITE.items()
             if s not in ("AWPROT", "ARPROT", "WDATA", "WSTRB", "RDATA", "BRESP", "RRESP")
         }
         lite["s_axi_WDATA"] = Pin("s_axi_WDATA", "in", ((31, 0),))
@@ -802,14 +803,14 @@ class Main(unittest.TestCase):
 
     def test_refused_file_kept_in_its_log(self):
         # a facts file the reader refuses: its one Error line, naming the file and line,
-        # goes to the output the runner counts and to facts.log, where it is kept
+        # goes to the output and to facts.log, where it is kept, and the check fails
         with Tree(FACTS.replace("{W {8}}", "{W=8}")) as root:
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 status = abc_facts.main(["check", "g/top", str(root / "work")])
             log = root / "work" / "facts.log"
             kept = log.read_text().splitlines() if log.is_file() else []
-        self.assertEqual(status, 0)
+        self.assertEqual(status, 1)
         printed = out.getvalue().splitlines()
         self.assertEqual(len(printed), 1)
         self.assertRegex(
@@ -866,13 +867,15 @@ PINS = "clock\tap_clk\npin\ty\tout\n"
 
 @dataclass
 class Result:
-    """A check's run: its exit status, what it printed, its records, its tools' logs."""
+    """A check's run: its exit status, what it printed, its records, its tools' logs,
+    and the exception it raised instead of finishing, if any."""
 
-    status: int
+    status: int | None
     printed: list[str]
     statements: dict | None
     manifest: dict | None
     logs: dict[str, str]
+    raised: str | None = None
 
     @property
     def errors(self) -> list[str]:
@@ -893,6 +896,13 @@ class Result:
 
     def status_of(self, subject: str, name: str) -> str:
         return self.side(subject, name)["status"]
+
+    def status_or(self, subject: str, name: str) -> str | None:
+        """A side's status, None where the records hold no such side."""
+        try:
+            return self.status_of(subject, name)
+        except LookupError:
+            return None
 
     def bound(self, name: str) -> set[str]:
         """Every text a point bound the parameter to."""
@@ -955,12 +965,16 @@ class Fake:
             }
             work = root / "work"
             out = io.StringIO()
+            raised = None
             with (
                 mock.patch.object(reader, "ROOT", root),
                 mock.patch.dict(os.environ, env),
                 contextlib.redirect_stdout(out),
             ):
-                status = abc_facts.main(["check", "g/top", str(work)])
+                try:
+                    status = abc_facts.main(["check", "g/top", str(work)])
+                except Exception as error:  # noqa: BLE001 - kept for the test to assert on
+                    status, raised = None, f"{type(error).__name__}: {error}"
 
             def load(name: str) -> dict | None:
                 path = work / name
@@ -973,6 +987,7 @@ class Fake:
                 load("statements.json"),
                 load("manifest.json"),
                 logs,
+                raised,
             )
 
 
@@ -1067,6 +1082,7 @@ class Domains(unittest.TestCase):
             import os, pathlib
             w = dict(f.split("=", 1) for f in os.environ["ABC_GENERICS"].split())["W"]
             pathlib.Path("key.sv").write_text(f"package key;\\n// KEY={w}\\nendpackage\\n")
+            pathlib.Path("key.idx").write_text(f"key.sv\\nrecord W={w}\\n")
             """
         model = """\
             import re
@@ -1639,15 +1655,44 @@ class Generated(unittest.TestCase):
             r.status_of("case fabric", "accepted by XSim in synthesis"), "contradicted"
         )
 
-    def test_a_refusal_mentions_it(self):
+    def test_no_tools_refusal_and_no_message(self):
+        # the generator refused the binding before any tool ran: no tool's refusal,
+        # and no message a tool printed
         facts = (
             PINS + "param\tDEPTH\t{int unsigned}\n"
             "case\tfabric\t{DEPTH {4}}\t-generate {@python@ @src@/gen.py}\n"
             "case\tshallow\t{DEPTH {1}}\t-from fabric\t-refused\t-mentions DEPTH\n"
         )
         r = check(facts, self.MODEL, **{"gen.py": self.GEN})
+        self.assertEqual(r.status, 1)
+        self.assertEqual(r.status_or("case shallow", "DEPTH {1} refused"), "incomplete")
+        self.assertEqual(r.status_or("case shallow", "mentions DEPTH"), "incomplete")
+        self.assertEqual(
+            set(r.outcomes("case shallow", "DEPTH {1} refused")), {"preparation refused"}
+        )
+
+    def test_scoped_to_the_generator(self):
+        facts = (
+            PINS + "param\tDEPTH\t{int unsigned}\n"
+            "case\tfabric\t{DEPTH {4}}\t-generate {@python@ @src@/gen.py}\n"
+            "case\tshallow\t{DEPTH {1 generator}}\t-from fabric\t-refused\n"
+        )
+        r = check(facts, self.MODEL, **{"gen.py": self.GEN})
         self.assertEqual(r.errors, [])
-        self.assertEqual(r.status_of("case shallow", "mentions DEPTH"), "witnessed")
+        side = r.status_or("case shallow", "DEPTH {1} refused (generator)")
+        self.assertEqual(side, "witnessed")
+        reason = r.side("case shallow", "DEPTH {1} refused (generator)")["reason"]
+        self.assertIn("generator-enforced (no claim about the RTL)", reason)
+
+    def test_scoped_to_the_generator_but_prepared(self):
+        # the generator prepared the binding and the tools accepted it
+        facts = (
+            PINS + "param\tDEPTH\t{int unsigned}\n"
+            "case\tfabric\t{DEPTH {4}}\t-generate {@python@ @src@/gen.py}\n"
+            "case\tdeep\t{DEPTH {5 generator}}\t-from fabric\t-refused\n"
+        )
+        r = check(facts, self.MODEL, **{"gen.py": self.GEN})
+        self.assertEqual(r.status_or("case deep", "DEPTH {5} refused (generator)"), "contradicted")
 
     def test_a_crash_of_the_generator(self):
         facts = (
@@ -1741,31 +1786,554 @@ class Records(unittest.TestCase):
         )
         self.assertEqual(len(readings), 3)
 
-    def test_merged_worst_status(self):
-        one = {
-            "releases": ["2024.2"],
-            "statements": [
-                {
-                    "subject": "s",
-                    "kind": "domain",
-                    "line": 1,
-                    "sides": [{"name": "x", "status": "witnessed", "reason": ""}],
-                }
-            ],
-        }
-        two = {
-            "releases": ["2026.1"],
-            "statements": [
-                {
-                    "subject": "s",
-                    "kind": "domain",
-                    "line": 1,
-                    "sides": [{"name": "x", "status": "incomplete", "reason": "r"}],
-                }
-            ],
-        }
-        merged = abc_facts.merge([one, two])
+    def test_the_run_identified(self):
+        r = check(PINS + "param\tW\t{int unsigned}\t-min 2 -max 4\ncase\tbase\t{W {2}}\n", PAIR)
+        self.assertEqual(r.status, 0)
+        self.assertEqual(
+            sorted(k for k in ("top", "facts", "checker", "run") if r.statements.get(k)),
+            ["checker", "facts", "run", "top"],
+        )
+        self.assertEqual(r.statements["readings"], {"attempted": 3, "read": 3})
+
+
+def record(release: str, status: str, top: str = "A", run: str = "", **more) -> dict:
+    """A run's statements.json holding one side."""
+    return {
+        "top": top,
+        "facts": "f" * 64,
+        "checker": "c" * 64,
+        "run": run or f"run-{release}",
+        "releases": [release],
+        "readings": {"attempted": 2, "read": 2},
+        "statements": [
+            {
+                "kind": "domain",
+                "subject": "param W",
+                "line": 1,
+                "sides": [{"name": "-min 3", "status": status, "reason": "r", "witnesses": []}],
+            }
+        ],
+        **more,
+    }
+
+
+class Merge(unittest.TestCase):
+    """Runs of one top, facts file and checker, one release each, joined."""
+
+    def merge(self, *records: dict) -> tuple[int, dict, list[str]]:
+        with tempfile.TemporaryDirectory() as d:
+            inputs = []
+            for i, r in enumerate(records):
+                path = Path(d) / f"{i}.json"
+                path.write_text(json.dumps(r))
+                inputs.append(str(path))
+            out = Path(d) / "merged.json"
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                status = abc_facts.main(["merge", str(out), *inputs])
+            return status, json.loads(out.read_text()), printed.getvalue().splitlines()
+
+    def test_worst_status(self):
+        status, merged, _ = self.merge(
+            record("2024.2", "witnessed"), record("2026.1", "incomplete")
+        )
+        self.assertEqual(status, 1)
         self.assertEqual(merged["sides"][0]["status"], "incomplete")
+
+    def test_a_contradiction_fails(self):
+        status, merged, printed = self.merge(
+            record("2024.2", "contradicted"), record("2026.1", "witnessed")
+        )
+        self.assertEqual(status, 1)
+        self.assertEqual(
+            merged["sides"][0]["by_release"], {"2024.2": "contradicted", "2026.1": "witnessed"}
+        )
+        self.assertTrue(printed[0].startswith("Error: param W: -min 3: contradicted"))
+
+    def test_unverified_in_one_release(self):
+        status, merged, _ = self.merge(
+            record("2024.2", "unverified"), record("2026.1", "witnessed")
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(merged["sides"][0]["status"], "unverified")
+
+    def test_records_that_cannot_be_joined(self):
+        for label, records in [
+            ("two tops", [record("2024.2", "witnessed"), record("2026.1", "witnessed", "B")]),
+            (
+                "a release twice",
+                [record("2024.2", "witnessed"), record("2024.2", "witnessed", run="x")],
+            ),
+            (
+                "a run twice",
+                [record("2024.2", "witnessed", run="x"), record("2026.1", "witnessed", run="x")],
+            ),
+            (
+                "another facts file",
+                [record("2024.2", "witnessed"), record("2026.1", "witnessed", facts="0" * 64)],
+            ),
+            ("no side", [dict(record("2024.2", "witnessed"), statements=[])]),
+        ]:
+            with self.subTest(label):
+                status, merged, printed = self.merge(*records)
+                self.assertEqual(status, 1)
+                self.assertEqual(merged["sides"], [])
+                self.assertTrue(merged.get("refused"))
+                self.assertTrue(printed[0].startswith("Error: abc: facts merge refused: "))
+
+
+#: a generator that refuses W below 7 before any tool runs
+BELOW_SEVEN = """\
+    import os, sys
+    g = dict(f.split("=", 1) for f in os.environ["ABC_GENERICS"].split())
+    if int(g["W"]) < 7:
+        print(f"ABC_GENERATE_REFUSED: gen: W {g['W']} is below 7")
+        sys.exit(1)
+    """
+
+
+class Preparation(unittest.TestCase):
+    """A generator's refusal is no tool's: it witnesses a side scoped to it alone."""
+
+    def facts(self, bound: str) -> str:
+        return (
+            PINS + f"param\tW\t{{int unsigned}}\t-min {bound}\n"
+            "case\tbase\t{W {8}}\t-generate {@python@ @src@/gen.py}\n"
+        )
+
+    def test_an_unscoped_bound(self):
+        r = check(self.facts("7"), accepting(0, 100), **{"gen.py": BELOW_SEVEN})
+        self.assertEqual(r.status_or("param W", "-min 7"), "incomplete")
+        self.assertIn("preparation refused", r.outcomes("param W", "-min 7"))
+        self.assertEqual(r.status, 1)
+
+    def test_a_bound_scoped_to_the_generator(self):
+        r = check(self.facts("{7 generator}"), accepting(0, 100), **{"gen.py": BELOW_SEVEN})
+        self.assertEqual(r.status_or("param W", "-min 7 (generator)"), "witnessed")
+        self.assertIn("generator-enforced", r.side("param W", "-min 7 (generator)")["reason"])
+
+    def test_a_generator_scope_the_tools_refuse(self):
+        # prepared, and refused by the tools: the RTL refuses it, not the generator
+        gen = BELOW_SEVEN.replace("< 7", "< 0")
+        r = check(self.facts("{7 generator}"), accepting(7, 100), **{"gen.py": gen})
+        self.assertEqual(r.status_or("param W", "-min 7 (generator)"), "incomplete")
+
+
+class Products(unittest.TestCase):
+    """Every generated product is validated against the point's binding."""
+
+    MODEL = """\
+        import re
+        from pathlib import Path
+        PARAMS = {"W": ("int unsigned", None)}
+
+
+        def check(p, tool, view, units, sources):
+            key = [s for s in sources if s.endswith("/key.sv")]
+            found = re.search(r"KEY=(\\d+)", Path(key[0]).read_text()) if key else None
+            if found is None or int(found.group(1)) != p["W"]:
+                return [("error", "W does not match the generated key.")]
+            return []
+        """
+
+    def test_a_frozen_key(self):
+        # the generator writes key 2 whatever W: its product records no binding
+        gen = """\
+            import pathlib
+            pathlib.Path("key.sv").write_text("package key;\\n// KEY=2\\nendpackage\\n")
+            """
+        facts = (
+            PINS + "param\tW\t{int unsigned}\t-min 2 -max 2\n"
+            "case\tbase\t{W {2}}\t-generate {@python@ @src@/gen.py}\n"
+        )
+        r = check(facts, self.MODEL, **{"gen.py": gen})
+        self.assertEqual(r.status_or("param W", "-min 2"), "incomplete")
+        self.assertEqual(r.status_or("param W", "-max 2"), "incomplete")
+        reason = r.side("case base", "accepted by XSim in synthesis")["reason"]
+        self.assertIn("key.sv records no binding and no recording index names it", reason)
+
+
+class ExitStatus(unittest.TestCase):
+    """The check's exit status is its verdict; the runner takes it as the test's."""
+
+    def test_a_contradiction(self):
+        r = check(PINS + "param\tW\t{int unsigned}\t-min 3\ncase\tok\t{W {4}}\n", accepting(1, 8))
+        self.assertEqual(r.status_or("param W", "-min 3"), "contradicted")
+        self.assertEqual(r.status, 1)
+
+    def test_the_runner_takes_it(self):
+        # a check that prints 255 Error lines and exits 1 fails the runner's test
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            (root / "rtl/g").mkdir(parents=True)
+            (root / "scripts").mkdir()
+            (root / "bin").mkdir()
+            (root / "rtl/run_tests.sh").write_text((HERE / "run_tests.sh").read_text())
+            (root / "scripts/run_tests.sh").write_text(
+                (HERE.parent / "scripts/run_tests.sh").read_text()
+            )
+            (root / "rtl/g/top.abc").write_text("read_sv top.sv\n")
+            (root / "rtl/g/top.facts").write_text("clock\tap_clk\n")
+            (root / "rtl/abc_facts.py").write_text(
+                "import sys\nfor i in range(255):\n    print(f'Error: side {i}')\nsys.exit(1)\n"
+            )
+            (root / "bin/vivado").write_text("#!/bin/sh\nexit 0\n")
+            (root / "bin/vivado").chmod(0o755)
+            env = dict(
+                os.environ,
+                PATH=f"{root / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}",
+                ABC_PYTHON=sys.executable,
+            )
+            done = subprocess.run(
+                ["bash", str(root / "rtl/run_tests.sh"), "facts", "g/top"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("FAIL", done.stdout)
+
+
+#: a top whose analysis fails and whose Vivado has no licence: nothing is read
+UNREAD = """\
+    PARAMS = {"W": ("int unsigned", 2)}
+    ANALYSIS_ERROR = "analysis failed"
+
+
+    def check(p, tool, view, units, sources):
+        return [("id", "Common 17-345", "A valid license was not found")]
+    """
+
+
+class Readings(unittest.TestCase):
+    """A side that stands on readings is incomplete where one is missing, apart from a
+    mismatch measured."""
+
+    FACTS = PINS + "param\tW\t{int unsigned}\t-default\ncase\tok\t{W {2}}\n"
+
+    def test_none_read(self):
+        r = check(self.FACTS, UNREAD)
+        self.assertEqual(r.status_or("param W", "declaration"), "incomplete")
+        self.assertEqual(r.status_or("pin y", "pin shape"), "incomplete")
+        self.assertEqual(r.status_or("case ok", "readings"), "incomplete")
+        self.assertIn("3 readings attempted of 1 accepted case, 0 read;", r.printed[-1])
+
+    def test_no_bench_without_its_reading(self):
+        r = check(self.FACTS + "reset\tap_rst_n\n", UNREAD)
+        self.assertIsNone(r.raised)
+        self.assertEqual(r.status_or("reset ap_rst_n", "-active low"), "incomplete")
+
+    def test_a_file_ignored_only_by_an_accepted_design(self):
+        model = """\
+            PARAMS = {"W": ("int unsigned", 2), "PATH": ("untyped", "x_")}
+
+
+            def check(p, tool, view, units, sources):
+                if tool != "vivado":
+                    return []
+                return [
+                    (
+                        "cw",
+                        "Synth 8-4445",
+                        f"could not open $readmem data file '{p['PATH']}0.dat'; please make sure"
+                        " the file is added",
+                    ),
+                    ("id", "Common 17-345", "A valid license was not found"),
+                ]
+            """
+        facts = (
+            PINS + "param\tW\t{int unsigned}\t-default\n"
+            "param\tPATH\tuntyped\t-default\t-opens prefix\t-missing ignored\n"
+            'case\tok\t{W {2} PATH {"x_"}}\n'
+        )
+        r = check(facts, model)
+        self.assertEqual(r.status_or("param PATH", "-missing ignored"), "incomplete")
+
+
+class Phases(unittest.TestCase):
+    """Each phase's exit and severities are read before a verdict is drawn."""
+
+    LIMITED = (True, "Vivado Simulator v2024.2")
+    CLEAN = (True, "")
+    STEP = (True, "ABC_FACTS_STEP")
+
+    def test_xsim_phases(self):
+        for label, phase, text in [
+            ("an error at an xelab that exited 0", 2, "ERROR: [Common 17-9] unexpected error"),
+            ("a critical warning at the analysis", 0, "CRITICAL WARNING: [VRFC 12-123] output"),
+            ("one at the wrapper's analysis", 1, "CRITICAL WARNING: [VRFC 12-123] output"),
+            ("one at xelab", 2, "CRITICAL WARNING: [VRFC 12-123] unresolved output"),
+            ("one at the step", 3, "CRITICAL WARNING: [XSIM 12-123] unresolved output"),
+        ]:
+            with self.subTest(label):
+                phases = [self.LIMITED, self.CLEAN, self.CLEAN, self.STEP]
+                phases[phase] = (True, phases[phase][1] + "\n" + text)
+                got = abc_facts.classify_xsim(*phases, {"/src/top.sv"})
+                self.assertEqual(got.kind, "incomplete", got.reason)
+
+    def test_an_event_beside_an_error_of_the_tool(self):
+        step = (
+            True,
+            "Error: W too small\nTime: 0 ps  Iteration: 0  Process: /w/dut/p  File: /src/top.sv"
+            " Line: 2\nERROR: [Common 17-345] A valid license was not found",
+        )
+        got = abc_facts.classify_xsim(self.LIMITED, self.CLEAN, self.CLEAN, step, {"/src/top.sv"})
+        self.assertEqual(got.kind, "incomplete")
+
+    def test_a_unit_not_named(self):
+        got = abc_facts.classify_vivado(
+            True,
+            "Vivado v2024.2\nABC_FACTS_REFUSED",
+            ["ERROR: [Synth 8-439] unit could not be resolved"],
+            {"/src/top.sv"},
+        )
+        self.assertEqual(got.kind, "incomplete")
+
+    def test_ended_by_a_signal(self):
+        # a design error printed, then the tool killed: no design's refusal
+        model = """\
+            PARAMS = {"W": ("int unsigned", None)}
+
+
+            def check(p, tool, view, units, sources):
+                if p["W"] <= 4:
+                    return []
+                if tool == "xsim":
+                    return [("error", "W is too wide."), ("signal", "SIGTERM")]
+                return [("error", "W is too wide.")]
+            """
+        r = check(PINS + "param\tW\t{int unsigned}\t-max 4\ncase\tok\t{W {2}}\n", model)
+        self.assertEqual(r.status_or("param W", "-max 4"), "incomplete")
+
+    def test_no_value_of_another_parameter(self):
+        # omitted, I takes its default 0, where the top reports BIAS without a value:
+        # a refusal for want of BIAS's value, not of I's
+        model = """\
+            PARAMS = {"I": ("int unsigned", 0), "BIAS": ("int unsigned", None)}
+
+
+            def check(p, tool, view, units, sources):
+                if p["I"] == 0:
+                    return [("id", "VRFC 10-3617", "parameter 'BIAS' has no actual or default value")]
+                return []
+            """
+        facts = (
+            PINS + "param\tI\t{int unsigned}\t-default\nparam\tBIAS\t{int unsigned}\n"
+            "case\tok\t{I {1} BIAS {2}}\n"
+        )
+        r = check(facts, model)
+        self.assertEqual(r.status_or("param I", "-default"), "incomplete")
+
+
+class TypeLimits(unittest.TestCase):
+    """A bound's endpoint is always tried; only an outsider the type cannot hold is a
+    type limit."""
+
+    def test_the_least_value_of_the_type(self):
+        r = check(PINS + "param\tW\t{int unsigned}\t-min 0\ncase\tok\t{W {2}}\n", accepting(1, 8))
+        self.assertEqual(r.status_or("param W", "-min 0"), "contradicted")
+
+    def test_a_set_that_covers_its_width(self):
+        facts = PINS + "param\tV\tlogic\t-packed {2}\t-values {0 1 2 3}\ncase\tbase\t{V {1}}\n"
+        with Tree(facts) as root:
+            check_ = abc_facts.Check("g/top", root / "work")
+            inv = abc_facts.Inventory("base", "simulation", "simulation")
+            inv.constants["V"] = abc_facts.Constant("V", ranges=((1, 0),))
+            check_.inventories = {"simulation": {"base": inv}}
+            check_.plan_domain(check_.facts.param("V"))
+            outside = [
+                side
+                for s in check_.statements
+                for side in s.sides
+                if side.name == "outside -values"
+            ]
+        self.assertEqual([(s.status, len(s.witnesses)) for s in outside], [("type limit", 0)])
+
+
+class SynthesisMembers(unittest.TestCase):
+    def test_every_member_tried(self):
+        model = """\
+            PARAMS = {"W": ("int unsigned", None)}
+
+
+            def check(p, tool, view, units, sources):
+                return [("error", "W is 0 alone.")] if tool == "vivado" and p["W"] else []
+            """
+        facts = PINS + "param\tW\t{int unsigned}\t-synthesis {0 2}\ncase\tok\t{W {0}}\n"
+        r = check(facts, model)
+        self.assertEqual(r.status_or("param W", "-synthesis {0 2}"), "contradicted")
+
+
+class RequiredCells(unittest.TestCase):
+    """The cells a side requires come from its statement; a side with no point is
+    incomplete."""
+
+    def test_a_simulation_anchor_alone(self):
+        model = """\
+            PARAMS = {"W": ("int unsigned", None)}
+
+
+            def check(p, tool, view, units, sources):
+                return [("error", "W too small.")] if tool == "xsim" and p["W"] < 2 else []
+            """
+        facts = PINS + "param\tW\t{int unsigned}\t-min 2\ncase\tok\t{W {2}}\t-views {simulation}\n"
+        r = check(facts, model)
+        self.assertEqual(r.status_or("param W", "-min 2"), "incomplete")
+
+    def test_a_side_with_no_point(self):
+        facts = PINS + "param\tW\t{int unsigned}\t-pow2 -max 1\ncase\tok\t{W {1}}\n"
+        r = check(facts, accepting(1, 1))
+        side = r.side("param W", "no power of two")
+        self.assertEqual(side["status"], "incomplete")
+        self.assertTrue(side["reason"])
+        self.assertEqual(r.status, 1)
+
+
+class Controls(unittest.TestCase):
+    def test_a_member_beside_a_refused_control(self):
+        # A filled at D=2 repeats its entry, which the top refuses: the member D=1's
+        # normalised control is refused, so its acceptance decides nothing
+        model = """\
+            PARAMS = {
+                "D": ("int unsigned", None),
+                "A": ("int unsigned", None, lambda values: values["D"]),
+            }
+
+
+            def check(p, tool, view, units, sources):
+                a = p["A"]
+                return [("error", "A has repeated entries")] if len(set(a)) != len(a) else []
+            """
+        facts = (
+            PINS + "param\tD\t{int unsigned}\t-values {1 2}\n"
+            "param\tA\t{int unsigned}\t-dims {D}\ncase\tbase\t{D {2} A {'{1, 2}}}\n"
+        )
+        r = check(facts, model)
+        self.assertEqual(r.status_or("param D", "member 1"), "incomplete")
+
+
+class Readback(unittest.TestCase):
+    def test_a_property_vivado_does_not_list(self):
+        model = PAIR + 'UNLISTED = {"W"}\n'
+        r = check(PINS + "param\tW\t{int unsigned}\t-min 2 -max 4\ncase\tbase\t{W {2}}\n", model)
+        self.assertEqual(r.status_or("param W", "-min 2"), "incomplete")
+        self.assertEqual(r.status_or("case base", "accepted by Vivado in synthesis"), "incomplete")
+
+
+class ResetBench(unittest.TestCase):
+    """The bench observes the transmitters' valid alone; the clock is stated wiring."""
+
+    FACTS = (
+        "clock\tap_clk\nreset\tap_rst_n\nstream\tm_axis\ttransmitter\n"
+        "pin\tidle\tout\nparam\tW\t{int unsigned}\t-default\ncase\tbase\t{W {8}}\n"
+    )
+
+    def test_a_side_band_output_not_observed(self):
+        with Tree(self.FACTS) as root:
+            check_ = abc_facts.Check("g/top", root / "work")
+            inv = abc_facts.Inventory("base", "simulation", "simulation")
+            for name, direction in [
+                ("ap_clk", "in"),
+                ("ap_rst_n", "in"),
+                ("m_axis_tdata", "out"),
+                ("m_axis_tvalid", "out"),
+                ("m_axis_tready", "in"),
+                ("idle", "out"),
+            ]:
+                inv.pins[name] = abc_facts.Pin(name, direction, ())
+            check_.inventories = {"simulation": {"base": inv}}
+            case = check_.facts.case("base")
+            check_.bench_case = {"ap_rst_n": case}
+            point = check_.point("xsim", "simulation", case, case.texts, bench="ap_rst_n")
+            body = "\n".join(check_.bench(point)[0])
+        observed = [line for line in body.splitlines() if "_now()" in line and "function" in line]
+        self.assertTrue(observed)
+        self.assertTrue(all("s_m_axis_tvalid" in line for line in observed), observed)
+        self.assertFalse(any("s_idle" in line for line in observed), observed)
+
+    def test_the_clock_unverified(self):
+        r = check(RESET_FACTS.format("high"), RESET_MODEL)
+        self.assertEqual(r.status_or("stream s_axis", "clock"), "unverified")
+        self.assertEqual(r.status_or("reset ap_rst", "clock"), "unverified")
+
+
+class RemovedFiles(unittest.TestCase):
+    def test_a_prefix_refused(self):
+        # the files a prefix names removed: Vivado names one of them
+        gen = """\
+            import os, pathlib
+            g = dict(f.split("=", 1) for f in os.environ["ABC_GENERICS"].split())
+            pathlib.Path("pre0.dat").write_text("0\\n")
+            pathlib.Path("files.idx").write_text("pre0.dat\\nrecord W=" + g["W"] + "\\n")
+            """
+        model = """\
+            import os
+            PARAMS = {"W": ("int unsigned", None), "PATH": ("untyped", None)}
+
+
+            def check(p, tool, view, units, sources):
+                name = p["PATH"] + "0.dat"
+                if tool == "vivado" and not os.path.exists(name):
+                    return [("id", "Synth 8-3302", f"unable to open file '{name}' in 'r' mode")]
+                return []
+            """
+        facts = (
+            PINS
+            + "param\tW\t{int unsigned}\nparam\tPATH\tuntyped\t-opens prefix\t-missing refused\n"
+            'case\tbase\t{W {2} PATH {"@gen@/pre"}}\t-generate {@python@ @src@/gen.py}\n'
+        )
+        r = check(facts, model, **{"gen.py": gen})
+        self.assertEqual(r.status_or("param PATH", "-missing refused"), "witnessed")
+
+
+class ListedGuards(unittest.TestCase):
+    """Guards the format cannot state, each listed where it is enforced."""
+
+    def test_the_shipped_lists(self):
+        for module, site in [
+            ("linalg/dotprod", ("dotprod_cache.py", 140)),
+            ("nonlin/thresholding_axi", ("thresholding.sv", 104)),
+        ]:
+            with self.subTest(module):
+                sites = {s for u in reader.facts(module).unstated for s in u.sites}
+                self.assertIn(site, sites)
+
+    def test_a_generator_constraint(self):
+        facts = (
+            PINS
+            + "param\tW\t{int unsigned}\ncase\tbase\t{W {2}}\t-generate {@python@ @src@/gen.py}\n"
+            "unstated\trelation\t{W}\t{gen.py:1}\t{the schedule fits W}\n"
+        )
+        r = check(facts, accepting(0, 9), **{"gen.py": "pass\n"})
+        side = r.side("unstated relation W", "listed")
+        self.assertEqual(side["status"], "unstated")
+        self.assertIn("a generator constraint at gen.py:1", side["reason"])
+
+
+class Scopes(unittest.TestCase):
+    def test_a_bound_scoped_to_simulation(self):
+        # a VHDL assertion XSim reports and Vivado's RTL elaboration does not
+        model = """\
+            PARAMS = {"W": ("int unsigned", None)}
+
+
+            def check(p, tool, view, units, sources):
+                return [("vhdl", "error", "W below 3")] if p["W"] < 3 else []
+            """
+        facts = PINS + "param\tW\t{int unsigned}\t-min {3 simulation}\ncase\tok\t{W {4}}\n"
+        r = check(facts, model)
+        self.assertEqual(r.status_or("param W", "-min 3 (simulation)"), "witnessed")
+        verdicts = [w["verdict"] for w in r.side("param W", "-min 3 (simulation)")["witnesses"]]
+        self.assertIn("observed", verdicts)
+
+
+class Attribution(unittest.TestCase):
+    def test_a_refusal_not_attributed(self):
+        r = check(PINS + "param\tW\t{int unsigned}\t-min 2\ncase\tok\t{W {2}}\n", accepting(2, 8))
+        reason = r.side("param W", "-min 2")["reason"]
+        self.assertIn("refused at W=1", reason)
+        self.assertIn("the refusal is not attributed to a check", reason)
 
 
 if __name__ == "__main__":

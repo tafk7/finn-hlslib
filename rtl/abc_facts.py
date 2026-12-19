@@ -15,16 +15,24 @@ generated products); contradicted on a clean counterexample, an elaboration whos
 outcome is the opposite of the side's while its normalised control is accepted; and
 incomplete where a required elaboration is missing, could not decide (a timeout, a
 tool limit, a licence, an error the check does not know as a design's) or is not
-attributable to the statement. A side the file does not state is not claimed; a bound
-at its type's limit has nothing beyond it. Stated wiring the tools do not check (which
-pins form a stream, the ties of an unused one) is unverified. A run passes when no
-side is contradicted and every claimed side is witnessed: no witness contradicts the
-file, not that every value in a stated interval is admissible.
+attributable to the statement. A verdict is drawn only from a complete evidence
+record: the cell's own tool ran at the point, every phase's exit is known and its
+severity lines typed, an acceptance read every bound parameter back equal in its tool,
+every generated product is validated against the point's binding; a witness lacking a
+part is incomplete with the part named. A side the file does not state is not claimed;
+a bound's endpoint is always elaborated, and an outsider its type cannot hold is a type
+limit. Stated wiring the tools do not check (which pins form a stream, the clock a pin
+is synchronous to, the ties of an unused one) is unverified. A run passes when no side
+is contradicted or incomplete: no witness contradicts the file, not that every value
+in a stated interval is admissible. A witnessed refusal shows the tuple was refused
+at its point, not which check refused it.
 
 Each elaboration has a typed outcome: accepted (the tool completed it with no error,
 no unaccounted critical warning, and read back the binding's values), refused (every
 error a design error on the check's list), missing units (every error a unit not
-found) or incomplete (anything else). Its points: every stated parameter is bound
+found), preparation refused (the case's -generate refused the binding before any tool
+ran: no tool's verdict, and a witness of a refused side only where the side is scoped
+to the generator) or incomplete (anything else). Its points: every stated parameter is bound
 explicitly, at the anchor case's values; a statement moves its own parameters, an
 array whose extents name one is filled with its first element (`'{default: e}`) in the
 witness and its control alike; each point runs its case's -generate with its own
@@ -41,9 +49,11 @@ line per elaboration and per side, and last a line counting the sides by status.
 writes them to `<work>/facts.log`, the readings to `<work>/readings.json`, every
 statement's sides with their witnesses to `<work>/statements.json`, and the unique
 elaborations with their tool invocations and the sides that read each to
-`<work>/manifest.json`. `merge` joins the records of runs on several releases, each
-side taking the worst status. It exits non-zero only where a tool could not be
-started at all.
+`<work>/manifest.json`. `merge` joins the records of runs of one top, one facts file
+and one checker, each a distinct run of its own release, each side taking the worst
+status. Both exit 1 where a side is contradicted or incomplete, the facts file is
+refused, a tool could not be started or the records cannot be joined, 2 on a usage
+error.
 
 Usage: abc_facts.py check <group>/<top> <work>
        abc_facts.py merge <out.json> <statements.json> ...
@@ -57,10 +67,12 @@ import math
 import os
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
 import threading
+import uuid
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -172,107 +184,6 @@ SYNTH_TOP = re.compile(r"Command: synth_design\b.*?-top (\S+)")
 SEVERE = re.compile(r"^(CRITICAL WARNING|ERROR):\s*(?:\[([^\]]+)\])?")
 #: a tool's banner, naming its release
 _RELEASE = re.compile(r"(?:Vivado Simulator|\*{6} (?:Vivado|xsim)) v(\d{4}\.\d)")
-
-
-# ---------------------------------------------------------------------------
-# The pins a facts file declares: each line expanded by its protocol
-
-#: an AXI stream's signals and their directions at a transmitter
-STREAM = {"tdata": "out", "tvalid": "out", "tready": "in", "tlast": "out", "tkeep": "out"}
-#: AXI-Lite's signals and their directions at a subordinate
-AXILITE = {
-    **{s: "in" for s in ("AWADDR", "AWPROT", "AWVALID", "WDATA", "WSTRB", "WVALID")},
-    **{s: "in" for s in ("BREADY", "ARADDR", "ARPROT", "ARVALID", "RREADY")},
-    **{s: "out" for s in ("AWREADY", "WREADY", "BRESP", "BVALID", "ARREADY")},
-    **{s: "out" for s in ("RDATA", "RRESP", "RVALID")},
-}
-_ADDRESS = ("ID", "ADDR", "LEN", "SIZE", "BURST", "LOCK", "CACHE", "PROT", "VALID")
-#: the signals the library's AXI4 managers carry, by channel, and their directions at
-#: a manager: no QOS, REGION or USER
-AXIMM = {
-    "read": {
-        **{"AR" + s: "out" for s in _ADDRESS},
-        "ARREADY": "in",
-        **{"R" + s: "in" for s in ("ID", "DATA", "RESP", "LAST", "VALID")},
-        "RREADY": "out",
-    },
-    "write": {
-        **{"AW" + s: "out" for s in _ADDRESS},
-        "AWREADY": "in",
-        **{"W" + s: "out" for s in ("DATA", "STRB", "LAST", "VALID")},
-        "WREADY": "in",
-        **{"B" + s: "in" for s in ("ID", "RESP", "VALID")},
-        "BREADY": "out",
-    },
-}
-#: the widths the protocols fix, by signal; a strobe or keep is its data's bytes
-FIXED = {
-    **{s: 1 for s in ("tvalid", "tready", "tlast")},
-    **{s: 1 for c in AXIMM.values() for s in c if s.endswith(("VALID", "READY", "LAST"))},
-    **{s: 1 for s in AXILITE if s.endswith(("VALID", "READY"))},
-    **{c + s: w for c in ("AW", "AR") for s, w in [("PROT", 3), ("LEN", 8), ("SIZE", 3)]},
-    **{c + s: w for c in ("AW", "AR") for s, w in [("BURST", 2), ("LOCK", 1), ("CACHE", 4)]},
-    "BRESP": 2,
-    "RRESP": 2,
-}
-BYTES_OF = {"tkeep": "tdata", "WSTRB": "WDATA"}
-_FLIP = {"in": "out", "out": "in"}
-
-
-@dataclass(frozen=True)
-class Expected:
-    """A pin as a line of the facts declares it: its direction, the width its protocol
-    fixes (or the data pin whose bytes it counts), and the line (directive, name)."""
-
-    direction: str
-    width: int | None
-    bytes_of: str | None
-    key: tuple[str, str]
-    line: int
-
-
-def declared_pins(facts: "reader.Facts") -> dict[str, Expected]:
-    """Every pin the facts' lines declare, each line expanded by its protocol. A pin two
-    lines declare, or a signal -absent names that its bus does not carry, is refused,
-    naming the file and line."""
-    out: dict[str, Expected] = {}
-    for d in facts.declarations:
-        key, where = (d.directive, d.named), f"{facts.path}:{d.line}: {d.directive} {d.named}"
-        pins: list[tuple[str, str, str]] = []  # (pin, direction, signal)
-        if isinstance(d, (reader.Clock, reader.Reset)):
-            pins.append((d.pin, "in", ""))
-        elif isinstance(d, reader.Pin):
-            pins.append((d.name, d.direction, ""))
-        elif isinstance(d, reader.Stream):
-            for signal, pin in d.signals.items():
-                direction = STREAM[signal]
-                pins.append(
-                    (pin, direction if d.role == "transmitter" else _FLIP[direction], signal)
-                )
-        else:
-            if isinstance(d, reader.AxiLite):
-                signals = dict(AXILITE)
-            else:
-                signals = {k: v for c in d.channels for k, v in AXIMM[c].items()}
-            for signal in d.absent:
-                if signals.pop(signal, None) is None:
-                    raise reader.Refusal(f"{where}: -absent {signal}, which the bus does not carry")
-            pins += [(f"{d.prefix}_{s}", direction, s) for s, direction in signals.items()]
-        for pin, direction, signal in pins:
-            if pin in out:
-                other = out[pin]
-                raise reader.Refusal(
-                    f"{where}: declares {pin}, which {' '.join(other.key)} at line"
-                    f" {other.line} declares"
-                )
-            width = 1 if isinstance(d, (reader.Clock, reader.Reset)) else FIXED.get(signal)
-            bytes_of = None
-            if isinstance(d, reader.Stream) and signal in BYTES_OF:
-                bytes_of = d.signals[BYTES_OF[signal]]
-            elif signal in BYTES_OF:
-                bytes_of = pin[: -len(signal)] + BYTES_OF[signal]
-            out[pin] = Expected(direction, width, bytes_of, key, d.line)
-    return out
 
 
 # ---------------------------------------------------------------------------
@@ -895,9 +806,17 @@ def judged(errors: Sequence[tuple[str | None, str]]) -> tuple[str, str, frozense
             frozenset(),
         )
     if units:
+        unnamed = [line for line in units if not unresolved_units(line)]
+        if unnamed:
+            return "incomplete", f"a unit missing, its name not read: {unnamed[0]}", frozenset()
         found = frozenset(u.lower() for u in unresolved_units("\n".join(units)))
         return "missing", units[0], found
     return "refused", primary[0][1], frozenset()
+
+
+def _critical(text: str) -> list[str]:
+    """A transcript's lines of critical-warning severity."""
+    return [line for level, _, line in severities(text) if level == "CRITICAL WARNING"]
 
 
 def classify_xsim(
@@ -908,10 +827,14 @@ def classify_xsim(
     files: Collection[str],
 ) -> Outcome:
     """The outcome of an XSim elaboration from its phases' (exit 0, transcript): the
-    sources' analysis, the wrapper's, `xelab`'s, and the step's. A refusal at `xelab`
-    is its errors' (`judged`); a step that raised an error-severity event refused it;
-    a step that printed the marker and raised none accepted it; anything else is
-    incomplete."""
+    sources' analysis, the wrapper's, `xelab`'s, and the step's. Each phase's inventory
+    is read before a verdict is drawn: an analysis or a wrapper that failed or reported
+    an error or a critical warning, a phase ended by a signal or its deadline (its
+    `FATAL_ERROR:` line), a critical warning in any phase, an error line in a phase that
+    exited 0, and an error line of the tool beside a step's event leave it incomplete.
+    Past those, a refusal at `xelab` is its errors' (`judged`); a step that raised an
+    error-severity event refused it; a step that printed the marker and raised none
+    accepted it; anything else is incomplete."""
     texts = [x[1] for x in (analysis, wrapper, elaboration, step) if x is not None]
     release = release_of(*texts)
     known = release in KNOWN_FORMS
@@ -919,6 +842,10 @@ def classify_xsim(
         return Outcome(
             "incomplete", f"the analysis failed: {first_lines(analysis[1])}", release=release
         )
+    for name, phase in (("the analysis", analysis), ("the wrapper's analysis", wrapper)):
+        if phase is not None and phase[0] and severities(phase[1]):
+            line = severities(phase[1])[0][2]
+            return Outcome("incomplete", f"{name} reported: {line}", release=release)
     if wrapper is None or not wrapper[0]:
         text = "" if wrapper is None else first_lines(wrapper[1])
         return Outcome("incomplete", f"the wrapper's analysis failed: {text}", release=release)
@@ -934,9 +861,26 @@ def classify_xsim(
             events,
             release=release,
         )
+    critical = _critical(text)
+    if critical:
+        return Outcome(
+            "incomplete",
+            f"a critical warning at xelab: {critical[0]}",
+            errors,
+            events,
+            release=release,
+        )
     if not ok:
         kind, reason, units = judged(errors)
         return Outcome(kind, reason, errors, events, units, release)
+    if errors:
+        return Outcome(
+            "incomplete",
+            f"an error in an elaboration that completed: {errors[0][1]}",
+            errors,
+            events,
+            release=release,
+        )
     if step is None:
         return Outcome("incomplete", "the step did not run", errors, events, release=release)
     ok, text = step
@@ -956,12 +900,21 @@ def classify_xsim(
             events,
             release=release,
         )
-    if events:
-        return Outcome("refused", events[0].line, errors, events, release=release)
+    critical = _critical(text)
+    if critical:
+        return Outcome(
+            "incomplete",
+            f"a critical warning at the step: {critical[0]}",
+            errors,
+            events,
+            release=release,
+        )
     if more:
         return Outcome(
             "incomplete", f"an error at the step: {more[0][1]}", errors, events, release=release
         )
+    if events:
+        return Outcome("refused", events[0].line, errors, events, release=release)
     if STEP not in {line.strip() for line in text.splitlines()}:
         return Outcome(
             "incomplete",
@@ -985,10 +938,19 @@ def classify_vivado(
     events = elaboration_events(text, files, release in KNOWN_FORMS)
     errors = error_lines(text)
     marks = {line.strip() for line in printed.splitlines()}
+    ended = [line for i, line in error_lines(printed) if line.startswith("FATAL_ERROR")]
+    if ended or not ok:
+        return Outcome(
+            "incomplete",
+            f"Vivado did not complete: {ended[0] if ended else first_lines(printed)}",
+            errors,
+            events,
+            release=release,
+        )
     if REFUSED in marks:
         kind, reason, units = judged(errors)
         return Outcome(kind, reason, errors, events, units, release)
-    if ok and ACCEPTED in marks:
+    if ACCEPTED in marks:
         if errors:
             return Outcome(
                 "incomplete",
@@ -1034,10 +996,55 @@ def mention(outcome: Outcome, name: str) -> tuple[str, str]:
 # The tools: each run in a process of its own, its transcript kept
 
 
+#: a line of error, fatal or critical-warning severity in a tool's transcript, with
+#: its bracketed id
+_SEVERITY_LINE = re.compile(r"^\s*(ERROR|FATAL_ERROR|CRITICAL WARNING):\s*(?:\[([^\]]+)\])?")
+
+
+def severities(text: str) -> list[list[str | None]]:
+    """A transcript's severity inventory: each line of error, fatal or critical-warning
+    severity as [level, id, line], in order; empty for a clean transcript."""
+    out = []
+    for raw in text.splitlines():
+        hit = _SEVERITY_LINE.match(raw)
+        if hit:
+            out.append([hit.group(1), hit.group(2), raw.strip()])
+    return out
+
+
+class Run(tuple):
+    """A tool's run as (exited with 0, its transcript), and what its evidence record
+    keeps of it: its log's name, the tool, its exit status, the signal that ended it,
+    whether it passed its deadline. A run ended by a signal or its deadline ends its
+    transcript with a `FATAL_ERROR:` line saying so, so no outcome takes it for a
+    tool's own exit."""
+
+    def __new__(cls, ok: bool, text: str, **fields: Any) -> "Run":
+        run = super().__new__(cls, (ok, text))
+        run.log = fields.get("log", "")
+        run.tool = fields.get("tool", "")
+        run.code = fields.get("code")
+        run.signal = fields.get("signal")
+        run.timeout = fields.get("timeout", False)
+        return run
+
+    def record(self) -> dict[str, Any]:
+        """The run as an evidence record keeps it."""
+        return {
+            "log": self.log,
+            "tool": self.tool,
+            "exit": self.code,
+            "signal": self.signal,
+            "timeout": self.timeout,
+            "severities": severities(self[1]),
+        }
+
+
 class Tools:
     """Runs the tools, each in a process of its own, each transcript kept under logs,
-    numbered and labelled. A tool that could not be started leaves the check
-    incomplete; one that passed its deadline leaves its elaboration incomplete."""
+    numbered and labelled, its exit status, signal or deadline at its end. A tool that
+    could not be started leaves the check incomplete; one that passed its deadline or
+    was ended by a signal leaves its elaboration incomplete."""
 
     def __init__(self, work: Path):
         self.work = work
@@ -1045,6 +1052,8 @@ class Tools:
         self.logs.mkdir(parents=True, exist_ok=True)
         self.count = 0
         self.incomplete: list[str] = []
+        #: every run, by its log's name
+        self.runs: dict[str, Run] = {}
         self._lock = threading.Lock()
 
     def run(
@@ -1054,12 +1063,14 @@ class Tools:
         cwd: Path,
         env: Mapping[str, str] | None = None,
         record: list[str] | None = None,
-    ) -> tuple[bool, str]:
+    ) -> Run:
         """Run a tool in `cwd`, its transcript kept under logs (its name appended to
-        `record`): (whether it exited with 0, the transcript)."""
+        `record`): (whether it exited with 0, the transcript), with its exit status."""
         with self._lock:
             self.count += 1
             log = self.logs / f"{self.count:04d}-{label}.log"
+        tool = Path(command[0]).name if command else ""
+        code, stopped, late = None, None, False
         try:
             done = subprocess.run(
                 list(command),
@@ -1072,17 +1083,30 @@ class Tools:
                 timeout=TIMEOUT,
                 check=False,
             )
-            ok, text = done.returncode == 0, done.stdout
+            code, text = done.returncode, done.stdout
+            if code < 0:
+                try:
+                    stopped = signal.Signals(-code).name
+                except ValueError:
+                    stopped = f"signal {-code}"
+                text += f"\nFATAL_ERROR: {tool}: ended by {stopped}\n"
         except subprocess.TimeoutExpired:
-            ok, text = False, f"FATAL_ERROR: {command[0]}: passed its deadline of {TIMEOUT} s"
+            late = True
+            text = f"FATAL_ERROR: {tool}: passed its deadline of {TIMEOUT} s"
         except OSError as error:
-            ok, text = False, f"FATAL_ERROR: {command[0]}: {error}"
+            text = f"FATAL_ERROR: {tool}: {error}"
             with self._lock:
                 self.incomplete.append(f"{label}: {error}")
-        log.write_text(f"# {' '.join(command)}\n# in {cwd}\n{text}")
+        state = (
+            f"exit {code}" if stopped is None and code is not None else stopped or "not completed"
+        )
+        log.write_text(f"# {' '.join(command)}\n# in {cwd}\n{text}\n# {state}\n")
+        run = Run(code == 0, text, log=log.name, tool=tool, code=code, signal=stopped, timeout=late)
+        with self._lock:
+            self.runs[log.name] = run
         if record is not None:
             record.append(log.name)
-        return ok, text
+        return run
 
 
 def write_wrapper(
@@ -1143,6 +1167,11 @@ class Analysis:
         self.compile_text = ""
         self.invocations: list[str] = []
         self.lock = threading.Lock()
+
+    def records(self) -> list[dict[str, Any]]:
+        """The analysis's runs, as each point's evidence record keeps them."""
+        runs = self.check.tools.runs
+        return [runs[n].record() for n in self.invocations if n in runs]
 
     def compile(self) -> bool:
         """Analyse the sources and the simulator's global module, once."""
@@ -1595,7 +1624,11 @@ class Point:
 class Elaboration:
     """One point elaborated: its outcome, what the tools read of its instance (XSim's
     inventory, Vivado's cell joined to it), Vivado's design lines and census, its
-    generated products' digests, its tool invocations, and the sides that read it."""
+    generated products' digests, its tool invocations, and the sides that read it;
+    and its evidence record: every run at the point with its exit and its severity
+    inventory (`runs`), the readback of each bound parameter by tool (`readback`), each
+    product's validation (`validated`, by file: how; `unvalidated`, why not), and the
+    files a missing-file point removed (`removed`)."""
 
     id: str
     point: Point
@@ -1611,9 +1644,46 @@ class Elaboration:
     consumers: list[str] = field(default_factory=list)
     generator: str = ""
     recorded: dict[str, str] = field(default_factory=dict)
+    runs: list[dict[str, Any]] = field(default_factory=list)
+    readback: dict[str, dict[str, str]] = field(default_factory=dict)
+    validated: dict[str, str] = field(default_factory=dict)
+    unvalidated: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+
+    def ran(self, tool: str) -> bool:
+        """Whether the cell's own tool ran at this point: XSim's `xelab`, Vivado."""
+        return any(r["tool"] == ("xelab" if tool == "xsim" else "vivado") for r in self.runs)
+
+    def gaps(self, acceptance: bool) -> list[str]:
+        """The parts of the evidence record a verdict on this elaboration lacks: the
+        cell's tool run at the point; each run's exit known, no signal, no deadline; for
+        an acceptance, every bound parameter the facts state read back equal in the tool; every product
+        validated."""
+        out = []
+        if self.outcome is not None and self.outcome.kind == "preparation refused":
+            return [f"no tool ran at {self.id}: its preparation refused the binding"]
+        if not self.ran(self.point.tool):
+            out.append(
+                f"no {'XSim elaboration' if self.point.tool == 'xsim' else 'Vivado run'}"
+                f" at {self.id}"
+            )
+        for r in self.runs:
+            if r["signal"] or r["timeout"] or r["exit"] is None:
+                state = r["signal"] or ("its deadline" if r["timeout"] else "no exit status")
+                out.append(f"{r['tool']} at {self.id} ended by {state}")
+        if acceptance:
+            read = self.readback.get(self.point.tool, {})
+            for name, _ in self.point.binding:
+                if read.get(name) not in ("equal", "not stated"):
+                    out.append(
+                        f"{'XSim' if self.point.tool == 'xsim' else 'Vivado'} at {self.id}: {name}"
+                        f" {read.get(name) or 'not read back'}"
+                    )
+        out += [f"{self.id}: {why}" for why in self.unvalidated]
+        return out
 
     def record(self) -> dict[str, Any]:
-        """The elaboration as the records keep it."""
+        """The elaboration as the records keep it, its evidence record with it."""
         return {
             "id": self.id,
             "point": self.point.record(),
@@ -1623,11 +1693,60 @@ class Elaboration:
             "directory": None if self.directory is None else str(self.directory),
             "invocations": self.invocations,
             "consumers": self.consumers,
+            "evidence": {
+                "runs": self.runs,
+                "readback": self.readback,
+                "validated": self.validated,
+                "unvalidated": self.unvalidated,
+                "removed": self.removed,
+            },
         }
+
+
+def _not_equal(readback: Mapping[str, str]) -> list[str]:
+    """The parameters a readback does not show equal, each with what it shows."""
+    return [f"{n}: {s}" for n, s in readback.items() if s not in ("equal", "not stated")]
 
 
 def _digest(*parts: Any) -> str:
     return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def validate_products(
+    directory: Path, own: str
+) -> tuple[dict[str, str], dict[str, str], list[str]]:
+    """The products a point's -generate wrote under its directory, validated against
+    the point's binding record `own`: (each file's record, where it keeps one; each
+    validated file and how, by its own record or named by a recording index; why each
+    other file is not). A file that records another binding is not validated."""
+    recorded = product_records(directory)
+    validated: dict[str, str] = {}
+    unvalidated: list[str] = []
+    indices = [n for n, r in recorded.items() if r == own]
+    texts = {n: (directory / n).read_text(errors="replace") for n in indices}
+    for path in sorted(directory.rglob("*")):
+        if not path.is_file():
+            continue
+        name = str(path.relative_to(directory))
+        if name in recorded:
+            if recorded[name] == own:
+                validated[name] = "records the point's binding"
+            else:
+                unvalidated.append(f"{name} records another binding, '{recorded[name]}'")
+            continue
+        by = next(
+            (
+                n
+                for n in indices
+                if re.search(rf"(?<![\w.]){re.escape(path.name)}(?![\w.])", texts[n])
+            ),
+            None,
+        )
+        if by is not None:
+            validated[name] = f"named by {by}, which records the point's binding"
+        else:
+            unvalidated.append(f"{name} records no binding and no recording index names it")
+    return recorded, validated, unvalidated
 
 
 def product_records(directory: Path) -> dict[str, str]:
@@ -1677,13 +1796,16 @@ def _single(value: float) -> float:
 
 def type_range(p: "reader.Param", width: int | None = None) -> tuple[int, int] | None:
     """An integral parameter's range: its type's, a scalar bit's or logic's 0 and 1, a
-    vector's of its width where known; None for other types."""
+    vector's of its width (given, else its stated extents where each is a number);
+    None for other types, and for a vector whose width is not known."""
     if p.type in TYPE_LIMITS:
         return TYPE_LIMITS[p.type]
     if p.type in ("bit", "logic"):
         if not p.packed:
             return (0, 1)
-        return (0, 2**width - 1) if width is not None else (0, 2**64)
+        if width is None and all(re.fullmatch(r"\d+", b) for b in p.packed):
+            width = math.prod(int(b) for b in p.packed)
+        return (0, 2**width - 1) if width is not None else None
     return None
 
 
@@ -1749,12 +1871,13 @@ def _folded(value: Any, width: int) -> int:
 
 #: the statuses of a side, worst first: a run passes where none is contradicted or
 #: incomplete. `unverified` marks stated wiring the tools do not check, `unstated` a
-#: guard the file lists as one the format cannot state; neither fails a run.
+#: guard the file lists as one the format cannot state; neither fails a run, and a
+#: side unverified in one release is not witnessed over several.
 STATUSES = (
     "contradicted",
     "incomplete",
-    "witnessed",
     "unverified",
+    "witnessed",
     "unstated",
     "not claimed",
     "type limit",
@@ -1767,10 +1890,12 @@ FAILING = ("contradicted", "incomplete")
 class Witness:
     """One elaboration a side requires: its role (`at -min`, `alone`, ...), the
     outcome it must have (`accepted`, `refused`, `missing`, `no value`, `localparam`,
-    `synthesis`), its point, and its control, the anchor's binding normalised as the
-    point is, whose acceptance a counterexample needs; `delta` holds each parameter
-    the two bind differently, `joint` why the pair differs in more than the statement's
-    parameters, `units` the units a `missing` outcome names."""
+    `synthesis`; `observe`, none, its outcome recorded), its point, and its control,
+    the anchor's binding normalised as the point is, whose acceptance a counterexample
+    needs; `delta` holds each parameter the two bind differently, `joint` why the pair
+    differs in more than the statement's parameters, `units` the units a `missing`
+    outcome names, `scope` who refuses a scoped side (`generator`), `missing` the
+    parts of the evidence record its verdict lacked."""
 
     role: str
     expect: str
@@ -1783,6 +1908,8 @@ class Witness:
     file: str = ""
     verdict: str = ""
     reason: str = ""
+    scope: str = ""
+    missing: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -1810,6 +1937,14 @@ class Statement:
         s = Side(name, status=status, reason=reason)
         self.sides.append(s)
         return s
+
+
+def _binding_text(w: "Witness") -> str:
+    """What a witness's point moved, `W=1`, for the words of a refusal."""
+    moved = {k: v[1] for k, v in w.delta.items() if not k.startswith("(")}
+    return (
+        " ".join(f"{k}={'(omitted)' if v is None else v}" for k, v in moved.items()) or "its point"
+    )
 
 
 def worst(statuses: Iterable[str]) -> str:
@@ -1900,6 +2035,25 @@ def first_element(p: "reader.Param", value: Any) -> str | None:
     return render_read(replace(p, dims=()), value) if value is not None else None
 
 
+@dataclass
+class Products:
+    """What a point's -generate made: its directory, the sources it wrote, every
+    file's digest, its run's record, its failure and its refusal's message, each
+    file's record, and the files validated against the point's own binding record
+    (`own`) and those not."""
+
+    directory: Path
+    generated: list[Path] = field(default_factory=list)
+    digests: dict[str, str] = field(default_factory=dict)
+    run: dict[str, Any] | None = None
+    failure: str | None = None
+    refusal: str | None = None
+    recorded: dict[str, str] = field(default_factory=dict)
+    validated: dict[str, str] = field(default_factory=dict)
+    unvalidated: list[str] = field(default_factory=list)
+    own: str = ""
+
+
 # ---------------------------------------------------------------------------
 # The check
 
@@ -1912,7 +2066,7 @@ class Check:
         self.module = module
         self.facts = reader.facts(module)
         #: every pin the facts declare
-        self.declared = declared_pins(self.facts)
+        self.declared = reader.declared_pins(self.facts)
         self.work = work
         self.tools = Tools(work)
         self.faults = Faults()
@@ -1922,9 +2076,7 @@ class Check:
         self.analyses: dict[tuple, Analysis] = {}
         #: each point's elaboration
         self.done: dict[Point, Elaboration] = {}
-        self._products: dict[
-            str, tuple[Path, list[Path], dict[str, str], str | None, str | None]
-        ] = {}
+        self._products: dict[str, Products] = {}
         self._locks: dict[str, threading.Lock] = {}
         self._lock = threading.Lock()
         #: each accepted case's reading points, by view and tool
@@ -1933,8 +2085,15 @@ class Check:
         self.inventories: dict[str, dict[str, Inventory]] = {}
         #: the constants the tools list that the facts do not state, by view
         self.listed: dict[str, set[str]] = {}
-        #: Vivado's own properties of a cell, from the reference
-        self.own = ""
+        #: each accepted case's readings not read on a complete evidence record, and why
+        self.unread: dict[str, list[str]] = {}
+        #: the readings attempted: each accepted case's, in each tool and view
+        self.attempted = 0
+        #: the run's identity, as the records keep it (`ABC_FACTS_RUN`, where set)
+        self.identity = os.environ.get("ABC_FACTS_RUN", "")
+        #: Vivado's own properties of a cell, from the reference (None where it failed)
+        self.own: str | None = ""
+        self.reference_failure = ""
         self.statements: list[Statement] = []
         self.parts: set[str] = set()
 
@@ -1985,14 +2144,12 @@ class Check:
         with self._lock:
             return self._locks.setdefault(key, threading.Lock())
 
-    def products(
-        self, point: Point
-    ) -> tuple[Path, list[Path], dict[str, str], str | None, str | None]:
+    def products(self, point: Point) -> "Products":
         """A point's generated products: its directory, where its case's -generate ran
         with the point's binding in ABC_GENERICS (`@python@` this Python, `@src@` the
         top's directory, `@gen@` and the working directory its own), the sources it
-        wrote, every file's digest, the generator's failure and its refusal's message
-        (`ABC_GENERATE_REFUSED: <message>`), if any. Once per
+        wrote, every file's digest and validation, the generator's run, its failure and
+        its refusal's message (`ABC_GENERATE_REFUSED: <message>`), if any. Once per
         binding and command."""
         key = _digest(point.generate, point.binding)[:16]
         with self.lock(f"products-{key}"):
@@ -2000,7 +2157,7 @@ class Check:
                 return self._products[key]
             directory = self.work / "points" / key
             directory.mkdir(parents=True, exist_ok=True)
-            failure = refusal = None
+            found = Products(directory)
             if point.generate:
                 gen = str(directory)
                 src = str(self.facts.path.parent)
@@ -2018,14 +2175,25 @@ class Check:
                 env["ABC_GENERICS"] = " ".join(
                     f"{k}={t.replace('@gen@', gen)}" for k, t in point.binding
                 )
-                ok, text = self.tools.run(f"generate-{key}", command, directory, env)
+                run = self.tools.run(f"generate-{key}", command, directory, env)
+                found.run = run.record()
+                found.run["tool"] = "generate"
+                ok, text = run
                 if not ok:
-                    failure = first_lines(text, 2) if "rror" in text else text.strip()[-300:]
+                    found.failure = first_lines(text, 2) if "rror" in text else text.strip()[-300:]
                     refused = GENERATE_REFUSED.search(text)
                     if refused is not None:
-                        refusal = refused.group(1).strip()
-            generated = sorted(directory.glob("*.sv")) + sorted(directory.glob("*.vhdl"))
-            found = (directory, generated, _files_digests(directory), failure, refusal)
+                        found.refusal = refused.group(1).strip()
+            found.generated = sorted(directory.glob("*.sv")) + sorted(directory.glob("*.vhdl"))
+            found.digests = _files_digests(directory)
+            if point.generate:
+                own = reader.binding_record(
+                    (k, t.replace("@gen@", str(directory))) for k, t in point.binding
+                )
+                found.recorded, found.validated, found.unvalidated = validate_products(
+                    directory, own
+                )
+                found.own = own
             self._products[key] = found
             return found
 
@@ -2062,46 +2230,45 @@ class Check:
         ]
 
     def elaborate(self, point: Point) -> Elaboration:
-        """A point's elaboration, once: its products generated, its tool run, its
-        outcome typed, and, where accepted, its instance read back against its binding
-        (an accepted point whose effective values differ from its binding, or whose
-        design carries a critical warning no fact accounts for, is incomplete)."""
+        """A point's elaboration, once: its products generated and validated, its tool
+        run, its outcome typed, and, where accepted, its instance read back against its
+        binding (an accepted point whose effective values differ from its binding or
+        are not read, or whose design carries a critical warning no fact accounts for,
+        is incomplete). A -generate that refuses the binding is the outcome
+        `preparation refused`: no tool runs."""
         with self._lock:
             if point in self.done:
                 return self.done[point]
             e = Elaboration(f"e{len(self.done) + 1:04d}", point)
             self.done[point] = e
-        directory, generated, digests, failure, refusal = self.products(point)
-        e.directory, e.products = directory, dict(digests)
-        if refusal is not None:
-            # the generator refused the binding: a refusal of the design, its message the
-            # payload a -mentions reads
-            line = f"ABC_GENERATE_REFUSED: {refusal}"
-            e.generator = refusal
+        made = self.products(point)
+        directory = made.directory
+        e.directory, e.products = directory, dict(made.digests)
+        e.recorded, e.validated = dict(made.recorded), dict(made.validated)
+        e.unvalidated = list(made.unvalidated)
+        if made.run is not None:
+            e.runs.append(made.run)
+        if made.refusal is not None:
+            e.generator = made.refusal
             e.outcome = Outcome(
-                "refused",
-                f"its -generate refused the binding: {refusal}",
-                [("generate", line)],
-                [Event("generate", line, refusal)],
+                "preparation refused", f"its -generate refused the binding: {made.refusal}"
             )
             self.note(f"{e.id} {point.cell} at {point.part}: {e.outcome.text()}")
             return e
-        if failure is not None:
-            e.generator = failure
-            e.outcome = Outcome("incomplete", f"its -generate failed: {failure}")
+        if made.failure is not None:
+            e.generator = made.failure
+            e.outcome = Outcome("incomplete", f"its -generate failed: {made.failure}")
             self.note(f"{e.id} {point.cell} at {point.part}: {e.outcome.text()}")
             return e
         # a strict index records the binding it was generated for: one that records
         # another binding cannot stand for this point
-        e.recorded = product_records(directory)
-        own = reader.binding_record(point.binding)
-        stale = [f"{n} records '{r}'" for n, r in e.recorded.items() if r != own]
+        stale = [f"{n} records '{r}'" for n, r in e.recorded.items() if r != made.own]
         if stale:
             e.generator = "; ".join(stale)
             e.outcome = Outcome(
                 "incomplete",
                 f"its -generate wrote an index for another binding than the point's"
-                f" '{own}': {e.generator}",
+                f" '{made.own}': {e.generator}",
             )
             self.note(f"{e.id} {point.cell} at {point.part}: {e.outcome.text()}")
             return e
@@ -2116,14 +2283,18 @@ class Check:
                     path.rename(aside)
                     moved.append((aside, path))
                     e.products.pop(path.name, None)
+                    e.removed.append(str(path))
             try:
                 if point.tool == "xsim":
-                    self.elaborate_xsim(e, resolved, generated)
+                    self.elaborate_xsim(e, resolved, made.generated)
                 else:
-                    self.elaborate_vivado(e, resolved, generated)
+                    self.elaborate_vivado(e, resolved, made.generated)
             finally:
                 for aside, path in moved:
                     aside.rename(path)
+        e.runs += [
+            self.tools.runs[name].record() for name in e.invocations if name in self.tools.runs
+        ]
         self.note(f"{e.id} {point.cell} at {point.part}: {e.outcome.text()}")
         return e
 
@@ -2134,13 +2305,19 @@ class Check:
         analysis = self.analysis(point.view, point.options, generated)
         e.invocations += [f"(analysis {analysis.name})"]
         if point.bench:
-            bench, ports, declarations = self.bench(point)
+            bench = self.bench(point)
+            if isinstance(bench, str):
+                e.outcome = Outcome("incomplete", bench)
+                return
+            body, ports, declarations = bench
             outcome, text = analysis.elaborate(
-                e.id, resolved, e.invocations, bench, ports, declarations
+                e.id, resolved, e.invocations, body, ports, declarations
             )
+            e.runs += analysis.records()
             e.outcome, e.step = outcome, text
             return
         outcome, text = analysis.elaborate(e.id, resolved, e.invocations)
+        e.runs += analysis.records()
         e.step = text
         if outcome.kind == "accepted":
             failure, inv = inventory_of(self.facts, point.view, text)
@@ -2150,11 +2327,12 @@ class Check:
                 )
             else:
                 e.inventory = inv
-                differ = self.readback(inv, resolved, "xsim")
+                e.readback["xsim"] = self.readback(inv, resolved, "xsim")
+                differ = _not_equal(e.readback["xsim"])
                 if differ:
                     outcome = Outcome(
                         "incomplete",
-                        f"its effective values differ from its binding: {'; '.join(differ[:3])}",
+                        f"its effective values are not its binding's: {'; '.join(differ[:3])}",
                         outcome.errors,
                         outcome.events,
                         release=outcome.release,
@@ -2165,6 +2343,9 @@ class Check:
         self, e: Elaboration, resolved: Mapping[str, str], generated: Sequence[Path]
     ) -> None:
         point = e.point
+        if self.own is None:
+            e.outcome = Outcome("incomplete", getattr(self, "reference_failure", "no reference"))
+            return
         sources = self.synthesis_sources(point.options, generated)
         files = {str(p) for p, _ in sources} | {os.path.realpath(p) for p, _ in sources}
         ok, printed, lines = vivado_design(
@@ -2180,6 +2361,19 @@ class Check:
         )
         e.lines, e.printed = lines, printed
         outcome = classify_vivado(ok, printed, lines, files)
+        if outcome.kind in ("refused", "missing"):
+            # a refusal beside a critical warning no fact accounts for decides nothing
+            reasons = [
+                line for line in self.unaccounted(lines, resolved) if line.startswith("CRITICAL")
+            ]
+            if reasons:
+                outcome = Outcome(
+                    "incomplete",
+                    f"a critical warning no fact accounts for, beside the refusal: {reasons[0]}",
+                    outcome.errors,
+                    outcome.events,
+                    release=outcome.release,
+                )
         if outcome.kind == "accepted":
             name = f"{WRAPPER}_{e.id}"
             stated = [p.name for p in self.facts.params]
@@ -2193,7 +2387,8 @@ class Check:
             if self.clockless:
                 e.census = census_of(printed)
             reasons = self.unaccounted(lines, resolved)
-            differ = self.readback(inv, resolved, "vivado", point)
+            e.readback["vivado"] = self.readback(inv, resolved, "vivado", point)
+            differ = _not_equal(e.readback["vivado"])
             if reasons or differ:
                 outcome = Outcome(
                     "incomplete",
@@ -2204,7 +2399,7 @@ class Check:
                     )
                     + ("; " if reasons and differ else "")
                     + (
-                        f"its effective values differ from its binding: {'; '.join(differ[:3])}"
+                        f"its effective values are not its binding's: {'; '.join(differ[:3])}"
                         if differ
                         else ""
                     ),
@@ -2243,39 +2438,45 @@ class Check:
 
     def readback(
         self, inv: Inventory, resolved: Mapping[str, str], tool: str, point: Point | None = None
-    ) -> list[str]:
-        """Each parameter of the binding whose effective value the tool read otherwise:
-        XSim's typed reading, Vivado's property where it lists one and the extents are
-        known at the point."""
-        out = []
+    ) -> dict[str, str]:
+        """Each parameter of the binding and what the tool read of it: `equal`, `differs:
+        ...`, or `not read: ...` (no listing, no property, extents not known at the
+        point); `not stated` for a name the facts do not state (a localparam's override).
+        XSim's typed reading; Vivado's property at the point's own extents."""
+        out = {}
         for name, text in resolved.items():
             p = self.facts.param(name)
             if p is None:
+                out[name] = "not stated"
                 continue
             c = inv.constants.get(name)
             try:
                 want, fill = self.expected(p, text)
             except (ValueError, reader.Refusal):
-                out.append(f"{name}: {text} is no literal")
+                out[name] = f"differs: {text} is no literal"
                 continue
             if tool == "xsim":
                 if c is None or c.value is None:
-                    out.append(f"{name}: XSim reads no value")
+                    out[name] = "not read: XSim reads no value"
                     continue
                 got = c.value
                 if p.type in ("bit", "logic") and not p.dims and isinstance(want, tuple):
                     width = math.prod(abs(a - b) + 1 for a, b in c.ranges[-1:]) or 1
                     want = _folded(want, width)
                 if fill:
-                    if not all(x == want for x in _elements(got)):
-                        out.append(f"{name} reads {got!r}, each element {want!r} bound")
-                elif got != want:
-                    out.append(f"{name} reads {got!r}, {want!r} bound")
+                    same = all(x == want for x in _elements(got))
+                    out[name] = "equal" if same else f"differs: reads {got!r}, each {want!r} bound"
+                else:
+                    out[name] = (
+                        "equal" if got == want else f"differs: reads {got!r}, {want!r} bound"
+                    )
                 continue
             if c is None or c.vivado is None:
+                out[name] = "not read: the cell lists no such property"
                 continue
             ranges = self.ranges_of(p, resolved, point)
             if ranges is None:
+                out[name] = "not read: its extents at this point are not known"
                 continue
             seen = Constant(name, vivado=c.vivado, vivado_type=c.vivado_type, ranges=ranges)
             seen.value = want
@@ -2289,8 +2490,7 @@ class Check:
                 mine = [want] * math.prod(abs(a - b) + 1 for a, b in ranges[: len(p.dims)])
             else:
                 mine = _elements(want)
-            if got != mine:
-                out.append(f"{name}: Vivado reads {c.vivado!r}, {text} bound")
+            out[name] = "equal" if got == mine else f"differs: reads {c.vivado!r}, {text} bound"
         return out
 
     def ranges_of(
@@ -2392,7 +2592,11 @@ class Check:
         """Read the cases, compare the readings with the facts, plan each statement's
         witnesses, elaborate their points, and give each side its status."""
         facts = self.facts
-        if any("synthesis" in c.views for c in facts.accepted):
+        domains = any(
+            q.minimum is not None or q.maximum is not None or q.values or q.pow2 or q.synthesis
+            for q in facts.params
+        )
+        if domains or any("synthesis" in c.views for c in facts.accepted):
             self.read_reference()
         points = []
         for c in facts.accepted:
@@ -2401,7 +2605,7 @@ class Check:
                 p = self.point("xsim", view, c, c.texts)
                 self.reading[c.name][("xsim", view)] = p
                 points.append(p)
-            if "synthesis" in c.views and self.own is not None:
+            if "synthesis" in c.views:
                 p = self.point("vivado", "synthesis", c, c.texts)
                 self.reading[c.name][("vivado", "synthesis")] = p
                 points.append(p)
@@ -2440,34 +2644,57 @@ class Check:
             self.tools, self.work / "vivado" / "reference", "reference", [], "", None, PART, record
         )
         if not ok or ACCEPTED not in own:
+            # no Vivado reading can be told from the tool's own properties: each is
+            # incomplete, the reference's failure named, never a fault of the facts
             self.own = None
-            self.faults.add(
-                ("reference",),
+            self.reference_failure = (
                 "Vivado's RTL elaboration of a parameterless module failed: "
-                f"{first_lines(own + chr(10).join(lines))}",
+                f"{first_lines(own + chr(10).join(lines))}"
             )
+            s = Statement("reference", "Vivado's reference", None)
+            s.side("elaborated", "incomplete", self.reference_failure)
+            self.statements.append(s)
             return
         self.own = own
 
+    @staticmethod
+    def reading_status(e: Elaboration) -> tuple[str, str]:
+        """An accepted case's reading by one tool, judged on its evidence record:
+        witnessed where accepted with every part there; contradicted where the tool or
+        the case's own generator refused it on a complete record; else incomplete,
+        naming what the record lacks."""
+        o = e.outcome
+        if o is None:
+            return "incomplete", f"{e.id} was not elaborated"
+        if o.kind == "preparation refused":
+            return "contradicted", f"{e.id}: its generator refused the case: {e.generator}"
+        if o.kind in ("accepted", "refused"):
+            gaps = e.gaps(o.kind == "accepted")
+            if gaps:
+                return "incomplete", f"{e.id} {o.text()}, but its evidence lacks: {gaps[0]}"
+            if o.kind == "refused":
+                return "contradicted", f"{e.id} refused it: {o.text()}"
+            return "witnessed", f"{e.id} accepted it"
+        return "incomplete", f"{e.id} did not complete it: {o.text()}"
+
     def collect_readings(self) -> None:
         """Each accepted case's readings: XSim's inventory per view, Vivado's cell
-        joined to the synthesis view's; a case refused, incomplete or unread is a fault
-        of the case."""
+        joined to the synthesis view's, each only from an elaboration whose evidence
+        record is complete; a reading refused is a fault of the case, one missing or
+        incomplete is kept apart (`unread`), never compared."""
         facts = self.facts
+        self.attempted = 0
         for c in facts.accepted:
             for (tool, view), p in self.reading[c.name].items():
                 e = self.done[p]
                 e.consumers.append(f"case {c.name}: reading")
-                o = e.outcome
-                if o.kind != "accepted":
-                    how = {"refused": "refused it", "missing": "lacks units for it"}.get(
-                        o.kind, "did not complete it"
-                    )
-                    self.faults.add(
-                        ("case", c.name),
-                        f"{p.cell} at {p.part}: the tool {how}: {o.text()} ({e.id})",
-                        c.line,
-                    )
+                self.attempted += 1
+                status, reason = self.reading_status(e)
+                if status == "contradicted":
+                    self.faults.add(("case", c.name), f"{p.cell} at {p.part}: {reason}", c.line)
+                if status != "witnessed":
+                    self.unread.setdefault(c.name, []).append(f"{p.cell}: {reason}")
+                    continue
                 if tool == "xsim" and e.inventory is not None:
                     inv = e.inventory
                     inv.case = c.name
@@ -2479,7 +2706,7 @@ class Check:
             if vivado is None or inv is None:
                 continue
             e = self.done[vivado]
-            if e.inventory is None:
+            if e.inventory is None or self.reading_status(e)[0] != "witnessed":
                 continue
             inv.vivado_pins = e.inventory.vivado_pins
             for name, seen in e.inventory.constants.items():
@@ -2487,6 +2714,16 @@ class Check:
                 const.vivado, const.vivado_type = seen.vivado, seen.vivado_type
         for view, invs in self.inventories.items():
             self.note(f"{len(invs)} cases read by XSim in {view}: {', '.join(invs)}")
+
+    def read_count(self) -> int:
+        """The readings read: each accepted case's in each tool and view whose evidence
+        record is complete."""
+        return sum(
+            1
+            for c in self.facts.accepted
+            for p in self.reading.get(c.name, {}).values()
+            if self.reading_status(self.done[p])[0] == "witnessed"
+        )
 
     def case_point(self, case: "reader.Case", tool: str, view: str) -> Point | None:
         return self.reading.get(case.name, {}).get((tool, view))
@@ -2782,6 +3019,10 @@ class Check:
                             ("file", file or "?"),
                             f"[{message}] in case {c.name}: no parameter stated -opens names it there",
                         )
+                    # a file not opened shows the parameter ignores its absence, or does
+                    # not refuse it, only in a design the tool accepted on a complete record
+                    if e.outcome.kind != "accepted" or self.reading_status(e)[0] != "witnessed":
+                        continue
                     for q in by:
                         target = self.unrefused if q.missing == "refused" else self.ignored
                         target.setdefault(q.name, []).append(f"{c.name} ({file})")
@@ -2959,20 +3200,38 @@ class Check:
         for u in facts.unstated:
             self.plan_unstated(u)
 
+    #: the cells a domain statement requires, whatever cases the file holds
+    DOMAIN_CELLS = (("xsim", "simulation"), ("vivado", "synthesis"))
+
+    def width_of(self, p: "reader.Param") -> int | None:
+        """A vector parameter's width, from its stated numbers or the first case's
+        reading (its packed ranges, as XSim measured them); None where neither."""
+        if all(re.fullmatch(r"\d+", b) for b in p.packed):
+            return math.prod(int(b) for b in p.packed) if p.packed else None
+        for invs in self.inventories.values():
+            for inv in invs.values():
+                c = inv.constants.get(p.name)
+                if c is not None and c.ranges[len(p.dims) :]:
+                    return math.prod(abs(a - b) + 1 for a, b in c.ranges[len(p.dims) :])
+        return None
+
     def plan_domain(self, p: "reader.Param") -> None:
+        """A parameter's stated domain, each side in the cells a domain requires (XSim in
+        simulation, Vivado in synthesis), whatever views the cases take: a missing cell
+        leaves its side incomplete. A bound's endpoint is always tried; only an outsider
+        its type cannot hold is left out, the record saying so. A side scoped to
+        simulation is refused by XSim, Vivado's outcome there observed; one scoped to the
+        generator is refused by the preparation."""
         facts = self.facts
-        views = {v for c in facts.accepted for v in c.views}
         s = Statement("domain", f"param {p.name}", p.line)
-        rng = type_range(p)
+        width = self.width_of(p) if p.packed else None
+        rng = type_range(p, width)
         integral = p.type in ("int unsigned", "int", "bit", "logic") and not p.dims
-        excluded = set(p.values) - set(p.synthesis) if p.synthesis and p.values else set()
 
         def accepted_at(side: Side, value: Any, role: str) -> None:
             text = reader.render(value)
-            for cell in self.cells(views):
+            for cell in self.DOMAIN_CELLS:
                 if cell[0] == "vivado" and p.synthesis and value not in p.synthesis:
-                    continue
-                if cell[0] == "vivado" and value in excluded:
                     continue
                 side.witnesses.append(
                     self.witness(
@@ -2980,41 +3239,52 @@ class Check:
                     )
                 )
 
-        def refused_at(side: Side, value: Any, beside: Any, role: str) -> None:
-            for cell in self.cells(views):
+        def refused_at(
+            side: Side, value: Any, beside: Any, role: str, scope: str | None = None
+        ) -> None:
+            for cell in self.DOMAIN_CELLS:
+                expect, more = self.refusal(scope, cell[0])
                 side.witnesses.append(
                     self.witness(
                         role,
-                        "refused",
+                        expect,
                         self.anchor(cell[1], p.name, beside),
                         cell,
                         {p.name: reader.render(value)},
+                        **more,
                     )
                 )
 
+        def scoped(name: str, scope: str | None) -> str:
+            return f"{name} ({scope})" if scope else name
+
         if p.minimum is not None:
-            side = s.side(f"-min {p.minimum}")
-            if rng is not None and p.minimum <= rng[0]:
-                side.status, side.reason = "type limit", f"{p.minimum} is its type's least value"
+            side = s.side(scoped(f"-min {p.minimum}", p.min_scope))
+            accepted_at(side, p.minimum, f"at {p.minimum}")
+            if rng is not None and p.minimum - 1 < rng[0]:
+                side.reason = f"nothing lies below {p.minimum} in its type"
             else:
-                accepted_at(side, p.minimum, f"at {p.minimum}")
-                refused_at(side, p.minimum - 1, p.minimum, f"below, at {p.minimum - 1}")
+                refused_at(
+                    side, p.minimum - 1, p.minimum, f"below, at {p.minimum - 1}", p.min_scope
+                )
         elif integral and not p.values:
             s.side("lower", "not claimed", "the file states no -min")
         if p.maximum is not None:
-            side = s.side(f"-max {p.maximum}")
-            if rng is not None and p.maximum >= rng[1]:
-                side.status, side.reason = "type limit", f"{p.maximum} is its type's greatest value"
+            side = s.side(scoped(f"-max {p.maximum}", p.max_scope))
+            accepted_at(side, p.maximum, f"at {p.maximum}")
+            if rng is not None and p.maximum + 1 > rng[1]:
+                side.reason = f"nothing lies above {p.maximum} in its type"
             else:
-                accepted_at(side, p.maximum, f"at {p.maximum}")
-                refused_at(side, p.maximum + 1, p.maximum, f"above, at {p.maximum + 1}")
+                refused_at(
+                    side, p.maximum + 1, p.maximum, f"above, at {p.maximum + 1}", p.max_scope
+                )
         elif integral and not p.values:
             s.side("upper", "not claimed", "the file states no -max")
         if p.values:
             for v in p.values:
                 accepted_at(s.side(f"member {reader.render(v)}"), v, f"at {reader.render(v)}")
             side = s.side("outside -values")
-            found = outsiders(p, p.values)
+            found = outsiders(p, p.values, width)
             if not found:
                 side.status, side.reason = (
                     "type limit",
@@ -3048,8 +3318,14 @@ class Check:
             side = s.side("no power of two")
             for v in members:
                 x = v + 1
-                if x & (x - 1):
+                if x & (x - 1) and (rng is None or x <= rng[1]):
                     refused_at(side, x, v, f"at {x}, above {v}")
+            if not side.witnesses:
+                side.status, side.reason = (
+                    "incomplete",
+                    "no value one above a power of two stated is no power of two: nothing to"
+                    " refuse, so nothing witnesses the side",
+                )
         if p.synthesis:
             self.plan_synthesis(p, s)
         if s.sides:
@@ -3057,8 +3333,9 @@ class Check:
 
     def plan_synthesis(self, p: "reader.Param", s: Statement) -> None:
         """-synthesis: at one tuple of a case that elaborates in both views, Vivado
-        accepts a member, refuses each value excluded (a design's refusal, or the want of
-        the closure's simulation-only units alone), and XSim in simulation accepts it."""
+        accepts every member, refuses each value excluded (a design's refusal, or the
+        want of the closure's simulation-only units alone), and XSim in simulation
+        accepts it."""
         side = s.side(f"-synthesis {{{' '.join(reader.render(v) for v in p.synthesis)}}}")
         both = [c for c in self.facts.accepted if {"synthesis", "simulation"} <= set(c.views)]
         if not both:
@@ -3072,16 +3349,17 @@ class Check:
         if not excluded:
             excluded = [
                 x
-                for x in outsiders(p, p.synthesis)
+                for x in outsiders(p, p.synthesis, self.width_of(p) if p.packed else None)
                 if (p.minimum is None or not isinstance(x, int) or x >= p.minimum)
                 and (p.maximum is None or not isinstance(x, int) or x <= p.maximum)
             ]
-        member = reader.render(p.synthesis[0])
-        side.witnesses.append(
-            self.witness(
-                f"at {member}", "accepted", anchor, ("vivado", "synthesis"), {p.name: member}
+        for value in p.synthesis:
+            member = reader.render(value)
+            side.witnesses.append(
+                self.witness(
+                    f"at {member}", "accepted", anchor, ("vivado", "synthesis"), {p.name: member}
+                )
             )
-        )
         for x in excluded:
             text = reader.render(x)
             side.witnesses.append(
@@ -3208,18 +3486,31 @@ class Check:
         )
         self.statements.append(s)
 
+    @staticmethod
+    def refusal(scope: str | None, tool: str) -> tuple[str, dict[str, str]]:
+        """What a refused side requires of a tool, by its scope: refused, its Vivado
+        outcome observed where XSim alone refuses (`simulation`), refused by the
+        preparation where the generator does (`generator`)."""
+        if scope == "simulation" and tool == "vivado":
+            return "observe", {}
+        return "refused", {"scope": scope} if scope == "generator" else {}
+
     def plan_tie(self, tie: "reader.Tie") -> None:
         """A tie from its anchor, in each view it elaborates: together accepted, alone
-        refused, and with two partners or more each single omission refused."""
+        refused, and with two partners or more each single omission refused; refused
+        where the tie's scope says, together in every cell."""
         facts = self.facts
         anchor = facts.case(tie.anchor) if tie.anchor else facts.accepted[0]
         texts = tie.texts
-        subject = f"tie {tie.name} {{{texts[tie.name]}}}"
+        scope = getattr(tie, "scope", None)
+        value = texts[tie.name] if scope is None else f"{texts[tie.name]} {scope}"
+        subject = f"tie {tie.name} {{{value}}}"
         s = Statement("tie", subject, tie.line)
-        sides = [s.side("together"), s.side("alone")]
+        suffix = f" ({scope})" if scope else ""
+        sides = [s.side("together"), s.side(f"alone{suffix}")]
         partners = [n for n, _ in tie.partners]
         if len(partners) > 1:
-            sides.append(s.side("single omissions"))
+            sides.append(s.side(f"single omissions{suffix}"))
         self.statements.append(s)
         base, why = self.explicit(anchor)
         same = []
@@ -3239,30 +3530,36 @@ class Check:
                 side.status, side.reason = "incomplete", reason
             return
         for cell in self.cells(anchor.views):
+            expect, more = self.refusal(scope, cell[0])
             sides[0].witnesses.append(self.witness("together", "accepted", anchor, cell, texts))
             sides[1].witnesses.append(
-                self.witness("alone", "refused", anchor, cell, {tie.name: texts[tie.name]})
+                self.witness("alone", expect, anchor, cell, {tie.name: texts[tie.name]}, **more)
             )
             if len(partners) > 1:
                 for q in partners:
                     moved = {n: t for n, t in texts.items() if n != q}
                     sides[2].witnesses.append(
-                        self.witness(f"without {q}", "refused", anchor, cell, moved)
+                        self.witness(f"without {q}", expect, anchor, cell, moved, **more)
                     )
 
     def plan_refused(self, case: "reader.Case") -> None:
         """A refusal-only case: its parent normalised accepted, the one parameter it
-        moves refused, by each of its tools in each of its views; with -mentions, each
-        refusal's error message mentions the parameter."""
+        moves refused, by each of its tools in each of its views, or where its scope
+        says; with -mentions, each refusal's error message mentions the parameter."""
         parent = self.facts.case(case.parent)
         name = next(k for k in case.texts if case.texts[k] != parent.texts.get(k))
+        scope = getattr(case, "scope", None)
         s = Statement("refused", f"case {case.name}", case.line)
-        refusal = s.side(f"{name} {{{case.texts[name]}}} refused")
+        suffix = f" ({scope})" if scope else ""
+        refusal = s.side(f"{name} {{{case.texts[name]}}} refused{suffix}")
         diagnostic = s.side(f"mentions {case.mentions}") if case.mentions else None
         for view, tool in case.elaborations:
-            w = self.witness("refused", "refused", parent, (tool, view), {name: case.texts[name]})
+            expect, more = self.refusal(scope, tool)
+            w = self.witness(
+                "refused", expect, parent, (tool, view), {name: case.texts[name]}, **more
+            )
             refusal.witnesses.append(w)
-            if diagnostic is not None:
+            if diagnostic is not None and expect == "refused":
                 diagnostic.witnesses.append(
                     replace(w, role="its message", expect="mentions", name=case.mentions)
                 )
@@ -3339,13 +3636,29 @@ class Check:
                 s.side("wiring", "unverified", "which pins form the bus")
             elif isinstance(d, reader.Pin) and d.tie is not None:
                 s.side("tie", "unverified", f"an unused input tied to {d.tie}")
+            if getattr(d, "clock", None) is not None and not isinstance(d, reader.Clock):
+                s.side(
+                    "clock",
+                    "unverified",
+                    f"synchronous to {d.clock}: stated, not verified by the tools",
+                )
             if isinstance(d, reader.Reset):
-                s.side("clock", "unverified", f"synchronous to {d.clock}")
                 side = s.side(f"-active {d.active}")
+                read = (
+                    first is not None
+                    and first.name in self.inventories.get("simulation", {})
+                    and self.inventories["simulation"][first.name].pins
+                )
                 if first is None:
                     side.status, side.reason = (
                         "unverified",
                         "no case elaborates in simulation for a bench",
+                    )
+                elif not read:
+                    side.status, side.reason = (
+                        "incomplete",
+                        f"case {first.name} was not read in simulation: no bench without its"
+                        " reading",
                     )
                 else:
                     self.bench_case[d.pin] = first
@@ -3365,45 +3678,69 @@ class Check:
             s.side(f"census of case {c.name}").witnesses.append(Witness("census", "census", point))
         self.statements.append(s)
 
+    def generators(self) -> list[Path]:
+        """The scripts the cases' -generate commands run from the top's directory."""
+        src = self.facts.path.parent
+        return sorted(
+            {
+                (src / w[len("@src@/") :]).resolve()
+                for c in self.facts.cases
+                for w in c.generate
+                if w.startswith("@src@/")
+            }
+        )
+
     def plan_unstated(self, u: "reader.Unstated") -> None:
-        """A guard the file lists as one the format cannot state: each site a source of
-        the closure and a line of it."""
+        """A guard the file lists as one the format cannot state: each site a line of a
+        source of the closure (an RTL guard) or of a script a case's -generate runs (a
+        generator constraint, which refuses before any tool runs)."""
         s = Statement("unstated", f"unstated {u.kind} {' '.join(u.names)}", u.line)
         files = [s_.path for s_ in reader.sources(self.module)]
-        wrong = []
+        scripts = self.generators()
+        wrong, kinds = [], []
         for file, line in u.sites:
             found = [f for f in files if str(f) == file or str(f).endswith("/" + file)]
-            if not found:
-                wrong.append(f"{file} is no source of the closure")
-            elif line > len(found[0].read_text(errors="replace").splitlines()):
+            script = [f for f in scripts if str(f) == file or str(f).endswith("/" + file)]
+            if not found and not script:
+                wrong.append(f"{file} is no source of the closure and no case's generator")
+                continue
+            path = (found or script)[0]
+            if line > len(path.read_text(errors="replace").splitlines()):
                 wrong.append(f"{file} has no line {line}")
+            kinds.append(
+                f"an RTL guard at {file}:{line}"
+                if found
+                else f"a generator constraint at {file}:{line}"
+            )
         if wrong:
             s.side("listed", "contradicted", "; ".join(wrong))
         else:
-            s.side("listed", "unstated", u.text)
+            s.side("listed", "unstated", f"{u.text}: {', '.join(kinds)}")
         self.statements.append(s)
 
     # -- the reset's bench
 
-    def bench(self, point: Point) -> tuple[list[str], dict[str, str], list[str]]:
+    def bench(self, point: Point) -> "tuple[list[str], dict[str, str], list[str]] | str":
         """The bench attesting a reset's active level, in the wrapper of a case's
-        binding: every pin a signal; the clocks running (one whose name ends in `2x`
-        at twice the rate, in phase); the reset asserted at its stated level for four
-        cycles and released; every receiver valid with zero data and every transmitter
-        not ready, until a transmitter's valid or an output pin is non-zero, for 64
-        cycles at most; then the reset asserted across two edges and held for 16 with
-        traffic, every output to be clear, and released, an output to be non-zero again
-        within 64. Where nothing became non-zero, the reset is held inactive four
-        cycles, then asserted with traffic for 64: an output non-zero then moved while
-        it was asserted. It prints `ABC_RESET` and what it saw."""
+        binding, built from that case's reading in simulation (else why not, a string):
+        every pin a signal; the clocks running (one whose name ends in `2x` at twice the
+        rate, in phase); the reset asserted at its stated level for four cycles and
+        released; every receiver valid with zero data and every transmitter not ready,
+        until a transmitter's valid rises, for 64 cycles at most; then the reset
+        asserted across two edges and held for 16 with traffic, every transmitter's
+        valid to be clear, and released, a valid to rise again within 64. Where none
+        rose, the reset is held inactive four cycles, then asserted with traffic for 64:
+        a valid rising then moved while it was asserted. Only the transmitters' valid
+        is observed, the one output whose reset effect the file states: a side-band
+        output may rightly be high in reset. It prints `ABC_RESET` and what it saw."""
         facts = self.facts
         case = self.bench_case[point.bench]
         inv = self.inventories.get("simulation", {}).get(case.name)
         reset = next(
             d for d in facts.declarations if isinstance(d, reader.Reset) and d.pin == point.bench
         )
-        if inv is None:
-            raise LookupError(f"case {case.name} was not read in simulation")
+        if inv is None or not inv.pins:
+            return f"case {case.name} was not read in simulation: no bench without its reading"
         active, inactive = ("1'b1", "1'b0") if reset.active == "high" else ("1'b0", "1'b1")
         declarations, ports = [], {}
         for name, pin in inv.pins.items():
@@ -3426,11 +3763,8 @@ class Check:
                 else:
                     init.append(f"s_{sig['tready']} = 1'b0;")
                     observed.append(f"s_{sig['tvalid']}")
-            elif isinstance(d, reader.Pin):
-                if d.direction == "in":
-                    init.append(f"s_{d.name} = {d.tie if d.tie is not None else 0};")
-                else:
-                    observed.append(f"s_{d.name}")
+            elif isinstance(d, reader.Pin) and d.direction == "in":
+                init.append(f"s_{d.name} = {d.tie if d.tie is not None else 0};")
         for name, e in self.declared.items():
             if e.direction == "in" and e.key[0] in ("axilite", "aximm"):
                 init.append(f"s_{name} = '0;")
@@ -3486,9 +3820,18 @@ class Check:
     # -- the evaluation: each witness's verdict, each side's status
 
     def judge(self, w: Witness) -> tuple[str, str]:
-        """A witness's verdict: `bears` where its outcome bears out the side,
-        `contradicts` on a clean counterexample (its control accepted), else
-        `incomplete`, each with its reason."""
+        """A witness's verdict from its point's evidence record and, where it rests on
+        it, its control's: `bears` where the outcome bears the side out, `contradicts`
+        on a clean counterexample (its control accepted), `observed` for an outcome
+        recorded and not required, else `incomplete`, each with its reason. A verdict
+        is drawn only where every part of the evidence record it rests on is there
+        (`Elaboration.gaps`); the parts missing are kept on the witness."""
+        verdict, reason = self._judge(w)
+        if verdict == "incomplete" and not w.missing:
+            w.missing = [reason]
+        return verdict, reason
+
+    def _judge(self, w: Witness) -> tuple[str, str]:
         if w.point is None:
             return "incomplete", w.reason or "no point"
         e = self.done[w.point]
@@ -3496,16 +3839,53 @@ class Check:
         cite = f"{e.id} ({w.point.cell})"
         if w.joint:
             return "incomplete", f"{cite}: the pair differs in more than the statement: {w.joint}"
-        control = None if w.control is None or w.control == w.point else self.done[w.control]
-        clean = control is not None and control.outcome.kind == "accepted"
-        unclean = (
-            f"its control {control.id} is not accepted: {control.outcome.text()}"
-            if control is not None
-            else "it is its own control"
-        )
-        lines = "\n".join(line for _, line in o.errors)
         x = w.expect
+        if x == "observe":
+            return "observed", f"{cite} {o.text()}: observed, not required by the side's scope"
+        control = None if w.control is None or w.control == w.point else self.done[w.control]
+        control_gaps: list[str] = []
+        if control is not None:
+            if control.outcome.kind != "accepted":
+                control_gaps.append(
+                    f"its control {control.id} is not accepted: {control.outcome.text()}"
+                )
+            else:
+                control_gaps += [f"its control {g}" for g in control.gaps(True)]
+        clean = control is not None and not control_gaps
+        unclean = "; ".join(control_gaps) if control is not None else "it is its own control"
+        if o.kind == "preparation refused":
+            if w.scope == "generator" and x == "refused":
+                if clean:
+                    return "bears", (
+                        f"{cite} refused by its generator, generator-enforced (no claim about"
+                        f" the RTL): {e.generator}"
+                    )
+                w.missing = control_gaps or ["it is its own control"]
+                return "incomplete", f"{cite} refused by its generator, but {unclean}"
+            w.missing = e.gaps(False)
+            return "incomplete", f"{cite}: {w.missing[0]}: {e.generator}"
+        if o.kind in ("accepted", "refused", "missing"):
+            # the evidence a verdict on this outcome rests on
+            gaps = e.gaps(o.kind == "accepted" and x not in ("reset",))
+            if gaps:
+                w.missing = gaps
+                return "incomplete", f"{cite} {o.text()}, but its evidence lacks: {gaps[0]}"
+        if w.scope == "generator" and x == "refused":
+            if o.kind == "accepted" and clean:
+                return "contradicts", f"{cite} prepared by its generator and accepted"
+            if o.kind in ("refused", "missing"):
+                return "incomplete", (
+                    f"{cite} prepared by its generator and refused by the tool: the RTL refuses"
+                    f" it, not the generator: {o.reason or o.text()}"
+                )
+            return "incomplete", f"{cite} {o.text()}" + ("" if clean else f"; {unclean}")
+        lines = "\n".join(line for _, line in o.errors)
         if x in ("accepted", "default") and o.kind == "accepted":
+            if control is not None and not clean:
+                w.missing = control_gaps
+                return "incomplete", (
+                    f"{cite} accepted, but {unclean}: the normalised control decides nothing"
+                )
             return "bears", f"{cite} accepted"
         if x == "accepted":
             if o.kind == "refused" and clean:
@@ -3517,9 +3897,9 @@ class Check:
                 return "incomplete", f"{cite} refused, but {unclean}: {o.reason}"
             return "incomplete", f"{cite} {o.text()}"
         if x == "default":
-            if o.kind == "refused" and NO_VALUE in lines and w.name in lines:
-                return "contradicts", f"{cite} refused for want of a value: {o.reason}"
-            return "incomplete", f"{cite} {o.text()}"
+            if o.kind == "refused" and clean and self.no_value(o, w.name):
+                return "contradicts", f"{cite} refused for want of a value of {w.name}: {o.reason}"
+            return "incomplete", f"{cite} {o.text()}" + ("" if clean else f"; {unclean}")
         if x in ("refused", "synthesis", "mentions"):
             if o.kind == "accepted":
                 if clean:
@@ -3527,7 +3907,7 @@ class Check:
                 return "incomplete", f"{cite} accepted, but {unclean}"
             if o.kind == "missing" and x == "synthesis":
                 only = self.simulation_only()
-                if o.units <= only and clean:
+                if o.units and o.units <= only and clean:
                     return (
                         "bears",
                         f"{cite} lacks only simulation-only units {' '.join(sorted(o.units))}",
@@ -3542,7 +3922,7 @@ class Check:
                 return {"witnessed": "bears", "contradicted": "contradicts"}.get(
                     status, "incomplete"
                 ), (f"{cite}: {reason}")
-            return "bears", f"{cite} refused: {o.reason}"
+            return "bears", f"{cite} refused at {_binding_text(w)}: {o.reason}"
         if x == "missing":
             if o.kind == "missing" and o.units == w.units and clean:
                 return (
@@ -3568,37 +3948,49 @@ class Check:
                 )
             return "incomplete", f"{cite} {o.text()}" + ("" if clean else f"; {unclean}")
         if x == "no value":
-            if (
-                o.kind == "refused"
-                and NO_VALUE in lines
-                and re.search(rf"'{re.escape(w.name)}'", lines)
-            ):
-                return "bears", f"{cite} refused for want of a value"
+            if o.kind == "refused" and self.no_value(o, w.name):
+                if not clean:
+                    return "incomplete", f"{cite} refused for want of a value, but {unclean}"
+                return "bears", f"{cite} refused for want of a value of {w.name}"
             if o.kind == "accepted":
-                return "contradicts", f"{cite} accepted without it"
+                if clean:
+                    return "contradicts", f"{cite} accepted without it"
+                return "incomplete", f"{cite} accepted without it, but {unclean}"
             return "incomplete", f"{cite} {o.text()}"
         if x == "localparam":
-            if o.kind == "refused" and LOCALPARAM in lines:
+            named = re.search(
+                rf"\[{re.escape(LOCALPARAM)}\] localparam '{re.escape(w.name)}'", lines
+            )
+            if o.kind == "refused" and named:
                 return "bears", f"{cite} refused as a localparam"
             if o.kind == "accepted":
                 return "contradicts", f"{cite} accepted: a parameter the facts do not state"
             return "incomplete", f"{cite} {o.text()}"
         if x == "unopened":
-            present = self.done[w.control].outcome if w.control is not None else None
+            removed = set(e.removed) | {os.path.realpath(r) for r in e.removed}
             naming = [
                 line
                 for line in e.lines
                 if any(
-                    m in ("Synth 8-3302", "Synth 8-4445") and f and f.endswith("/" + w.file)
+                    m in ("Synth 8-3302", "Synth 8-4445")
+                    and f
+                    and (f in removed or os.path.realpath(f) in removed)
                     for m, f in unopened_in(line)
                 )
             ]
-            if o.kind == "accepted" and present is not None and present.kind == "accepted":
+            if not e.removed:
+                return "incomplete", f"{cite}: no file was removed at the point"
+            if o.kind == "accepted" and clean:
                 return "contradicts", f"{cite} accepted without {w.file}"
-            if o.kind == "refused" and naming:
+            if o.kind == "refused" and naming and clean:
                 return "bears", f"{cite} refused: {naming[0].strip()}"
+            if o.kind == "refused" and naming:
+                return "incomplete", f"{cite} refused, naming a removed file, but {unclean}"
             if o.kind == "refused":
-                return "incomplete", f"{cite} refused, but no message names {w.file}: {o.reason}"
+                return "incomplete", (
+                    f"{cite} refused, but no message names a file removed there"
+                    f" ({', '.join(Path(r).name for r in e.removed)}): {o.reason}"
+                )
             return "incomplete", f"{cite} {o.text()}"
         if x == "census":
             if o.kind != "accepted" or e.census is None or not e.census.done:
@@ -3630,21 +4022,25 @@ class Check:
             if row is None:
                 return "incomplete", f"{cite}: the bench printed nothing"
             if row[1] == "nothing":
-                return "unverified", f"{cite}: no output to observe: the level rests on the source"
+                return "unverified", (
+                    f"{cite}: no transmitter's valid to observe: the level rests on the source"
+                )
             if row[1] == "still":
                 if row[2].strip() == "1":
                     return "contradicts", (
-                        f"{cite}: outputs stayed clear with the reset at its stated inactive level and moved"
-                        " with it at its stated active level"
+                        f"{cite}: valid stayed low with the reset at its stated inactive level and"
+                        " rose with it at its stated active level"
                     )
                 return "unverified", (
-                    f"{cite}: no output became non-zero at either level: the level rests on the source"
+                    f"{cite}: no transmitter's valid rose at either level: the level rests on the"
+                    " source"
                 )
             cleared, held, resumed = (row[k].strip() == "1" for k in (2, 3, 4))
             if not (cleared and held):
                 return (
                     "contradicts",
-                    f"{cite}: an output stayed non-zero with the reset at its stated active level",
+                    f"{cite}: a transmitter's valid stayed high with the reset at its stated"
+                    " active level",
                 )
             if not resumed:
                 return (
@@ -3653,6 +4049,20 @@ class Check:
                 )
             return "bears", f"{cite}: cleared at the stated level, resumed after it"
         return "incomplete", f"{cite}: no rule for {x}"
+
+    @staticmethod
+    def no_value(o: Outcome, name: str) -> bool:
+        """Whether a refusal is XSim's of a parameter with no value, `name` the very
+        parameter its message quotes, every other primary error the same message."""
+        quoted = [
+            hit.group(1)
+            for i, line in o.errors
+            if i == NO_VALUE
+            for hit in [re.search(r"parameter '([^']+)'", line)]
+            if hit
+        ]
+        others = [line for i, line in o.errors if i not in (NO_VALUE, *CONSEQUENTIAL)]
+        return name in quoted and not others
 
     def simulation_only(self) -> set[str]:
         """The units the simulation-only sources of the top's closure declare, every
@@ -3677,11 +4087,63 @@ class Check:
                 out.append(Witness("read back", "accepted", p, verdict=e.outcome.kind, reason=e.id))
         return out
 
+    #: what a witnessed refused side says of the check that refused it (section 4.4)
+    UNATTRIBUTED = "the refusal is not attributed to a check"
+
+    def side_status(self, side: Side) -> None:
+        """A side's status from its witnesses' verdicts: contradicted where one
+        contradicts it, incomplete where one decides nothing, unverified where one
+        rests on the source, witnessed where one bears it out and none of these; a side
+        with no witness, or none but observed outcomes, incomplete. A status the plan
+        set stands; a reason it set is kept beside the verdicts'."""
+        if side.status:
+            return
+        planned = side.reason
+        verdicts = [w.verdict for w in side.witnesses]
+        first = {v: next(w for w in side.witnesses if w.verdict == v) for v in verdicts}
+        for verdict, status in (
+            ("contradicts", "contradicted"),
+            ("incomplete", "incomplete"),
+            ("unverified", "unverified"),
+        ):
+            if verdict in first:
+                side.status, side.reason = status, first[verdict].reason
+                return
+        if "bears" not in first:
+            side.status = "incomplete"
+            side.reason = (
+                "no point witnesses the side"
+                if not side.witnesses
+                else "only outcomes the side's scope observes: nothing it requires was elaborated"
+            )
+            return
+        side.status = "witnessed"
+        reasons = [w.reason for w in side.witnesses]
+        if any(
+            w.expect in ("refused", "synthesis") and w.verdict == "bears" for w in side.witnesses
+        ):
+            reasons.append(self.UNATTRIBUTED)
+        if planned:
+            reasons.append(planned)
+        side.reason = "; ".join(reasons)
+
+    def readings_status(self, cases: Iterable[str], found: Sequence[str] | None) -> tuple[str, str]:
+        """A side that stands on readings: contradicted by a fault they measured;
+        incomplete where one of them was not read on a complete record (a missing
+        reading is no mismatch, and no success); else witnessed."""
+        if found:
+            return "contradicted", "; ".join(found)
+        unread = [f"case {c}: {why}" for c in cases for why in self.unread.get(c, [])]
+        if unread:
+            return "incomplete", f"{len(unread)} reading(s) not read: {'; '.join(unread[:3])}"
+        return "witnessed", ""
+
     def evaluate(self) -> None:
-        """Each witness judged, each side's status: contradicted where a witness
-        contradicts it, incomplete where one decides nothing, else witnessed; the
-        readings' statements (cases, parameters, pins) by the faults they show."""
+        """Each witness judged, each side's status (`side_status`); the readings'
+        statements (cases, parameters, pins) by the faults the readings measured, and
+        incomplete where a reading they stand on is missing."""
         faults = self.faults.found
+        every = [c.name for c in self.facts.accepted]
         for s in self.statements:
             for side in s.sides:
                 for w in side.witnesses:
@@ -3689,54 +4151,46 @@ class Check:
                     for point, role in ((w.point, w.role), (w.control, f"{w.role}, control")):
                         if point is not None and point in self.done:
                             self.done[point].consumers.append(f"{s.subject}: {side.name}: {role}")
-                if side.witnesses and not side.status:
-                    verdicts = [w.verdict for w in side.witnesses]
-                    first = {v: next(w for w in side.witnesses if w.verdict == v) for v in verdicts}
-                    for verdict, status in (
-                        ("contradicts", "contradicted"),
-                        ("incomplete", "incomplete"),
-                        ("unverified", "unverified"),
-                    ):
-                        if verdict in first:
-                            side.status, side.reason = status, first[verdict].reason
-                            break
-                    else:
-                        side.status = "witnessed"
-                        side.reason = "; ".join(w.reason for w in side.witnesses)
+                self.side_status(side)
             if s.kind == "case":
                 name = s.subject.split(" ", 1)[1]
                 for p in self.reading.get(name, {}).values():
                     e = self.done[p]
-                    status = {"accepted": "witnessed", "refused": "contradicted"}.get(
-                        e.outcome.kind, "incomplete"
-                    )
-                    side = s.side(f"accepted by {p.cell}", status, f"{e.id}: {e.outcome.text()}")
+                    status, reason = self.reading_status(e)
+                    side = s.side(f"accepted by {p.cell}", status, reason)
                     side.witnesses.append(
-                        Witness("reading", "accepted", p, verdict=status, reason=e.outcome.text())
+                        Witness(
+                            "reading",
+                            "accepted",
+                            p,
+                            verdict={"witnessed": "bears", "contradicted": "contradicts"}.get(
+                                status, "incomplete"
+                            ),
+                            reason=reason,
+                        )
                     )
                     e.consumers.append(f"{s.subject}: {side.name}")
-                found = faults.get(("case", name))
-                side = s.side(
-                    "readings", "contradicted" if found else "witnessed", "; ".join(found or [])
-                )
+                status, reason = self.readings_status([name], faults.get(("case", name)))
+                side = s.side("readings", status, reason or "its pins and parameters as stated")
                 side.witnesses += self.read_back(self.reading.get(name, {}).values())
             elif s.kind == "param" and not s.sides:
-                found = faults.get(("param", s.subject.split(" ", 1)[1]))
+                status, reason = self.readings_status(
+                    every, faults.get(("param", s.subject.split(" ", 1)[1]))
+                )
                 side = s.side(
                     "declaration",
-                    "contradicted" if found else "witnessed",
-                    "; ".join(found)
-                    if found
-                    else "its type, extents and values as the readings read them",
+                    status,
+                    reason or "its type, extents and values as the readings read them",
                 )
                 side.witnesses += self.read_back(self.readings())
             elif s.kind == "pins":
                 directive, named = s.subject.split(" ", 1)
-                found = faults.get((directive, named))
                 for side in s.sides:
                     if side.name == "pin shape":
-                        side.status = "contradicted" if found else "witnessed"
-                        side.reason = "; ".join(found) if found else "in every reading"
+                        side.status, side.reason = self.readings_status(
+                            every, faults.get((directive, named))
+                        )
+                        side.reason = side.reason or "in every reading"
                         side.witnesses += self.read_back(self.readings())
         for key, texts in faults.items():
             if key[0] in ("case", "param") or (
@@ -3760,14 +4214,16 @@ class Check:
         return out
 
     def summary(self) -> str:
-        """What the check read and ran, and its sides by status."""
+        """What the check read and ran, and its sides by status: the readings attempted
+        and those read on a complete evidence record, the pins and parameters compared
+        only in those."""
         facts = self.facts
         pins = set(self.declared)
         for invs in self.inventories.values():
             for inv in invs.values():
                 pins |= set(inv.pins)
         parts = sorted({self.part(c) for c in facts.cases})
-        readings = sum(len(invs) for invs in self.inventories.values())
+        compared = sum(len(invs) for invs in self.inventories.values())
         counts = self.counts()
 
         def counted(n: int, what: str) -> str:
@@ -3775,32 +4231,44 @@ class Check:
 
         return (
             f"abc: facts {facts.top}: part{'s' if len(parts) > 1 else ''} {', '.join(parts)},"
+            f" {counted(self.attempted, 'reading')} attempted of"
+            f" {counted(len(facts.accepted), 'accepted case')}, {self.read_count()} read;"
             f" {counted(len(pins), 'pin')} and {counted(len(facts.params), 'parameter')} compared"
-            f" in {counted(readings, 'reading')} of {counted(len(facts.cases), 'case')}"
-            f" ({' and '.join(facts.views)}), {counted(len(self.done), 'elaboration')}:"
+            f" in {counted(compared, 'XSim reading')} ({' and '.join(facts.views)}),"
+            f" {counted(len(self.done), 'elaboration')}:"
             f" {counted(sum(counts.values()), 'side')}, "
             + ", ".join(f"{n} {status}" for status, n in counts.items() if n)
         )
 
+    def failed(self) -> bool:
+        """Whether a side is contradicted or incomplete, or the tools did not complete."""
+        return bool(self.tools.incomplete) or any(
+            side.status in FAILING or not side.status for s in self.statements for side in s.sides
+        )
+
     def report(self) -> list[str]:
         """The report: the notes, one line per side witnessed or not, an Error line per
-        side contradicted or incomplete, then the summary."""
+        side contradicted or incomplete (a reading's fault is its own Error line), then
+        the summary."""
         lines = list(self.notes)
         errors = self.faults.report(self.facts)
         for s in self.statements:
             for side in s.sides:
                 if side.status in ("not claimed", "type limit") and not side.witnesses:
                     continue
-                text = f"{s.subject}: {side.name}: {side.status.upper() if side.status in FAILING else side.status}"
-                lines.append(f"abc: facts {self.facts.top}: {text}: {side.reason}")
-                if (
-                    side.status in FAILING
-                    and s.kind not in ("case", "param", "reading")
-                    and not (s.kind == "pins" and side.name == "pin shape")
-                ):
+                status = side.status or "incomplete"
+                shown = status.upper() if status in FAILING else status
+                lines.append(
+                    f"abc: facts {self.facts.top}: {s.subject}: {side.name}: {shown}: {side.reason}"
+                )
+                faulted = status == "contradicted" and (
+                    s.kind in ("case", "param", "reading")
+                    or (s.kind == "pins" and side.name == "pin shape")
+                )
+                if status in FAILING and not faulted:
                     errors.append(
                         f"Error: {where_in(self.facts, s.line)}: {self.facts.top} {s.subject}: "
-                        f"{side.name} {side.status}: {side.reason}"
+                        f"{side.name} {status}: {side.reason}"
                     )
         return lines + errors + [self.summary()]
 
@@ -3827,7 +4295,12 @@ class Check:
         statements = {
             "top": self.facts.top,
             "file": where_in(self.facts, None),
+            "facts": hashlib.sha256(self.facts.path.read_bytes()).hexdigest(),
+            "checker": checker_digest(),
+            "run": self.identity or uuid.uuid4().hex,
             "releases": releases,
+            "passed": not self.failed(),
+            "readings": {"attempted": self.attempted, "read": self.read_count()},
             "counts": self.counts(),
             "statements": [
                 {
@@ -3853,6 +4326,8 @@ class Check:
                                     else self.done[w.control].id,
                                     "delta": w.delta,
                                     "joint": w.joint,
+                                    "scope": w.scope,
+                                    "missing": w.missing,
                                 }
                                 for w in side.witnesses
                             ],
@@ -3927,21 +4402,62 @@ def inventory_record(inv: Inventory) -> dict[str, Any]:
     }
 
 
+def checker_digest() -> str:
+    """The digest of the checker's own code: this file and the reader's."""
+    here = Path(__file__).resolve().parent
+    return _digest(
+        *(
+            hashlib.sha256((here / n).read_bytes()).hexdigest()
+            for n in ("abc_facts.py", "abc_reader.py")
+        )
+    )
+
+
+class MergeRefused(Exception):
+    """Records that cannot be joined: why."""
+
+
 def merge(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """The records of several runs, one release each, joined: each side the worst of
-    its statuses, with each run's status beside it; a side one run lacks is
-    incomplete."""
+    """The records of several runs, one release each, joined, when they are runs of
+    one top, of one facts file and one checker, each a distinct run of its own
+    release: each side the worst of its statuses (unverified in one release is not
+    witnessed over all), with each release's status, reason and point count beside
+    it; a side one run lacks is incomplete there. The readings attempted and read add
+    up. MergeRefused where they cannot be joined."""
+    if not records:
+        raise MergeRefused("no record to merge")
+    for key in ("top", "facts", "checker"):
+        seen = {r.get(key) for r in records}
+        if None in seen or len(seen) > 1:
+            raise MergeRefused(f"the records are not of one {key}: {sorted(map(str, seen))}")
+    runs = [r.get("run") for r in records]
+    if None in runs or len(set(runs)) < len(runs):
+        raise MergeRefused("a run is given twice, or a record names no run")
+    releases = []
+    for r in records:
+        if len(r.get("releases") or []) != 1:
+            raise MergeRefused(f"run {r['run']} is of releases {r.get('releases')}, not one")
+        releases.append(r["releases"][0])
+    if len(set(releases)) < len(releases):
+        raise MergeRefused(f"a release is given twice: {releases}")
     sides: dict[tuple, dict[str, Any]] = {}
-    releases = [", ".join(r.get("releases") or ["?"]) for r in records]
     for k, r in enumerate(records):
         for s in r["statements"]:
             for side in s["sides"]:
                 key = (s["kind"], s["subject"], s["line"], side["name"])
                 entry = sides.setdefault(
-                    key, {"statuses": [None] * len(records), "reasons": [None] * len(records)}
+                    key,
+                    {
+                        "statuses": [None] * len(records),
+                        "reasons": [None] * len(records),
+                        "points": [0] * len(records),
+                    },
                 )
                 entry["statuses"][k] = side["status"]
                 entry["reasons"][k] = side["reason"]
+                entry["points"][k] = sum(1 for w in side.get("witnesses", []) if w.get("point"))
+    if not sides:
+        raise MergeRefused("the records hold no side")
     out = []
     counts = dict.fromkeys(STATUSES, 0)
     for (kind, subject, line, name), entry in sides.items():
@@ -3957,23 +4473,47 @@ def merge(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
                 "status": status,
                 "by_release": dict(zip(releases, statuses, strict=True)),
                 "reasons": dict(zip(releases, entry["reasons"], strict=True)),
+                "points": dict(zip(releases, entry["points"], strict=True)),
             }
         )
-    return {"releases": releases, "counts": counts, "sides": out}
+    readings = {
+        release: r.get("readings", {"attempted": 0, "read": 0})
+        for release, r in zip(releases, records, strict=True)
+    }
+    return {
+        "top": records[0]["top"],
+        "facts": records[0]["facts"],
+        "checker": records[0]["checker"],
+        "runs": dict(zip(releases, runs, strict=True)),
+        "releases": releases,
+        "readings": readings,
+        "counts": counts,
+        "passed": not any(side["status"] in FAILING for side in out),
+        "sides": out,
+    }
 
 
 def main(argv: list[str]) -> int:
-    """`check`: witness a top's facts, printing the report: 0 when the check ran to
-    its end, sides contradicted or none (its Error lines tell), 1 when a tool could not
-    be started, 2 on a usage error. Past a usage error, it first removes the work
-    directory with all it holds and makes it anew, before it reads the facts: what the
-    directory held is lost even when the facts file is refused, so the check takes a
-    directory of its own. `merge`: join several runs' statements.json, printing the
-    sides by status and each side not witnessed in every run."""
+    """`check`: witness a top's facts, printing the report: 0 when every side is
+    witnessed or passes (unverified, unstated, not claimed, a type limit), 1 when a
+    side is contradicted or incomplete, the reader refuses the facts file, or a tool
+    could not be started; 2 on a usage error. Past a usage error, it first removes the
+    work directory with all it holds and makes it anew, before it reads the facts: what
+    the directory held is lost even when the facts file is refused, so the check takes
+    a directory of its own. `merge`: join several runs' statements.json into one
+    record, always written, printing the sides by status and each side not witnessed in
+    every run: 1 where a side fails or the records cannot be joined."""
     usage = __doc__.split("Usage: ")[1]
     if len(argv) >= 3 and argv[0] == "merge":
         records = [json.loads(Path(a).read_text()) for a in argv[2:]]
-        merged = merge(records)
+        try:
+            merged = merge(records)
+        except MergeRefused as refused:
+            Path(argv[1]).write_text(
+                json.dumps({"refused": str(refused), "passed": False, "sides": []}, indent=1) + "\n"
+            )
+            print(f"Error: abc: facts merge refused: {refused}")
+            return 1
         Path(argv[1]).write_text(json.dumps(merged, indent=1) + "\n")
         for side in merged["sides"]:
             if side["status"] in FAILING:
@@ -3981,12 +4521,17 @@ def main(argv: list[str]) -> int:
                     f"Error: {side['subject']}: {side['side']}: {side['status']}: {side['by_release']}"
                 )
         print(
-            "abc: facts merged over "
+            f"abc: facts {merged['top']} merged over "
             + " and ".join(merged["releases"])
             + ": "
+            + ", ".join(
+                f"{r}: {n['attempted']} readings attempted, {n['read']} read"
+                for r, n in merged["readings"].items()
+            )
+            + "; "
             + ", ".join(f"{n} {s}" for s, n in merged["counts"].items() if n)
         )
-        return 0
+        return 0 if merged["passed"] else 1
     if len(argv) != 3 or argv[0] != "check":
         print(usage, file=sys.stderr)
         return 2
@@ -4003,7 +4548,7 @@ def main(argv: list[str]) -> int:
         line = f"Error: facts of {module}: {error}"
         log.write_text(line + "\n")
         print(line)
-        return 0
+        return 1
     check.run()
     report = check.finish()
     top = check.facts.top
@@ -4015,7 +4560,7 @@ def main(argv: list[str]) -> int:
         return 1
     for line in report:
         print(line)
-    return 0
+    return 1 if check.failed() else 0
 
 
 if __name__ == "__main__":

@@ -20,10 +20,14 @@ A model states:
   `("error", message)`, a `$error` in a generate scope; `("fatal", message)`, a
   `$fatal` in one; `("initial", message)`, a `$error` in an initial block; `("display",
   text)`, a line printed at the step; `("id", id, text)`, an error of the tool;
-  `("cw", id, text)`, a critical warning of Vivado; `("abort", text)`, a crash;
-  `("vhdl", severity, message)`, a VHDL assertion, which XSim reports at its step
-  (`failure` stopping it) and Vivado's RTL elaboration not at all;
-- optionally `units(p)`, the units the design instantiates; `census(p)`, Vivado's leaf
+  `("cw", id, text)`, a critical warning of the tool; `("stray", id, text)`, an error
+  line the tool prints while it exits with 0; `("abort", text)`, a crash; `("signal",
+  name)`, the tool ended by that signal after what it printed; `("vhdl", severity,
+  message)`, a VHDL assertion, which XSim reports at its step (`failure` stopping it)
+  and Vivado's RTL elaboration not at all;
+- optionally `ANALYSIS_CW`, a critical warning XSim's analysis of `FILE` prints;
+  `UNLISTED`, the parameters Vivado's cell does not list as properties;
+  `units(p)`, the units the design instantiates; `census(p)`, Vivado's leaf
   cells (name, ref, group, sequential), its black boxes and the cells on a loop;
   `bench(active)`, the line a reset's bench prints where the bench asserts the reset
   at `active` (`1'b0` or `1'b1`).
@@ -36,6 +40,7 @@ import importlib.util
 import json
 import os
 import re
+import signal
 import sys
 from pathlib import Path
 
@@ -173,6 +178,8 @@ def analyse(argv: list[str]) -> int:
     if getattr(m, "ANALYSIS_ERROR", None) and any(a.endswith(m.FILE) for a in argv):
         print(f"ERROR: [VRFC 10-4982] {m.ANALYSIS_ERROR} [{argv[-1]}:3]")
         return 1
+    if getattr(m, "ANALYSIS_CW", None) and any(a.endswith(m.FILE) for a in argv):
+        print(f"CRITICAL WARNING: [VRFC 10-3091] {m.ANALYSIS_CW} [{argv[-1]}:3]")
     save(cwd, data)
     return 0
 
@@ -220,6 +227,13 @@ def xelab(argv: list[str]) -> int:
             elif e[0] == "id":
                 print(f"ERROR: [{e[1]}] {e[2]}")
                 failed = True
+            elif e[0] == "cw":
+                print(f"CRITICAL WARNING: [{e[1]}] {e[2]}")
+            elif e[0] == "stray":
+                print(f"ERROR: [{e[1]}] {e[2]}")
+            elif e[0] == "signal":
+                sys.stdout.flush()
+                os.kill(os.getpid(), getattr(signal, e[1]))
             elif e[0] == "abort":
                 print(f"FATAL_ERROR: {e[1]}")
                 return 1
@@ -443,6 +457,12 @@ def vivado(argv: list[str]) -> int:
                 refused = True
             elif e[0] == "cw":
                 logged.append(f"CRITICAL WARNING: [{e[1]}] {e[2]}")
+            elif e[0] == "stray":
+                logged.append(f"ERROR: [{e[1]}] {e[2]}")
+            elif e[0] == "signal":
+                print("\n".join([banner, *logged]))
+                sys.stdout.flush()
+                os.kill(os.getpid(), getattr(signal, e[1]))
             elif e[0] == "abort":
                 log.write_text("\n".join([banner, *logged, f"FATAL_ERROR: {e[1]}"]) + "\n")
                 print("\n".join([banner, *logged, f"FATAL_ERROR: {e[1]}"]))
@@ -461,6 +481,8 @@ def vivado(argv: list[str]) -> int:
             f"VALUE\t{name}\tNAME\t<{inst}>",
         ]
         for p in m.PARAMS:
+            if p in getattr(m, "UNLISTED", ()):
+                continue
             shown = vivado_value(spec(m, p)[0], values[p])
             rows.append(f"TYPE\t{name}\t{p}  string  false  {shown}")
             rows.append(f"VALUE\t{name}\t{p}\t<{shown}>")
