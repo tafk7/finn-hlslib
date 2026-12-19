@@ -838,6 +838,282 @@ class ProbeEvidence(unittest.TestCase):
         )
 
 
+#: a top with a check of W and an option `extra` whose leaf `ext` a withheld case lacks
+REFUSED = """\
+param\tW\t{int unsigned}\t-min 1
+param\tV\tbit\t-default
+clock\tap_clk
+stream\ts_axis\treceiver
+pin\tcount\tout
+case\tplain\t{W {8}}\t-options {}
+case\tfull\t{W {8}}\t-options {extra}
+case\tzero\t{W {0}}\t-from plain\t-refused W
+case\twithheld\t{}\t-from full\t-options {}\t-lacks {ext}
+"""
+#: the tools' refusals of zero by the top's own check and of withheld for want of ext
+ZERO_XSIM = "Error: abc_facts_refused_zero.probe: W is 0, a count needs at least one"
+ZERO_VIVADO = "ERROR: [Synth 8-6058] Synth Error: : W is 0, a count needs at least one  [top.sv:3]"
+EXT_XSIM = (
+    "ERROR: [VRFC 10-2063] Module <ext> not found while processing module instance <u> [top.sv:5]"
+)
+EXT_VIVADO = "ERROR: [Synth 8-439] module 'ext' not found [top.sv:5]"
+CHECK_W_ELABORATION = "ERROR: [XSIM 43-4462] File top.sv, line 3: $error : W is 0"
+
+
+class Refused(unittest.TestCase):
+    """A case the facts state the tools refuse: by each of its tools in each of its
+    views, for its stated reason and no other, the top's own check naming the parameter
+    or exactly the units it lacks missing, each named."""
+
+    def check(self, facts: str, xsim, vivado, **files) -> tuple[list[str], list[str]]:
+        """The notes and the Error lines of the refused cases of `facts`, where XSim's
+        tool of each label answers `xsim(label)` and Vivado's design of each case answers
+        `vivado(label)`, each (accepted, refused, lines); the reader's refusal of the
+        facts is the one Error line."""
+        files = {"ext_abc": "read_sv ext.sv\n", "ext_sv": "module ext;\nendmodule\n"} | files
+        with Tree(facts, OPTIONS["abc"], **files) as root:
+            try:
+                check = abc_facts.Check("g/top", root / "work")
+            except reader.Refusal as refusal:
+                return [], [f"Error: {refusal}"]
+            for c in check.facts.cases:
+                check.prepared[c.name] = check.prepare(c)
+
+            def design(tools, directory, label, sources, *rest):
+                accepted, refused, lines = vivado(label)
+                return abc_facts.Design(accepted, lines, refused), ""
+
+            with (
+                mock.patch.object(abc_facts, "vivado_design", side_effect=design),
+                mock.patch.object(
+                    check.tools, "run", side_effect=lambda label, *a, **k: xsim(label)
+                ),
+            ):
+                check.refusals()
+            return check.notes, check.faults.report(check.facts)
+
+    @staticmethod
+    def xsim(zero: tuple[bool, str, str], withheld: tuple[bool, str, str]):
+        """XSim's tools: each refused case answered (exit status, transcript) at a step
+        (xelab or xsim), zero's by `zero`, withheld's by `withheld`, each (step, status,
+        transcript); every other call accepted."""
+
+        def run(label: str) -> tuple[bool, str]:
+            for case, (step, ok, text) in (("zero", zero), ("withheld", withheld)):
+                if label.endswith(f"-{step}-refused_{case}"):
+                    return ok, text + "\n"
+            return True, ""
+
+        return run
+
+    @staticmethod
+    def vivado(zero: tuple[bool, bool, list[str]], withheld: tuple[bool, bool, list[str]]):
+        return lambda label: zero if label == "refused_zero" else withheld
+
+    def test_refused_as_stated(self):
+        notes, errors = self.check(
+            REFUSED,
+            self.xsim(("xsim", True, ZERO_XSIM), ("xelab", False, EXT_XSIM)),
+            self.vivado((False, True, [ZERO_VIVADO]), (False, True, [EXT_VIVADO])),
+        )
+        self.assertEqual(errors, [])
+        refused = [n for n in notes if ": refused case " in n]
+        self.assertEqual(len(refused), 6, notes)
+        self.assertIn(
+            "abc: facts top: refused case zero in simulation (XSim): refused by the top's own"
+            f" check naming W: {ZERO_XSIM}",
+            notes,
+        )
+        self.assertIn(
+            "abc: facts top: refused case zero in synthesis (Vivado): refused by the top's own"
+            f" check naming W: {ZERO_VIVADO}",
+            notes,
+        )
+        self.assertIn(
+            f"abc: facts top: refused case withheld in simulation (XSim): refused for want of"
+            f" ext: {EXT_XSIM}",
+            notes,
+        )
+
+    def test_accepted(self):
+        notes, errors = self.check(
+            REFUSED,
+            self.xsim(("xsim", True, ""), ("xsim", True, "")),
+            self.vivado((True, False, []), (True, False, [])),
+        )
+        self.assertEqual(len(errors), 2, errors)
+        zero, withheld = errors
+        self.assertIn(
+            "g/top.facts:8: top case zero: stated refused by the top's own check naming W in"
+            " synthesis (XSim), but the tool accepts it",
+            zero,
+        )
+        self.assertIn("naming W in synthesis (Vivado), but the tool accepts it", zero)
+        self.assertIn("naming W in simulation (XSim), but the tool accepts it", zero)
+        self.assertIn(
+            "g/top.facts:9: top case withheld: stated refused for want of ext in synthesis"
+            " (XSim), but the tool accepts it",
+            withheld,
+        )
+
+    def test_refused_for_another_reason(self):
+        other_check = "Error: abc_facts_refused_zero.probe: V is 1, which it refuses"
+        notes, errors = self.check(
+            REFUSED,
+            self.xsim(("xsim", True, other_check), ("xelab", False, CHECK_XSIM_ELABORATION)),
+            self.vivado((False, True, [OTHER]), (False, True, [NOT_FOUND_VIVADO])),
+        )
+        self.assertEqual(len(errors), 2, errors)
+        zero, withheld = errors
+        self.assertIn(
+            f"in simulation (XSim), but a check's message does not name W: {other_check}", zero
+        )
+        self.assertIn(f"in synthesis (Vivado), but no check of the top refuses it: {OTHER}", zero)
+        self.assertIn(
+            f"in simulation (XSim), but the top's own check refuses it: {CHECK_XSIM_ELABORATION}",
+            withheld,
+        )
+        self.assertIn("in synthesis (Vivado), but it lacks leaf", withheld)
+
+    def test_a_check_naming_it_beside_a_unit_missing(self):
+        notes, errors = self.check(
+            REFUSED,
+            self.xsim(
+                ("xelab", False, CHECK_W_ELABORATION + "\n" + EXT_XSIM), ("xelab", False, EXT_XSIM)
+            ),
+            self.vivado((False, True, [ZERO_VIVADO, EXT_VIVADO]), (False, True, [EXT_VIVADO])),
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("top case zero: stated refused by the top's own check naming W in", errors[0])
+        self.assertIn("but it lacks the units ext", errors[0])
+
+    def test_elaborated_from_its_selection_alone(self):
+        """A withheld case is elaborated from its selection's sources alone: XSim's work
+        library holds only the units they declare, and Vivado reads only them."""
+        with Tree(REFUSED, OPTIONS["abc"], ext_abc="read_sv ext.sv\n", ext_sv="") as root:
+            try:
+                check = abc_facts.Check("g/top", root / "work")
+            except reader.Refusal as refusal:
+                self.fail(f"the reader refuses a refused case: {refusal}")
+            for c in check.facts.cases:
+                check.prepared[c.name] = check.prepare(c)
+            withheld = check.facts.cases[3]
+            mine, every = (
+                check.analysis("simulation", withheld),
+                check.analysis("simulation", withheld, every=True),
+            )
+            self.assertEqual(names(mine.sources), ["top.sv"])
+            self.assertNotEqual(mine.dir, every.dir)
+            self.assertEqual(names(check.synthesis_sources(withheld)), ["top.sv"])
+
+    def test_a_unit_it_lacks_is_an_options(self):
+        facts = REFUSED.replace("-options {}\t-lacks {ext}", "-lacks {ext}").replace(
+            "case\tzero\t{W {0}}\t-from plain\t-refused W\n",
+            "case\tzero\t{}\t-from plain\t-lacks {nowhere}\n",
+        )
+        notes, errors = self.check(
+            facts,
+            self.xsim(("xelab", False, EXT_XSIM), ("xelab", False, EXT_XSIM)),
+            self.vivado((False, True, [EXT_VIVADO]), (False, True, [EXT_VIVADO])),
+        )
+        self.assertEqual(len(errors), 2, errors)
+        zero, withheld = errors
+        self.assertIn(
+            "top case zero: lacks nowhere, which no source of the closure declares in synthesis,"
+            " whatever the options",
+            zero,
+        )
+        self.assertIn(
+            "top case withheld: lacks ext, which a source its selection takes declares in"
+            " synthesis",
+            withheld,
+        )
+
+    def test_neither_read_nor_probed(self):
+        """A refused case is no reading and no base of a probe, even where it comes first."""
+        facts = REFUSED.replace(
+            "case\tplain", "case\tfirst\t{W {0}}\t-options {}\t-refused W\ncase\tplain"
+        )
+        with Tree(facts, OPTIONS["abc"], ext_abc="read_sv ext.sv\n", ext_sv="") as root:
+            try:
+                check = abc_facts.Check("g/top", root / "work")
+            except reader.Refusal as refusal:
+                self.fail(f"the reader refuses a refused case: {refusal}")
+            seen = {}
+
+            def read(analysis, case, parameters):
+                seen.setdefault("read", []).append(case)
+                return None, inventory(case, analysis.view)
+
+            def probes(groups):
+                seen["probed"] = {v: [c.name for c in cs] for v, cs in groups.items()}
+
+            with (
+                mock.patch.object(abc_facts.Analysis, "read", autospec=True, side_effect=read),
+                mock.patch.object(check, "read_vivado"),
+                mock.patch.object(check, "vivado_probes", side_effect=probes),
+                mock.patch.object(check, "xsim_probes"),
+                mock.patch.object(check, "refusals") as refusals,
+                mock.patch.object(check, "check_types"),
+                mock.patch.object(check, "check_messages"),
+            ):
+                check.run()
+            self.assertEqual(sorted(set(seen["read"])), ["full", "plain"])
+            self.assertEqual(
+                seen["probed"], {"synthesis": ["plain", "full"], "simulation": ["plain", "full"]}
+            )
+            refusals.assert_called_once_with()
+
+
+#: a clockless top: two streams and a side-band pin, no clock
+CLOCKLESS = """\
+param\tW\t{int unsigned}
+stream\ts_axis\treceiver
+stream\tm_axis\ttransmitter
+pin\tlen\tin\t-tie {0}
+case\tbase\t{W {8}}\t-widths {s_axis_tdata {8}}
+"""
+
+
+class Clockless(unittest.TestCase):
+    """A clockless top's pins are compared as any other's: each pin the tools list
+    belongs to a line, and a clock pin is none of a clockless top's."""
+
+    def check(self, pins: dict) -> list[str]:
+        Pin = abc_facts.Pin
+        listed = {
+            "s_axis_tdata": Pin("s_axis_tdata", "in", ((7, 0),)),
+            "s_axis_tvalid": Pin("s_axis_tvalid", "in", ()),
+            "s_axis_tready": Pin("s_axis_tready", "out", ()),
+            "m_axis_tdata": Pin("m_axis_tdata", "out", ((7, 0),)),
+            "m_axis_tvalid": Pin("m_axis_tvalid", "out", ()),
+            "m_axis_tready": Pin("m_axis_tready", "in", ()),
+            "len": Pin("len", "in", ((3, 0),)),
+        } | pins
+        with Tree(CLOCKLESS) as root:
+            try:
+                check = abc_facts.Check("g/top", root / "work")
+            except reader.Refusal as refusal:
+                return [f"Error: {refusal}"]
+            for view in ("synthesis", "simulation"):
+                inv = inventory("base", view, pins={n: None for n in ("ap_clk", "count")})
+                inv.pins = {n: p for n, p in listed.items() if p is not None}
+                inv.constants.pop("S")
+                if inv.vivado_pins is not None:
+                    inv.vivado_pins = dict(inv.pins)
+                check.inventories[view] = {"base": inv}
+            check.compare({v: list(check.facts.cases) for v in check.inventories})
+            return check.faults.report(check.facts)
+
+    def test_clean(self):
+        self.assertEqual(self.check({}), [])
+
+    def test_a_clock_pin_belongs_to_no_line(self):
+        errors = self.check({"ap_clk": abc_facts.Pin("ap_clk", "in", ())})
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("top pin ap_clk: a pin of the top in", errors[0])
+
+
 class Languages(unittest.TestCase):
     """Each kind of source is read by the tools as its read in the .abc states it:
     SystemVerilog, plain Verilog and VHDL-2019."""

@@ -51,8 +51,11 @@ which the tools elaborate the top (`case`) and the width mismatches inside it th
 intended (`mismatch`). A braced word is taken verbatim; a case's values are name and
 braced-value pairs, each a SystemVerilog literal (`literal()`, `render()`). Where the
 top's closure declares options, each case states its selection, `-options {...}` or
-inherited by `-from`. Builds do not read them; `./run_tests.sh facts <group>/<top>`
-holds them to the tools.
+inherited by `-from`. A case with `-refused <NAME>` or `-lacks {<unit> ...}` is one the
+tools must refuse, by the top's own check naming the parameter or for want of the
+units, each tool of its `-tools` in each of its views. A top without a `clock` line is
+clockless: its streams and pins name no clock, and it has no reset, bus or `-clock`.
+Builds do not read them; `./run_tests.sh facts <group>/<top>` holds them to the tools.
 
 The reader refuses a description with a `Refusal` (a missing file with `NotFound`),
 whose message names the file and line, the module or the argument at fault; the
@@ -460,8 +463,11 @@ _FACTS_DIRECTIVES = {
     "case",
     "mismatch",
 }
-#: the clock a pin is synchronous to where its line names none
+#: the clock a pin is synchronous to where its line names none, in a top with a clock
 CLOCK = "ap_clk"
+#: the tools that elaborate a case: XSim in either view, Vivado's RTL elaboration in
+#: the synthesis view
+TOOLS = ("xsim", "vivado")
 
 #: a parameter's value: an integer, a real, a string, or an array of values
 Value = int | float | str | tuple
@@ -516,7 +522,7 @@ class Reset:
     directive: ClassVar[str] = "reset"
     pin: str
     line: int
-    clock: str = CLOCK
+    clock: str | None = CLOCK
 
     @property
     def named(self) -> str:
@@ -528,14 +534,15 @@ class Reset:
 class Stream:
     """An AXI stream (`stream`): `<prefix>_tdata`, `_tvalid` and `_tready`, with the
     signals of `extra` (`tlast`, `tkeep`) in `tdata`'s direction; a receiver's
-    `tdata` is an input, a transmitter's an output."""
+    `tdata` is an input, a transmitter's an output. A clockless top's stream names no
+    `clock`: it passes through."""
 
     directive: ClassVar[str] = "stream"
     prefix: str
     role: str
     line: int
     extra: tuple[str, ...] = ()
-    clock: str = CLOCK
+    clock: str | None = CLOCK
 
     @property
     def named(self) -> str:
@@ -552,7 +559,7 @@ class AxiLite:
     prefix: str
     line: int
     absent: tuple[str, ...] = ()
-    clock: str = CLOCK
+    clock: str | None = CLOCK
 
     @property
     def named(self) -> str:
@@ -571,7 +578,7 @@ class AxiMM:
     line: int
     channels: tuple[str, ...] = ("read", "write")
     absent: tuple[str, ...] = ()
-    clock: str = CLOCK
+    clock: str | None = CLOCK
 
     @property
     def named(self) -> str:
@@ -581,14 +588,14 @@ class AxiMM:
 
 @dataclass(frozen=True)
 class Pin:
-    """A side-band pin (`pin`): its direction, the clock it is synchronous to, and the
-    value an instantiator ties an unused input to."""
+    """A side-band pin (`pin`): its direction, the clock it is synchronous to (none in a
+    clockless top), and the value an instantiator ties an unused input to."""
 
     directive: ClassVar[str] = "pin"
     name: str
     direction: str
     line: int
-    clock: str = CLOCK
+    clock: str | None = CLOCK
     tie: int | None = None
 
     @property
@@ -607,7 +614,12 @@ class Case:
     part, with the widths it expects of pins, the command that stages its files and
     the options its closure takes (`options`, in the order of the top's `options()`;
     none where the top declares none). `parameters` holds each value as read, `texts`
-    the literal as the file states it."""
+    the literal as the file states it.
+
+    A case the tools must refuse states why: `refused`, the parameter a message of the
+    top's own check names, or `lacks`, the units whose absence refuses it, each named;
+    `tools` are those that must refuse it, each in each of its views it elaborates
+    (Vivado the synthesis view alone)."""
 
     name: str
     parameters: dict[str, Value]
@@ -618,6 +630,22 @@ class Case:
     widths: dict[str, int] = field(default_factory=dict)
     generate: tuple[str, ...] = ()
     options: tuple[str, ...] = ()
+    refused: str | None = None
+    lacks: tuple[str, ...] = ()
+    tools: tuple[str, ...] = TOOLS
+
+    @property
+    def accepted(self) -> bool:
+        """Whether the tools must accept the case: it states no refusal."""
+        return self.refused is None and not self.lacks
+
+    @property
+    def elaborations(self) -> tuple[tuple[str, str], ...]:
+        """The (view, tool) of each elaboration of the case: each of its tools in each
+        of its views that tool elaborates."""
+        return tuple(
+            (v, t) for v in self.views for t in self.tools if t == "xsim" or v == "synthesis"
+        )
 
 
 @dataclass(frozen=True)
@@ -647,6 +675,16 @@ class Facts:
     def param(self, name: str) -> Param | None:
         """The parameter of that name, or None where the file states none."""
         return next((p for p in self.params if p.name == name), None)
+
+    @property
+    def accepted(self) -> tuple[Case, ...]:
+        """The cases the tools must accept, in the file's order."""
+        return tuple(c for c in self.cases if c.accepted)
+
+    @property
+    def clockless(self) -> bool:
+        """Whether the top has no clock: no line declares one."""
+        return not any(isinstance(d, Clock) for d in self.declarations)
 
     @property
     def views(self) -> tuple[str, ...]:
@@ -1051,7 +1089,9 @@ def _within(p: Param, value: Value, synthesis: bool) -> bool:
 
 
 def _declaration(cmd: str, words: list[_Word], line: int, path: Path) -> Declaration:
-    """A line declaring pins: `clock`, `reset`, `stream`, `axilite`, `aximm` or `pin`."""
+    """A line declaring pins: `clock`, `reset`, `stream`, `axilite`, `aximm` or `pin`.
+    Its clock is None where it names none: `facts()` makes it `CLOCK` in a top with a
+    clock line."""
     where = f"{path}:{line}"
     head = [w.text for w in words[:2]]
     if cmd == "clock":
@@ -1062,13 +1102,13 @@ def _declaration(cmd: str, words: list[_Word], line: int, path: Path) -> Declara
         o = _options(words, set(), {"prefix", "absent", "clock"}, where)
         prefix = o["prefix"].text if "prefix" in o else "s_axilite"
         absent = _names(o["absent"], path, "axilite -absent") if "absent" in o else ()
-        clock = o["clock"].text if "clock" in o else CLOCK
+        clock = o["clock"].text if "clock" in o else None
         return AxiLite(prefix, line, absent, clock)
     if not words or not _IDENT.fullmatch(head[0]):
         raise Refusal(f"{where}: {cmd} takes a name first")
     if cmd == "reset":
         o = _options(words[1:], set(), {"clock"}, where)
-        return Reset(head[0], line, o["clock"].text if "clock" in o else CLOCK)
+        return Reset(head[0], line, o["clock"].text if "clock" in o else None)
     if cmd == "aximm":
         o = _options(words[1:], {"read", "write"}, {"prefix", "absent", "clock"}, where)
         if "read" in o and "write" in o:
@@ -1080,7 +1120,7 @@ def _declaration(cmd: str, words: list[_Word], line: int, path: Path) -> Declara
             line,
             channels,
             _names(o["absent"], path, f"aximm {head[0]} -absent") if "absent" in o else (),
-            o["clock"].text if "clock" in o else CLOCK,
+            o["clock"].text if "clock" in o else None,
         )
     if cmd == "stream":
         if len(words) < 2 or head[1] not in ("receiver", "transmitter"):
@@ -1089,7 +1129,7 @@ def _declaration(cmd: str, words: list[_Word], line: int, path: Path) -> Declara
         extra = _names(o["with"], path, f"stream {head[0]} -with") if "with" in o else ()
         if not set(extra) <= {"tlast", "tkeep"}:
             raise Refusal(f"{where}: stream {head[0]}: -with takes tlast and tkeep")
-        return Stream(head[0], head[1], line, extra, o["clock"].text if "clock" in o else CLOCK)
+        return Stream(head[0], head[1], line, extra, o["clock"].text if "clock" in o else None)
     if len(words) < 2 or head[1] not in ("in", "out"):
         raise Refusal(f"{where}: pin takes a name, in or out, and options")
     o = _options(words[2:], set(), {"clock", "tie"}, where)
@@ -1098,7 +1138,7 @@ def _declaration(cmd: str, words: list[_Word], line: int, path: Path) -> Declara
     tie = _integer(o["tie"], where, f"pin {head[0]}: -tie") if "tie" in o else None
     if tie is not None and (head[1] != "in" or tie < 0):
         raise Refusal(f"{where}: pin {head[0]}: -tie is an input's, a value of its bits")
-    return Pin(head[0], head[1], line, o["clock"].text if "clock" in o else CLOCK, tie)
+    return Pin(head[0], head[1], line, o["clock"].text if "clock" in o else None, tie)
 
 
 def _case(
@@ -1115,7 +1155,21 @@ def _case(
     name, given, *rest = words
     at = f"case {name.text}"
     o = _options(
-        rest, set(), {"from", "omit", "views", "part", "widths", "generate", "options"}, where
+        rest,
+        set(),
+        {
+            "from",
+            "omit",
+            "views",
+            "part",
+            "widths",
+            "generate",
+            "options",
+            "refused",
+            "lacks",
+            "tools",
+        },
+        where,
     )
     base = None
     if "from" in o:
@@ -1155,7 +1209,24 @@ def _case(
     generate = tuple(w.text for w in _items(o["generate"], path)) if "generate" in o else None
     if generate == ():
         raise Refusal(f"{where}: {at}: -generate takes a command")
-    return Case(
+    refused = o["refused"].text if "refused" in o else None
+    if refused is not None and not _IDENT.fullmatch(refused):
+        raise Refusal(f"{where}: {at}: -refused takes the name of a parameter")
+    lacks = _names(o["lacks"], path, f"{at}: -lacks") if "lacks" in o else ()
+    if refused is not None and lacks:
+        raise Refusal(f"{where}: {at}: a case is refused for one reason, -refused or -lacks")
+    if "lacks" in o and (not lacks or any(not _IDENT.fullmatch(u) for u in lacks)):
+        raise Refusal(f"{where}: {at}: -lacks takes the names of units")
+    tools = _names(o["tools"], path, f"{at}: -tools") if "tools" in o else TOOLS
+    if "tools" in o and refused is None and not lacks:
+        raise Refusal(
+            f"{where}: {at}: -tools names the tools that refuse a case, with -refused or -lacks"
+        )
+    if not set(tools) <= set(TOOLS):
+        raise Refusal(f"{where}: {at}: -tools among {' '.join(TOOLS)}")
+    if (refused is not None or lacks) and widths:
+        raise Refusal(f"{where}: {at}: -widths: the tools read no pin of a case they refuse")
+    case = Case(
         name.text,
         {k: _literal(t, where, f"{at}: {k}") for k, t in texts.items()},
         line,
@@ -1165,7 +1236,13 @@ def _case(
         widths,
         generate if generate is not None else (base.generate if base else ()),
         effective,
+        refused,
+        lacks,
+        tuple(t for t in TOOLS if t in tools),
     )
+    if not case.elaborations:
+        raise Refusal(f"{where}: {at}: -tools {{vivado}} elaborates the synthesis view alone")
+    return case
 
 
 def _mismatch(words: list[_Word], line: int, path: Path) -> Mismatch:
@@ -1227,14 +1304,29 @@ def facts(module: str) -> Facts:
         if p.name in p.tied or not set(p.tied) <= names:
             raise Refusal(f"{where}: -tied names other stated parameters")
     clocks = {d.pin for d in declarations if isinstance(d, Clock)}
-    for d in declarations:
-        if not isinstance(d, Clock) and d.clock not in clocks:
-            raise Refusal(
-                f"{path}:{d.line}: {d.directive} {d.named}: its clock {d.clock}"
-                " is declared by no clock line"
-            )
+    for i, d in enumerate(declarations):
+        if isinstance(d, Clock):
+            continue
+        at = f"{path}:{d.line}: {d.directive} {d.named}"
+        if not clocks:
+            # a clockless top: its streams and pins pass through, nothing is registered
+            if isinstance(d, Reset):
+                raise Refusal(f"{at}: a reset, but no clock line declares a clock")
+            if isinstance(d, (AxiLite, AxiMM)):
+                raise Refusal(f"{at}: a registered bus, but no clock line declares a clock")
+            if d.clock is not None:
+                raise Refusal(
+                    f"{at}: registered to the clock {d.clock}, but no clock line declares a clock"
+                )
+            continue
+        if d.clock is None:
+            d = declarations[i] = replace(d, clock=CLOCK)
+        if d.clock not in clocks:
+            raise Refusal(f"{at}: its clock {d.clock} is declared by no clock line")
     if not cases:
         raise Refusal(f"{path}: no case")
+    if not any(c.accepted for c in cases.values()):
+        raise Refusal(f"{path}: no case the tools accept, only cases they refuse")
     for c in cases.values():
         where = f"{path}:{c.line}: case {c.name}"
         for key, value in c.parameters.items():
@@ -1243,11 +1335,14 @@ def facts(module: str) -> Facts:
                 raise Refusal(f"{where}: {key} is no stated parameter")
             if not _of_type(p, value):
                 raise Refusal(f"{where}: {key} {{{c.texts[key]}}} is no value of {p.type}")
-            if not _within(p, value, "synthesis" in c.views):
+            # a case the tools refuse may lie outside a domain: that may be why
+            if c.accepted and not _within(p, value, "synthesis" in c.views):
                 raise Refusal(f"{where}: {key} {{{c.texts[key]}}} lies outside its stated domain")
         for p in params:
             if not p.default and p.name not in c.parameters:
                 raise Refusal(f"{where}: omits {p.name}, which has no default")
+        if c.refused is not None and c.refused not in names:
+            raise Refusal(f"{where}: -refused {c.refused}, which is no stated parameter")
     return Facts(
         abc.stem, path, tuple(params), tuple(declarations), tuple(cases.values()), tuple(mismatches)
     )

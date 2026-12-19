@@ -270,11 +270,13 @@ parameter's `"1"` and `1` differ, and a value or extent with blanks is braced wh
 | `axilite [-prefix <prefix>] [-absent {<SIGNAL> ...}] [-clock <pin>]` | An AXI-Lite subordinate: the specification's 19 signals after `s_axilite_` (or `<prefix>_`), with their directions and fixed widths (`*VALID`, `*READY` 1, `*PROT` 3, `*RESP` 2, `WSTRB` a bit per byte of `WDATA`), less those `-absent` names |
 | `aximm <name> [-prefix <prefix>] [-read\|-write] [-absent {<SIGNAL> ...}] [-clock <pin>]` | An AXI4 manager after `m_axi_<name>_` (or `<prefix>_`): its read channels, its write channels, or both, with the signals the library's managers carry (`ID`, `ADDR`, `LEN` 8, `SIZE` 3, `BURST` 2, `LOCK` 1, `CACHE` 4, `PROT` 3, `VALID`, `READY` on `AW` and `AR`; `DATA`, `STRB`, `LAST`, `VALID`, `READY` on `W`; `ID`, `RESP` 2, `VALID`, `READY` on `B`; `ID`, `DATA`, `RESP`, `LAST`, `VALID`, `READY` on `R`), less those `-absent` names |
 | `pin <name> in\|out [-clock <pin>] [-tie {<v>}]` | A side-band pin, the clock it is synchronous to and, for an input, the value an unused one is tied to |
-| `case <name> {<NAME> {<v>} ...} [<options>]` | Values at which the tools elaborate the top, every parameter without a default among them. `-from <case>` starts from an earlier case's values, views, part, `-generate` and options; `-omit {<NAME> ...}` drops values. `-views {synthesis simulation}` (both by default), `-part <part>` (the library's default part otherwise), `-widths {<pin> {<bits>} ...}`, pin widths the case expects, `-generate {<command>}`, below, and `-options {<name> ...}`, the options of the top's closure the case takes (`{}`: none), which a top whose closure declares options requires of each case, given or inherited by `-from` |
+| `case <name> {<NAME> {<v>} ...} [<options>]` | Values at which the tools elaborate the top, every parameter without a default among them. `-from <case>` starts from an earlier case's values, views, part, `-generate` and options; `-omit {<NAME> ...}` drops values. `-views {synthesis simulation}` (both by default), `-part <part>` (the library's default part otherwise), `-widths {<pin> {<bits>} ...}`, pin widths the case expects, `-generate {<command>}`, below, and `-options {<name> ...}`, the options of the top's closure the case takes (`{}`: none), which a top whose closure declares options requires of each case, given or inherited by `-from`. A case the tools must refuse states why: `-refused <NAME>`, by the top's own check in messages naming the parameter, or `-lacks {<unit> ...}`, for want of those units, each named; `-tools {xsim vivado}` (both by default) the tools that must refuse it, each in each of the case's views it elaborates (Vivado the synthesis view alone). `-from` does not carry a refusal |
 | `mismatch <module> <port> {<file>:<line> ...} <reason>` | A connection inside the top to `<module>`'s `<port>` whose ends differ in width, at those sites, intended for the reason given |
 
 Every pin of the top belongs to one line. A `-clock` (`ap_clk` where a line names none) names a
-pin a `clock` line declares.
+pin a `clock` line declares. A top without a `clock` line is clockless, as a combinational one
+is: its `stream` and `pin` lines name no clock, and it has no `reset`, `axilite` or `aximm` line
+and no `-clock`.
 
 A case's `-generate {<command>}` runs before its elaborations as an `.abc`'s `generate` runs:
 `@python@` stands for the caller's Python, `@src@` for the top's directory, `@gen@` for the
@@ -283,10 +285,13 @@ case's own directory, where the command runs, and `ABC_GENERICS` holds the case'
 data a value names under `@gen@` (a file the top refuses to miss).
 
 `abc_reader.facts("<group>/<top>")` returns them. The reader refuses a build directive in a
-facts file, a facts directive in an `.abc`, a facts file that contradicts itself (a case outside
-a stated domain, or without a parameter that has no default, a `-clock` no `clock` line
-declares), and malformed text (braces that do not balance, a value without its braces, an option
-without its `-`), each naming the file and line.
+facts file, a facts directive in an `.abc`, a facts file that contradicts itself (a case the
+tools accept outside a stated domain, a case without a parameter that has no default, a
+`-clock` no `clock` line declares, a reset or a bus in a clockless top; a case refused both by
+`-refused` and `-lacks`, by a parameter not stated, with `-widths`, or with `-tools` but no
+refusal or only Vivado in the simulation view; a file of refused cases only), and malformed
+text (braces that do not balance, a value without its braces, an option without its `-`), each
+naming the file and line.
 
 `./run_tests.sh facts <group>/<top>` (every top with a facts file, without a target) holds the
 file to the tools, both ways: the runner runs `rtl/abc_facts.py` in `build/rtl/`, and each tool
@@ -325,7 +330,15 @@ the top: each fails the check, naming the probe and the tool's line. The checks:
   names a file;
 - a width mismatch (`Synth 8-689`) at a case's binding to the top fails, one inside it unless a
   `mismatch` names its module, port and site, and each `mismatch` is shown by some case; any other
-  critical warning or error in a case's design fails.
+  critical warning or error in a case's design fails;
+- each case the tools must refuse is elaborated by each of its tools in each of its views, from
+  the sources its selection takes (XSim's work library of the selection holds only the units
+  they declare) with its generated files, and simulated a step by XSim, and is refused for its
+  reason and no other: by the top's own check, each of whose messages names the `-refused`
+  parameter, no unit missing; or for want of exactly the `-lacks` units, no check of the top
+  refusing it. A unit a case lacks is declared by the closure's sources under every option and
+  by none its selection takes. A withheld option is stated so: the binding of a case that takes
+  the option, `-options` without it, `-lacks` its unit.
 
 The check prints one `Error:` line per contradicted fact, an `abc: facts` line for each reading
 and probe with its outcome, and last a line naming the part, the pins and parameters compared,

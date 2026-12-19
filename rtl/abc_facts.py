@@ -32,6 +32,14 @@ tool runs in a process of its own:
   synthesis lacks only simulation-only units): a unit missing otherwise, or an
   analysis that failed, is incomplete evidence, and any other refusal is no check of
   the top; each is a fault.
+- Each case the facts state the tools refuse (`-refused`, `-lacks`) is elaborated by
+  each of its tools in each of its views, from the sources its selection takes, with
+  its generated files, and simulated a step by XSim: it must be refused for its stated
+  reason and no other, by the top's own check in messages each naming the parameter,
+  or for want of exactly the units named, no check of the top refusing it. XSim
+  elaborates it in its selection's analysis, a work library holding only the units its
+  sources declare. A unit it lacks must be declared by the closure's sources under
+  every option and by none its selection takes.
 
 Each transcript is kept under `<work>/logs`, so that a refusal a probe expects never
 reaches the runner's count. The check prints one `Error:` line per fact the tools
@@ -1313,7 +1321,7 @@ class Check:
         groups: dict[str, list[reader.Case]] = {}
         for view in facts.views:
             groups[view] = [
-                c for c in facts.cases if view in c.views and not self.prepared[c.name].failure
+                c for c in facts.accepted if view in c.views and not self.prepared[c.name].failure
             ]
         for view, cases in groups.items():
             for c in cases:
@@ -1341,6 +1349,7 @@ class Check:
         self.compare(groups)
         self.vivado_probes(groups)
         self.xsim_probes(groups)
+        self.refusals()
         self.check_types()
         self.check_messages(groups)
 
@@ -1888,7 +1897,7 @@ class Check:
                 )
         # with a default no case leaves to it, omitting it (and what it shapes) is accepted
         for p in facts.params:
-            if not p.default or any(p.name not in c.parameters for c in facts.cases):
+            if not p.default or any(p.name not in c.parameters for c in facts.accepted):
                 continue
             left = shaped_by(facts, p.name)
             self.probes += 1
@@ -1906,7 +1915,7 @@ class Check:
         # given by no case: bound at the value the base case reads, accepted by name
         inv = self.inventories[key][case.name]
         for p in facts.params:
-            if any(p.name in c.parameters for c in facts.cases):
+            if any(p.name in c.parameters for c in facts.accepted):
                 continue
             c = inv.constants.get(p.name)
             if c is None or c.value is None:
@@ -1956,6 +1965,155 @@ class Check:
             )
             what = f"{p.name}={reader.render(p.alone)} alone, tied to {' '.join(p.tied)}"
             self.judge(p.name, what, f"(XSim, {s.name})", how, text)
+
+    # -- the cases the tools refuse
+
+    def refusals(self) -> None:
+        """Each case the facts state the tools refuse, elaborated by each of its tools in
+        each of its views from its selection's sources with its generated files, XSim's
+        simulated a step: it must be refused for the stated reason and no other."""
+        for case in self.facts.cases:
+            if case.accepted or self.prepared[case.name].failure:
+                continue
+            if case.lacks:
+                self.lacking_units(case)
+            texts = self.prepared[case.name].texts
+            for view, tool in case.elaborations:
+                self.probes += 1
+                label = f"refused_{case.name}"
+                if tool == "xsim":
+                    analysis = self.analysis(view, case)
+                    how, text = analysis.simulate(label, texts)
+                    if how == "analysis":
+                        self.judge_refusal(case, view, "XSim", "analysis", [], first_lines(text))
+                        continue
+                    lines = [x.strip() for x in text.splitlines()]
+                    accepted = how == "accepted"
+                else:
+                    d, _ = vivado_design(
+                        self.tools,
+                        self.work / "vivado" / f"{label}_{self.probes}",
+                        label,
+                        self.synthesis_sources(case),
+                        self.facts.top,
+                        "refused",
+                        texts,
+                        self.part(case),
+                        False,
+                    )
+                    if not d.accepted and not d.refused:
+                        self.judge_refusal(
+                            case, view, "Vivado", "incomplete", [], first_lines("\n".join(d.lines))
+                        )
+                        continue
+                    lines = [x.strip() for x in d.lines if SEVERE.match(x)]
+                    accepted = d.accepted
+                self.judge_refusal(
+                    case, view, "XSim" if tool == "xsim" else "Vivado", accepted, lines
+                )
+
+    def lacking_units(self, case: "reader.Case") -> None:
+        """A unit a case lacks is one of an option: the closure's sources under every
+        option declare it, and none its selection takes does."""
+        for view in case.views:
+            mine = {
+                u
+                for s in reader.sources(self.module, view, case.options)
+                if s.kind != "xdc"
+                for u in declared_units(s.path)
+            }
+            every = {
+                u
+                for s in reader.sources(self.module, view)
+                if s.kind != "xdc"
+                for u in declared_units(s.path)
+            }
+            for unit in case.lacks:
+                if unit.lower() in mine:
+                    self.faults.add(
+                        ("case", case.name),
+                        f"lacks {unit}, which a source its selection takes declares in {view}",
+                        case.line,
+                    )
+                elif unit.lower() not in every:
+                    self.faults.add(
+                        ("case", case.name),
+                        f"lacks {unit}, which no source of the closure declares in {view},"
+                        " whatever the options",
+                        case.line,
+                    )
+
+    def judge_refusal(
+        self,
+        case: "reader.Case",
+        view: str,
+        tool: str,
+        how: "bool | str",
+        lines: Sequence[str],
+        detail: str = "",
+    ) -> None:
+        """The outcome of a case the tools must refuse, by one tool in one view: noted,
+        and a fault unless the tool refused it for the stated reason and no other. `how`
+        is whether the tool accepted it, or `analysis` or `incomplete` where it did not
+        reach the elaboration; `lines` are the tool's error lines."""
+        at = f"in {view} ({tool})"
+        own = [x for x in lines if any(f"[{m}]" in x for m in OWN_CHECK)] + [
+            x for x in lines if re.match(r"(Error|Fatal|Failure):", x)
+        ]
+        missing = {u.lower() for u in unresolved_units("\n".join(lines))}
+        if case.refused is not None:
+            stated = f"refused by the top's own check naming {case.refused}"
+            naming = re.compile(rf"\b{re.escape(case.refused)}\b")
+            other = [x for x in own if not naming.search(x)]
+            shown = bool(own) and not other and not missing
+            why = (
+                f"no check of the top refuses it: {first_lines(chr(10).join(lines))}"
+                if not own
+                else f"a check's message does not name {case.refused}: {other[0]}"
+                if other
+                else f"it lacks the units {' '.join(sorted(missing))}"
+            )
+            shows = own[0] if own else ""
+        else:
+            stated = f"refused for want of {' '.join(case.lacks)}"
+            wanted = {u.lower() for u in case.lacks}
+            shown = missing == wanted and not own
+            why = (
+                f"the top's own check refuses it: {own[0]}"
+                if own
+                else f"it lacks {' '.join(sorted(missing)) or 'no unit'}"
+                f": {first_lines(chr(10).join(lines))}"
+            )
+            shows = next((x for x in lines if any(f"[{m}]" in x for m in UNRESOLVED)), "")
+        if how in ("analysis", "incomplete"):
+            outcome = {
+                "analysis": "INCOMPLETE EVIDENCE, the analysis failed",
+                "incomplete": "NOT COMPLETED",
+            }[how]
+            self.note(f"refused case {case.name} {at}: {outcome}: {detail}")
+            self.faults.add(
+                ("case", case.name),
+                f"stated {stated} {at}, but the tool did not reach the elaboration: {detail}",
+                case.line,
+            )
+            return
+        if how is True:
+            self.note(f"refused case {case.name} {at}: ACCEPTED")
+            self.faults.add(
+                ("case", case.name),
+                f"stated {stated} {at}, but the tool accepts it",
+                case.line,
+            )
+            return
+        if shown:
+            self.note(f"refused case {case.name} {at}: {stated}: {shows}")
+            return
+        self.note(f"refused case {case.name} {at}: REFUSED, but not as stated: {why}")
+        self.faults.add(
+            ("case", case.name),
+            f"stated {stated} {at}, but {why}",
+            case.line,
+        )
 
     # -- Vivado's messages in the cases' designs
 

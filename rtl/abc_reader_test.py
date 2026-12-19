@@ -739,6 +739,13 @@ class Facts(unittest.TestCase):
         with Tree({**self.TOP, "g/top.facts": text}):
             return abc_reader.facts("g/top")
 
+    def assertReads(self, text: str) -> "abc_reader.Facts":
+        """The facts of `text`, which the reader must not refuse."""
+        try:
+            return self.read(text)
+        except abc_reader.Refusal as refusal:
+            self.fail(f"the reader refuses them: {refusal}")
+
     def assertRefused(self, text: str, message: str) -> None:
         """Reading a facts file of `text` raises a ValueError whose message starts with
         `message`, `{path}` replaced by the file's path."""
@@ -1021,7 +1028,10 @@ class Facts(unittest.TestCase):
             ("clock\n", "{path}:1: clock takes a pin"),
             ("clock ap_clk -clock ap_clk\n", "{path}:1: clock takes a pin"),
             ("clock ap_clk\nclock ap_clk\n", "{path}:2: clock ap_clk declared twice"),
-            ("reset ap_rst_n\n" + case, "{path}:1: reset ap_rst_n: its clock ap_clk is declared"),
+            (
+                "clock clk\nreset ap_rst_n\n" + case,
+                "{path}:2: reset ap_rst_n: its clock ap_clk is declared by no clock line",
+            ),
             (
                 "clock ap_clk\nstream s_x receiver -clock no_such_clk\n",
                 "{path}:2: stream s_x: its clock no_such_clk is declared by no clock line",
@@ -1124,6 +1134,134 @@ class FactsOptions(unittest.TestCase):
             self.HEAD + "case\tbase\t{W {1}}\t-options {x x}\n",
             "{path}:2: case base: -options: a name given twice",
         )
+
+
+class FactsRefused(unittest.TestCase):
+    """A case the tools must refuse: by the top's own check, in a message naming a
+    parameter, or for want of units, each named; by each of its tools in each of its
+    views that tool elaborates."""
+
+    TOP = Facts.TOP
+    read = Facts.read
+    assertReads = Facts.assertReads
+    assertRefused = Facts.assertRefused
+    HEAD = "param\tW\t{int unsigned}\t-min 1\nparam\tV\tbit\t-default\ncase\tbase\t{W {8}}\n"
+
+    def test_statements(self):
+        f = self.assertReads(
+            self.HEAD + "case\tzero\t{W {0}}\t-from base\t-refused W\n"
+            "case\tsim\t{V {1}}\t-from base\t-refused V\t-views {simulation}\n"
+            "case\tunit\t{}\t-from base\t-lacks {leaf other}\t-tools {vivado}\n"
+            "case\tafter\t{W {4}}\t-from zero\n"
+        )
+        base, zero, sim, unit, after = f.cases
+        self.assertEqual(
+            [(c.refused, c.lacks, c.tools, c.accepted) for c in f.cases],
+            [
+                (None, (), ("xsim", "vivado"), True),
+                ("W", (), ("xsim", "vivado"), False),
+                ("V", (), ("xsim", "vivado"), False),
+                (None, ("leaf", "other"), ("vivado",), False),
+                (None, (), ("xsim", "vivado"), True),
+            ],
+        )
+        # W 0 lies below -min 1: a case the tools refuse may lie outside a domain
+        self.assertEqual(zero.parameters, {"W": 0})
+        self.assertEqual(
+            [c.elaborations for c in f.cases],
+            [
+                (("synthesis", "xsim"), ("synthesis", "vivado"), ("simulation", "xsim")),
+                (("synthesis", "xsim"), ("synthesis", "vivado"), ("simulation", "xsim")),
+                (("simulation", "xsim"),),
+                (("synthesis", "vivado"),),
+                (("synthesis", "xsim"), ("synthesis", "vivado"), ("simulation", "xsim")),
+            ],
+        )
+        self.assertEqual(f.accepted, (base, after))
+
+    def test_refusals(self):
+        for text, message in [
+            (
+                "case\tr\t{}\t-from base\t-refused W\t-lacks {leaf}\n",
+                "{path}:4: case r: a case is refused for one reason, -refused or -lacks",
+            ),
+            ("case\tr\t{}\t-from base\t-refused {W V}\n", "{path}:4: case r: -refused takes"),
+            ("case\tr\t{}\t-from base\t-refused X\n", "{path}:4: case r: -refused X, which is"),
+            ("case\tr\t{}\t-from base\t-lacks {}\n", "{path}:4: case r: -lacks takes"),
+            (
+                "case\tr\t{}\t-from base\t-tools {xsim}\n",
+                "{path}:4: case r: -tools names the tools that refuse a case",
+            ),
+            (
+                "case\tr\t{}\t-from base\t-refused W\t-tools {modelsim}\n",
+                "{path}:4: case r: -tools among xsim vivado",
+            ),
+            (
+                "case\tr\t{}\t-from base\t-refused W\t-tools {vivado}\t-views {simulation}\n",
+                "{path}:4: case r: -tools {vivado} elaborates the synthesis view alone",
+            ),
+            (
+                "case\tr\t{}\t-from base\t-refused W\t-widths {count {4}}\n",
+                "{path}:4: case r: -widths: the tools read no pin of a case they refuse",
+            ),
+            ("case\tr\t{V {1}}\t-refused W\n", "{path}:4: case r: omits W, which has no default"),
+        ]:
+            with self.subTest(text=text):
+                self.assertRefused(self.HEAD + text, message)
+        self.assertRefused(
+            "param\tW\t{int unsigned}\ncase\tr\t{W {0}}\t-refused W\n",
+            "{path}: no case the tools accept, only cases they refuse",
+        )
+
+
+class FactsClockless(unittest.TestCase):
+    """A top without a clock line is clockless: its streams and pins name no clock,
+    and it declares no reset, no bus and no -clock."""
+
+    TOP = Facts.TOP
+    read = Facts.read
+    assertReads = Facts.assertReads
+    assertRefused = Facts.assertRefused
+    CASE = "param\tW\t{int unsigned}\ncase\tbase\t{W {8}}\n"
+
+    def test_streams_and_pins(self):
+        f = self.assertReads(
+            self.CASE + "stream\ts_axis\treceiver\nstream\tm_axis\ttransmitter\n"
+            "pin\tival\tin\t-tie {0}\npin\tfval\tout\n"
+        )
+        r = abc_reader
+        self.assertEqual(
+            f.declarations,
+            (
+                r.Stream("s_axis", "receiver", 3, (), None),
+                r.Stream("m_axis", "transmitter", 4, (), None),
+                r.Pin("ival", "in", 5, None, 0),
+                r.Pin("fval", "out", 6, None),
+            ),
+        )
+        self.assertTrue(f.clockless)
+        self.assertFalse(self.read(self.CASE + "clock\tap_clk\n").clockless)
+
+    def test_a_clocked_top_defaults_its_lines_to_ap_clk(self):
+        f = self.read(self.CASE + "stream\ts_axis\treceiver\nclock\tap_clk\n")
+        self.assertEqual(f.declarations[0].clock, "ap_clk")
+
+    def test_registered_lines_refused(self):
+        for text, message in [
+            ("reset\tap_rst_n\n", "{path}:3: reset ap_rst_n: a reset, but no clock line"),
+            ("axilite\n", "{path}:3: axilite s_axilite: a registered bus, but no clock line"),
+            ("aximm\tddr\t-read\n", "{path}:3: aximm ddr: a registered bus, but no clock"),
+            (
+                "stream\ts_axis\treceiver\t-clock ap_clk\n",
+                "{path}:3: stream s_axis: registered to the clock ap_clk, but no clock line",
+            ),
+            (
+                "pin\tgo\tin\t-clock clk\n",
+                "{path}:3: pin go: registered to the clock clk, but no clock line",
+            ),
+        ]:
+            with self.subTest(text=text):
+                self.assertRefused(self.CASE + text, message)
 
 
 class FactsWithoutOptions(unittest.TestCase):
