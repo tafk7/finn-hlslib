@@ -56,6 +56,13 @@ module requantf_axi_decoupled #(
 			$error("%m: Parallelism PE=%0d does not divide channel count C=%0d.", PE, C);
 			$finish;
 		end
+`ifdef SYNTHESIS
+		// Vivado's synthesis defines SYNTHESIS: the behavioral models are for simulation only
+		if(FORCE_BEHAVIORAL) begin
+			$error("%m: FORCE_BEHAVIORAL=1 selects behavioral models, which synthesis cannot build.");
+			$finish;
+		end
+`endif
 	end
 
 	//-----------------------------------------------------------------------
