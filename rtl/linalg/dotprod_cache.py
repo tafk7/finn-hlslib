@@ -20,12 +20,19 @@ facts reader decodes a literal (``abc_reader.literal``: ``4``, ``32'h4`` and
   compress_dotp in dotp_axi (dense or per channel).
 
 A cache whose generic is missing or empty is not written.
+
+A binding whose fabric key compress_dotp does not take (an XNOR popcount of
+operands wider than 1 bit), or whose fabric schedule is deeper than its
+FABRIC_DEPTH (1 where the binding omits it, as in dotp_axi), which sizes
+dotp_axi's output queue, is refused before anything is written: the line
+``ABC_GENERATE_REFUSED: <why>`` says why, and the exit status is 1.
 """
 
 import os
 import re
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 RTL = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RTL / "arith"))
@@ -68,6 +75,12 @@ def generics(text: str) -> dict[str, str]:
         out[name.group(1)] = text[start:i]
 
 
+def refuse(why: str) -> NoReturn:
+    """Refuse the binding before anything is written, as a case's -generate does."""
+    print(f"ABC_GENERATE_REFUSED: {why}")
+    sys.exit(1)
+
+
 def main() -> None:
     g = generics(os.environ.get("ABC_GENERICS", ""))
 
@@ -91,6 +104,41 @@ def main() -> None:
     families = list(compressor_sched.FAMILIES)
     written: list[Path] = []
 
+    fabric: tuple[compressor_dotp.DotpKey, compressor_dotp.DotpSchedule] | None = None
+    fabric_cache = path("FABRIC_CACHE")
+    if num("FABRIC", 0) and fabric_cache:
+        bipolar = bool(num("FABRIC_BIPOLAR", 0))
+        signed_acts = bool(num("SIGNED_ACTIVATIONS", 0))
+        ww, aw = num("WEIGHT_WIDTH", 0), num("ACTIVATION_WIDTH", 0)
+        dense = not num("DEPTHWISE", 0)
+        try:
+            key = compressor_dotp.DotpKey(
+                families[num("FABRIC_FAMILY", 1)],
+                dsp_simd,
+                ww if dense else aw,
+                aw if dense else ww,
+                not bipolar if dense else signed_acts,
+                signed_acts if dense else not bipolar,
+                num("ACCU_WIDTH", 0),
+                num("FABRIC_COMB_DEPTH", 0),
+                num("FABRIC_ACC_KIND", 0),
+                bool(num("FABRIC_BOOTH", 0)),
+                True,
+                num("FABRIC_PRELOAD", 0),
+                bipolar,
+            )
+        except ValueError as e:
+            # a key compress_dotp does not take (an XNOR popcount of wider operands)
+            refuse(f"dotprod_cache: {e}")
+        schedule = compressor_dotp.schedule_for(key)
+        depth = num("FABRIC_DEPTH", 1)
+        if schedule.pipeline_stages > depth:
+            refuse(
+                "dotprod_cache: the fabric schedule has"
+                f" {schedule.pipeline_stages} pipeline stages, deeper than FABRIC_DEPTH {depth}"
+            )
+        fabric = (key, schedule)
+
     cache = path("CACHE")
     if num("COMPRESSOR", 0) and cache:
         family = families[1 if version == 3 else 2 if version == 2 else 0]
@@ -101,30 +149,8 @@ def main() -> None:
         schedules.append(compressor_sched.schedule_add(family, dsp_simd, 2, True))
         written += compressor_sched.write_cache(cache, schedules)
 
-    fabric_cache = path("FABRIC_CACHE")
-    if num("FABRIC", 0) and fabric_cache:
-        bipolar = bool(num("FABRIC_BIPOLAR", 0))
-        signed_acts = bool(num("SIGNED_ACTIVATIONS", 0))
-        ww, aw = num("WEIGHT_WIDTH", 0), num("ACTIVATION_WIDTH", 0)
-        dense = not num("DEPTHWISE", 0)
-        key = compressor_dotp.DotpKey(
-            families[num("FABRIC_FAMILY", 1)],
-            dsp_simd,
-            ww if dense else aw,
-            aw if dense else ww,
-            not bipolar if dense else signed_acts,
-            signed_acts if dense else not bipolar,
-            num("ACCU_WIDTH", 0),
-            num("FABRIC_COMB_DEPTH", 0),
-            num("FABRIC_ACC_KIND", 0),
-            bool(num("FABRIC_BOOTH", 0)),
-            True,
-            num("FABRIC_PRELOAD", 0),
-            bipolar,
-        )
-        written += compressor_dotp.write_dotp_cache(
-            fabric_cache, [(key, compressor_dotp.schedule_for(key))]
-        )
+    if fabric is not None:
+        written += compressor_dotp.write_dotp_cache(fabric_cache, [fabric])
 
     print("dotprod_cache: wrote " + (" ".join(str(f) for f in written) or "nothing"))
 

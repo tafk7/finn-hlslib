@@ -14,6 +14,9 @@
 - The fabric cache holds the one key dotp_axi gives compress_dotp, dense or per
   channel.
 - Without its option or with an empty name, a cache is not written.
+- A fabric key compress_dotp does not take (an XNOR popcount of operands wider
+  than 1 bit), or a fabric schedule deeper than the binding's FABRIC_DEPTH (1
+  where omitted), is refused before anything is written, the refusal saying why.
 """
 
 import contextlib
@@ -97,7 +100,8 @@ class Caches(unittest.TestCase):
             ),
         ]:
             with self.subTest(binding=binding):
-                gen, _ = self.written(binding)
+                depth = cd.schedule_for(key).pipeline_stages
+                gen, _ = self.written(f"{binding} FABRIC_DEPTH={depth}")
                 self.assertEqual(set(cd.read_dotp_cache(gen / "d.idx")), {key})
 
     def test_none(self):
@@ -133,6 +137,84 @@ class Caches(unittest.TestCase):
             staged.append({p.name: p.read_bytes() for p in sorted(gen.iterdir())})
         self.assertTrue(staged[0])
         self.assertEqual(staged[1], staged[0])
+
+    def test_a_schedule_deeper_than_its_depth(self):
+        # run as a case's -generate runs it: the binding's FABRIC_DEPTH (dotp_axi's
+        # default 1 where omitted) against the schedule's pipeline stages
+        dense = (
+            "VERSION=2 SIMD=4 WEIGHT_WIDTH=3 ACTIVATION_WIDTH=2 ACCU_WIDTH=8 SIGNED_ACTIVATIONS=0"
+            " FABRIC=1 FABRIC_FAMILY=2 FABRIC_COMB_DEPTH=1 FABRIC_PRELOAD=176"
+            ' FABRIC_CACHE="@gen@/d.idx" COMPRESSOR=1 CACHE="@gen@/a.idx"'
+        )
+        key = cd.DotpKey("ultrascale", 4, 3, 2, True, False, 8, 1, 0, False, True, 176)
+        stages = cd.schedule_for(key).pipeline_stages
+        self.assertGreater(stages, 1)
+        for depth, refused in [
+            (stages, False),
+            (stages + 1, False),
+            (stages - 1, True),
+            (None, True),
+        ]:
+            with self.subTest(depth=depth):
+                temporary = tempfile.TemporaryDirectory()
+                self.addCleanup(temporary.cleanup)
+                gen = Path(temporary.name)
+                binding = dense if depth is None else f"{dense} FABRIC_DEPTH={depth}"
+                env = {**os.environ, "ABC_GENERICS": binding.replace("@gen@", str(gen))}
+                done = subprocess.run(
+                    [sys.executable, str(SRC / "dotprod_cache.py")],
+                    cwd=gen,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                written = sorted(p.name for p in gen.iterdir())
+                if not refused:
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertIn("d.idx", written)
+                    continue
+                self.assertEqual(done.returncode, 1, done.stdout)
+                self.assertEqual(written, [])
+                self.assertIn(
+                    f"ABC_GENERATE_REFUSED: dotprod_cache: the fabric schedule has {stages}"
+                    f" pipeline stages, deeper than FABRIC_DEPTH {depth or 1}",
+                    done.stdout,
+                )
+
+    def test_a_bipolar_key_of_wider_operands(self):
+        # an XNOR popcount takes 1-bit operands: a bipolar binding of wider ones is
+        # refused before anything is written, where a key of 1-bit ones is written
+        for widths, refused in [((1, 1), False), ((3, 3), True), ((1, 3), True), ((3, 1), True)]:
+            with self.subTest(widths=widths):
+                temporary = tempfile.TemporaryDirectory()
+                self.addCleanup(temporary.cleanup)
+                gen = Path(temporary.name)
+                binding = (
+                    f"VERSION=2 SIMD=4 WEIGHT_WIDTH={widths[0]} ACTIVATION_WIDTH={widths[1]}"
+                    " ACCU_WIDTH=8 FABRIC=1 FABRIC_FAMILY=2 FABRIC_COMB_DEPTH=1 FABRIC_BIPOLAR=1"
+                    f' FABRIC_DEPTH=8 FABRIC_CACHE="{gen}/d.idx"'
+                )
+                done = subprocess.run(
+                    [sys.executable, str(SRC / "dotprod_cache.py")],
+                    cwd=gen,
+                    env={**os.environ, "ABC_GENERICS": binding},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                written = sorted(p.name for p in gen.iterdir())
+                if not refused:
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertIn("d.idx", written)
+                    continue
+                self.assertEqual(done.returncode, 1, done.stderr)
+                self.assertEqual(written, [])
+                self.assertIn(
+                    "ABC_GENERATE_REFUSED: dotprod_cache: DotpKey: an XNOR popcount takes 1-bit"
+                    " operands",
+                    done.stdout,
+                )
 
     def test_a_cache_that_is_no_string(self):
         with self.assertRaises(ValueError):
