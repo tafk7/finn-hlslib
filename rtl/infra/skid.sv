@@ -31,7 +31,7 @@ module skid #(
 	localparam int unsigned  CAP = 2*FEED_STAGES + 2;
 	initial begin // Check Capacity limit of SRL16
 		if(CAP > 16) begin
-			$error("%m: Requested number of %0d FEED_STAGES exceeds SRL capacity.");
+			$error("%m: Requested number of %0d FEED_STAGES exceeds SRL capacity.", FEED_STAGES);
 			$finish;
 		end
 	end
