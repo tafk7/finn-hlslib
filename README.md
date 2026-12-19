@@ -343,13 +343,16 @@ alone) has one status:
 - **not claimed**: a side the file does not state; **type limit**: a set that covers its type,
   with no value outside it.
 
-A run passes when no side is contradicted or incomplete; a side unverified on one release is not
-witnessed over several. So `-min 2 -max 4` witnessed means 2 and 4 were accepted and 1 and 5
-refused, each beside an accepted control: nothing about 3. A witnessed refusal shows the tuple
-was refused at its point, not which check refused it: the report says "refused at", and a file
-that needs the check named states `-mentions`. A bound's endpoint is always elaborated; where its
-outsider lies beyond the type (`-min 0` on an unsigned parameter), the side says nothing lies
-there.
+A run passes when no side is contradicted, the facts file is read and the check completes; a side
+unverified on one release is not witnessed over several. An incomplete side does not fail the run:
+the run could not decide it, which is no evidence against the file. It is counted and listed, and
+an instantiator reads it as not stated, relying on nothing the run left undecided; `--strict` makes
+it fail the run too, for a file that is to have none. So `-min 2 -max 4` witnessed means 2 and 4
+were accepted and 1 and 5 refused, each beside an accepted control: nothing about 3. A witnessed
+refusal shows the tuple was refused at its point, not which check refused it: the report says
+"refused at", and a file that needs the check named states `-mentions`. A bound's endpoint is
+always elaborated; where its outsider lies beyond the type (`-min 0` on an unsigned parameter), the
+side says nothing lies there.
 
 **Outcomes.** Each elaboration is typed from the tools' texts: *accepted* (it completed with no
 error, no critical warning no fact accounts for, and read back the values it was bound to),
@@ -432,24 +435,28 @@ element (`RTL_REGISTER`,
 `RTL_MEMORY`, a register primitive, a sequential cell) and no combinational loop through the
 leaves' nets; a black box or an unclassified cell leaves it incomplete.
 
-**Records.** The check prints one `Error:` line per side contradicted or incomplete, an `abc:
-facts` line per elaboration and per side, and last a line counting the sides by status. It keeps
-them in `facts.log`, every reading in `readings.json`, every statement's sides with their
-witnesses, each witness's point (tool, release, view, part, options, binding, generated
-products), outcome and control (a side the readings decide, a case's readings, a declaration, a pin
-shape, names the readings it stands on), in `statements.json`, and the unique elaborations with their tool
-invocations and the sides that read each in `manifest.json`, with every tool's transcript in
-`logs/`, under `build/rtl/<group>/<top>.facts/`. `statements.json` names the top, the digests of
-the facts file and of the checker, the run (`ABC_FACTS_RUN` where set) and its release, and keeps
-each elaboration's evidence record. `abc_facts.py merge <out.json> <statements.json> ...` joins
-runs of one top, facts file and checker, each a distinct run of its own release, each side taking
-the worst of its statuses (contradicted, then incomplete, then unverified, then the rest), so one
-release's pass never cancels the other's refusal; it refuses records it cannot join, and always
-writes its output. The check exits 1 where a side is contradicted or incomplete, the facts file is
-refused or a tool cannot start (saying why), and 2 on a usage error; `merge` exits 1 where a side
-fails or the records cannot be joined. `./run_tests.sh facts` takes the check's exit status as the
-test's. `python3 rtl/abc_facts_test.py` tests the check on tools that answer from a
-model (`rtl/abc_facts_fake.py`), one test for each case a side's status must take.
+**Records.** The check prints one `Error:` line per side contradicted, one `Incomplete:` line per
+side incomplete (an `Error:` line under `--strict`), an `abc: facts` line per elaboration and per
+side, and last a line counting the sides by status. It keeps them in `facts.log`, every reading in
+`readings.json`, every statement's sides with their witnesses, each witness's point (tool, release,
+view, part, options, binding, generated products), outcome and control (a side the readings decide,
+a case's readings, a declaration, a pin shape, names the readings it stands on), in
+`statements.json`, and the unique elaborations with their tool invocations and the sides that read
+each in `manifest.json`, with every tool's transcript in `logs/`, under
+`build/rtl/<group>/<top>.facts/`. `statements.json` names the top, the digests of the facts file and
+of the checker, the run (`ABC_FACTS_RUN` where set) and its release, and keeps each elaboration's
+evidence record. `abc_facts.py merge <out.json> <statements.json> ...` joins runs of one top, facts
+file and checker, each a distinct run of its own release, each side taking the worst of its statuses
+(contradicted, then incomplete, then unverified, then the rest), so one release's pass never cancels
+the other's refusal; it refuses records it cannot join, and always writes its output. The check
+exits 1 where a side is contradicted, the facts file is refused or the check does not complete (a
+tool cannot start, saying why), and 2 on a usage error; `merge` exits 1 where a merged side is
+contradicted or the records cannot be joined. An incomplete side makes either exit 1 only under
+`abc_facts.py check --strict` or `merge --strict`; each record keeps the rule it was judged under
+(`strict`) and its verdict (`passed`). `./run_tests.sh facts` takes the check's exit status, without
+`--strict`, as the test's, its `Incomplete:` lines in its output. `python3 rtl/abc_facts_test.py`
+tests the check on tools that answer from a model (`rtl/abc_facts_fake.py`), one test for each case
+a side's status must take.
 
 The regression of `clk2x_domain`'s procedures runs as a standalone Vivado block-design test.
 From the repository root, with Vivado on `PATH`:

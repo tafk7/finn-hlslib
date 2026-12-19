@@ -23,9 +23,12 @@ part is incomplete with the part named. A side the file does not state is not cl
 a bound's endpoint is always elaborated, and an outsider its type cannot hold is a type
 limit. Stated wiring the tools do not check (which pins form a stream, the clock a pin
 is synchronous to, the ties of an unused one) is unverified. A run passes when no side
-is contradicted or incomplete: no witness contradicts the file, not that every value
-in a stated interval is admissible. A witnessed refusal shows the tuple was refused
-at its point, not which check refused it.
+is contradicted, the facts file is read and the check completes: no witness
+contradicts the file, not that every value in a stated interval is admissible. An
+incomplete side does not fail it: the run could not decide the side, which is no
+evidence against the file; it is counted and listed, and an instantiator reads it as
+not stated. Under --strict an incomplete side fails the run too. A witnessed refusal
+shows the tuple was refused at its point, not which check refused it.
 
 Each elaboration has a typed outcome: accepted (the tool completed it with no error,
 no unaccounted critical warning, and read back the binding's values), refused (every
@@ -44,19 +47,20 @@ elaboration reads a reference design with no parameters, then each point in a
 process of its own: the cell's parameters and pins, and, for a top declared
 clockless, a census of its leaf cells and a search for combinational loops.
 
-It prints one `Error:` line per side contradicted or incomplete, an `abc: facts`
-line per elaboration and per side, and last a line counting the sides by status. It
-writes them to `<work>/facts.log`, the readings to `<work>/readings.json`, every
-statement's sides with their witnesses to `<work>/statements.json`, and the unique
+It prints one `Error:` line per side contradicted, one `Incomplete:` line per side
+incomplete (an `Error:` line under --strict), an `abc: facts` line per elaboration
+and per side, and last a line counting the sides by status. It writes them to
+`<work>/facts.log`, the readings to `<work>/readings.json`, every statement's sides
+with their witnesses to `<work>/statements.json`, and the unique
 elaborations with their tool invocations and the sides that read each to
 `<work>/manifest.json`. `merge` joins the records of runs of one top, one facts file
 and one checker, each a distinct run of its own release, each side taking the worst
-status. Both exit 1 where a side is contradicted or incomplete, the facts file is
-refused, a tool could not be started or the records cannot be joined, 2 on a usage
-error.
+status. Both exit 1 where a side is contradicted, the facts file is refused, the
+check did not complete (a tool could not be started) or the records cannot be joined,
+2 on a usage error; an incomplete side makes either exit 1 only under --strict.
 
-Usage: abc_facts.py check <group>/<top> <work>
-       abc_facts.py merge <out.json> <statements.json> ...
+Usage: abc_facts.py check [--strict] <group>/<top> <work>
+       abc_facts.py merge [--strict] <out.json> <statements.json> ...
 """
 
 import concurrent.futures
@@ -1869,10 +1873,11 @@ def _folded(value: Any, width: int) -> int:
 # ---------------------------------------------------------------------------
 # Statements: each side of each, its witnesses and its status
 
-#: the statuses of a side, worst first: a run passes where none is contradicted or
-#: incomplete. `unverified` marks stated wiring the tools do not check, `unstated` a
-#: guard the file lists as one the format cannot state; neither fails a run, and a
-#: side unverified in one release is not witnessed over several.
+#: the statuses of a side, worst first: a run passes where none is contradicted, and
+#: under --strict where none is incomplete either. `unverified` marks stated wiring
+#: the tools do not check, `unstated` a guard the file lists as one the format cannot
+#: state; neither fails a run, and a side unverified in one release is not witnessed
+#: over several.
 STATUSES = (
     "contradicted",
     "incomplete",
@@ -1882,8 +1887,15 @@ STATUSES = (
     "not claimed",
     "type limit",
 )
-#: the statuses that fail a run
-FAILING = ("contradicted", "incomplete")
+#: the statuses a run lists, each side on a line of its own: a contradicted side
+#: fails the run, an incomplete one only under --strict
+LISTED = ("contradicted", "incomplete")
+
+
+def failing(strict: bool) -> tuple[str, ...]:
+    """The statuses that fail a run: a contradicted side always, an incomplete one
+    only under --strict (it is listed either way)."""
+    return LISTED if strict else ("contradicted",)
 
 
 @dataclass
@@ -2062,8 +2074,10 @@ class Check:
     """The facts of a top witnessed by the tools: run() reads the cases, plans each
     statement's witnesses, elaborates each point once, and gives each side its status."""
 
-    def __init__(self, module: str, work: Path, jobs: int | None = None):
+    def __init__(self, module: str, work: Path, jobs: int | None = None, strict: bool = False):
         self.module = module
+        #: whether an incomplete side fails the run (--strict)
+        self.strict = strict
         self.facts = reader.facts(module)
         #: every pin the facts declare
         self.declared = reader.declared_pins(self.facts)
@@ -4241,15 +4255,17 @@ class Check:
         )
 
     def failed(self) -> bool:
-        """Whether a side is contradicted or incomplete, or the tools did not complete."""
+        """Whether the tools did not complete or a side is contradicted, or, under
+        --strict, incomplete (a side without a status counts as incomplete)."""
+        fails = failing(self.strict)
         return bool(self.tools.incomplete) or any(
-            side.status in FAILING or not side.status for s in self.statements for side in s.sides
+            (side.status or "incomplete") in fails for s in self.statements for side in s.sides
         )
 
     def report(self) -> list[str]:
         """The report: the notes, one line per side witnessed or not, an Error line per
-        side contradicted or incomplete (a reading's fault is its own Error line), then
-        the summary."""
+        side contradicted (a reading's fault is its own Error line), an Incomplete line
+        per side incomplete (an Error line under --strict), then the summary."""
         lines = list(self.notes)
         errors = self.faults.report(self.facts)
         for s in self.statements:
@@ -4257,7 +4273,7 @@ class Check:
                 if side.status in ("not claimed", "type limit") and not side.witnesses:
                     continue
                 status = side.status or "incomplete"
-                shown = status.upper() if status in FAILING else status
+                shown = status.upper() if status in LISTED else status
                 lines.append(
                     f"abc: facts {self.facts.top}: {s.subject}: {side.name}: {shown}: {side.reason}"
                 )
@@ -4265,9 +4281,10 @@ class Check:
                     s.kind in ("case", "param", "reading")
                     or (s.kind == "pins" and side.name == "pin shape")
                 )
-                if status in FAILING and not faulted:
+                if status in LISTED and not faulted:
+                    form = "Error:" if status in failing(self.strict) else "Incomplete:"
                     errors.append(
-                        f"Error: {where_in(self.facts, s.line)}: {self.facts.top} {s.subject}: "
+                        f"{form} {where_in(self.facts, s.line)}: {self.facts.top} {s.subject}: "
                         f"{side.name} {status}: {side.reason}"
                     )
         return lines + errors + [self.summary()]
@@ -4299,6 +4316,7 @@ class Check:
             "checker": checker_digest(),
             "run": self.identity or uuid.uuid4().hex,
             "releases": releases,
+            "strict": self.strict,
             "passed": not self.failed(),
             "readings": {"attempted": self.attempted, "read": self.read_count()},
             "counts": self.counts(),
@@ -4417,13 +4435,15 @@ class MergeRefused(Exception):
     """Records that cannot be joined: why."""
 
 
-def merge(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def merge(records: Sequence[Mapping[str, Any]], strict: bool = False) -> dict[str, Any]:
     """The records of several runs, one release each, joined, when they are runs of
     one top, of one facts file and one checker, each a distinct run of its own
     release: each side the worst of its statuses (unverified in one release is not
     witnessed over all), with each release's status, reason and point count beside
     it; a side one run lacks is incomplete there. The readings attempted and read add
-    up. MergeRefused where they cannot be joined."""
+    up. It passes where no merged side is contradicted, and under --strict (`strict`)
+    none incomplete, whatever rule each record was judged under. MergeRefused where
+    they cannot be joined."""
     if not records:
         raise MergeRefused("no record to merge")
     for key in ("top", "facts", "checker"):
@@ -4488,37 +4508,48 @@ def merge(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "releases": releases,
         "readings": readings,
         "counts": counts,
-        "passed": not any(side["status"] in FAILING for side in out),
+        "strict": strict,
+        "passed": not any(side["status"] in failing(strict) for side in out),
         "sides": out,
     }
 
 
 def main(argv: list[str]) -> int:
-    """`check`: witness a top's facts, printing the report: 0 when every side is
-    witnessed or passes (unverified, unstated, not claimed, a type limit), 1 when a
-    side is contradicted or incomplete, the reader refuses the facts file, or a tool
-    could not be started; 2 on a usage error. Past a usage error, it first removes the
-    work directory with all it holds and makes it anew, before it reads the facts: what
-    the directory held is lost even when the facts file is refused, so the check takes
-    a directory of its own. `merge`: join several runs' statements.json into one
-    record, always written, printing the sides by status and each side not witnessed in
-    every run: 1 where a side fails or the records cannot be joined."""
+    """`check`: witness a top's facts, printing the report: 0 when no side is
+    contradicted, an incomplete side listed but not failing, 1 when a side is
+    contradicted, the reader refuses the facts file, or the check did not complete (a
+    tool could not be started); 2 on a usage error. `--strict` after the command makes
+    an incomplete side fail too. Past a usage error, it first removes the work
+    directory with all it holds and makes it anew, before it reads the facts: what the
+    directory held is lost even when the facts file is refused, so the check takes a
+    directory of its own. `merge`: join several runs' statements.json into one record,
+    always written, printing the sides by status and each side not witnessed in every
+    run: 1 where a side is contradicted (or, under --strict, incomplete) or the records
+    cannot be joined."""
     usage = __doc__.split("Usage: ")[1]
+    strict = argv[1:2] == ["--strict"]
+    if strict:
+        argv = argv[:1] + argv[2:]
     if len(argv) >= 3 and argv[0] == "merge":
         records = [json.loads(Path(a).read_text()) for a in argv[2:]]
         try:
-            merged = merge(records)
+            merged = merge(records, strict)
         except MergeRefused as refused:
             Path(argv[1]).write_text(
-                json.dumps({"refused": str(refused), "passed": False, "sides": []}, indent=1) + "\n"
+                json.dumps(
+                    {"refused": str(refused), "strict": strict, "passed": False, "sides": []},
+                    indent=1,
+                )
+                + "\n"
             )
             print(f"Error: abc: facts merge refused: {refused}")
             return 1
         Path(argv[1]).write_text(json.dumps(merged, indent=1) + "\n")
         for side in merged["sides"]:
-            if side["status"] in FAILING:
+            if side["status"] in LISTED:
+                form = "Error:" if side["status"] in failing(strict) else "Incomplete:"
                 print(
-                    f"Error: {side['subject']}: {side['side']}: {side['status']}: {side['by_release']}"
+                    f"{form} {side['subject']}: {side['side']}: {side['status']}: {side['by_release']}"
                 )
         print(
             f"abc: facts {merged['top']} merged over "
@@ -4541,7 +4572,7 @@ def main(argv: list[str]) -> int:
     work.mkdir(parents=True)
     log = work / "facts.log"
     try:
-        check = Check(module, work)
+        check = Check(module, work, strict=strict)
     except (reader.Refusal, reader.NotFound) as error:
         # a facts file the reader refuses: its one Error line, kept as a check's are;
         # any other error keeps its traceback

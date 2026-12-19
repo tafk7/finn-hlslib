@@ -16,6 +16,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -881,6 +882,11 @@ class Result:
     def errors(self) -> list[str]:
         return [line for line in self.printed if line.startswith("Error:")]
 
+    @property
+    def incomplete(self) -> list[str]:
+        """The lines that list an incomplete side without failing the run."""
+        return [line for line in self.printed if line.startswith("Incomplete:")]
+
     def side(self, subject: str, name: str) -> dict:
         """A side of a statement, by the statement's subject and the side's name."""
         for s in (self.statements or {}).get("statements", []):
@@ -928,6 +934,7 @@ class Fake:
         model: str,
         abc: str = "read_sv top.sv\n",
         release: str = "2024.2",
+        strict: bool = False,
         **files: str,
     ):
         self.facts, self.model, self.abc, self.release, self.files = (
@@ -937,6 +944,7 @@ class Fake:
             release,
             files,
         )
+        self.strict = strict
 
     def run(self) -> Result:
         with tempfile.TemporaryDirectory() as d:
@@ -972,7 +980,9 @@ class Fake:
                 contextlib.redirect_stdout(out),
             ):
                 try:
-                    status = abc_facts.main(["check", "g/top", str(work)])
+                    status = abc_facts.main(
+                        ["check", *(["--strict"] if self.strict else []), "g/top", str(work)]
+                    )
                 except Exception as error:  # noqa: BLE001 - kept for the test to assert on
                     status, raised = None, f"{type(error).__name__}: {error}"
 
@@ -1146,7 +1156,7 @@ class Domains(unittest.TestCase):
             "case\tbase\t{D {2} A {'{1, 2}}}\n"
         )
         r = check(facts, model)
-        self.assertTrue(r.errors)
+        self.assertTrue(r.incomplete)
         self.assertEqual(r.status_of("param D", "-max 2"), "incomplete")
         self.assertIn("'{default: 1}", r.bound("A"))
 
@@ -1181,7 +1191,7 @@ class Domains(unittest.TestCase):
             """
         r = check(PINS + "param\tV\t{int unsigned}\t-values {1 2 3}\ncase\tbase\t{V {1}}\n", model)
         self.assertEqual(r.status_of("param V", "outside -values"), "incomplete")
-        self.assertTrue(r.errors)
+        self.assertTrue(r.incomplete)
 
     def test_a_licence_or_capacity_failure_decides_nothing(self):
         for line in (
@@ -1199,7 +1209,7 @@ class Domains(unittest.TestCase):
                         return []
                     """
                 r = check(PINS + "param\tW\t{int unsigned}\t-min 2\ncase\tbase\t{W {2}}\n", model)
-                self.assertTrue(r.errors)
+                self.assertTrue(r.incomplete)
                 self.assertEqual(r.status_of("param W", "-min 2"), "incomplete")
 
     def test_an_abort_after_an_event_decides_nothing(self):
@@ -1216,7 +1226,7 @@ class Domains(unittest.TestCase):
                 return [("error", "W is below 2.")]
             """
         r = check(PINS + "param\tW\t{int unsigned}\t-min 2\ncase\tbase\t{W {2}}\n", model)
-        self.assertTrue(r.errors)
+        self.assertTrue(r.incomplete)
         self.assertEqual(r.status_of("param W", "-min 2"), "incomplete")
 
 
@@ -1500,7 +1510,7 @@ class Lacks(unittest.TestCase):
             "comp.sv": "module add_multi_comp;\nendmodule\nmodule compress_dotp;\nendmodule\n",
         }
         r = check(self.facts("add_multi_comp compress_dotp"), lacking(), abc=LACKS_ABC, **files)
-        self.assertTrue(r.errors)
+        self.assertTrue(r.incomplete)
         self.assertEqual(
             r.status_of("case withheld", "lacks add_multi_comp compress_dotp"), "incomplete"
         )
@@ -1508,7 +1518,7 @@ class Lacks(unittest.TestCase):
     def test_another_error_beside_the_missing_unit(self):
         also = '[("id", "VRFC 10-2865", "an unbound port")]'
         r = check(self.facts("add_multi_comp"), lacking(also), abc=LACKS_ABC, **LACKS_FILES)
-        self.assertTrue(r.errors)
+        self.assertTrue(r.incomplete)
         self.assertEqual(r.status_of("case withheld", "lacks add_multi_comp"), "incomplete")
 
 
@@ -1558,7 +1568,7 @@ class Census(unittest.TestCase):
 
     def test_a_black_box(self):
         r = check(CLOCKLESS_FACTS, clockless("[]", blackboxes=1))
-        self.assertTrue(r.errors)
+        self.assertTrue(r.incomplete)
         self.assertEqual(r.status_of("no clock line", "census of case base"), "incomplete")
 
 
@@ -1664,7 +1674,7 @@ class Generated(unittest.TestCase):
             "case\tshallow\t{DEPTH {1}}\t-from fabric\t-refused\t-mentions DEPTH\n"
         )
         r = check(facts, self.MODEL, **{"gen.py": self.GEN})
-        self.assertEqual(r.status, 1)
+        self.assertEqual(r.status, 0)
         self.assertEqual(r.status_or("case shallow", "DEPTH {1} refused"), "incomplete")
         self.assertEqual(r.status_or("case shallow", "mentions DEPTH"), "incomplete")
         self.assertEqual(
@@ -1732,7 +1742,7 @@ class Strict(unittest.TestCase):
 
     def test_an_index_frozen_at_another_binding(self):
         r = check(self.FACTS, self.MODEL, **{"gen.py": self.gen("'DEPTH=4'")})
-        self.assertTrue(r.errors)
+        self.assertTrue(r.incomplete)
         self.assertEqual(r.status_of("case fabric", "accepted by XSim in synthesis"), "incomplete")
 
 
@@ -1820,7 +1830,7 @@ def record(release: str, status: str, top: str = "A", run: str = "", **more) -> 
 class Merge(unittest.TestCase):
     """Runs of one top, facts file and checker, one release each, joined."""
 
-    def merge(self, *records: dict) -> tuple[int, dict, list[str]]:
+    def merge(self, *records: dict, strict: bool = False) -> tuple[int, dict, list[str]]:
         with tempfile.TemporaryDirectory() as d:
             inputs = []
             for i, r in enumerate(records):
@@ -1830,15 +1840,40 @@ class Merge(unittest.TestCase):
             out = Path(d) / "merged.json"
             printed = io.StringIO()
             with contextlib.redirect_stdout(printed):
-                status = abc_facts.main(["merge", str(out), *inputs])
+                status = abc_facts.main(
+                    ["merge", *(["--strict"] if strict else []), str(out), *inputs]
+                )
             return status, json.loads(out.read_text()), printed.getvalue().splitlines()
 
     def test_worst_status(self):
         status, merged, _ = self.merge(
             record("2024.2", "witnessed"), record("2026.1", "incomplete")
         )
-        self.assertEqual(status, 1)
+        self.assertEqual(status, 0)
         self.assertEqual(merged["sides"][0]["status"], "incomplete")
+
+    def test_an_incomplete_side_is_listed(self):
+        # incomplete in one release: listed on a line of its own, and the merge passes;
+        # under --strict the same side fails it
+        status, merged, printed = self.merge(
+            record("2024.2", "incomplete"), record("2026.1", "witnessed")
+        )
+        self.assertEqual(status, 0)
+        self.assertTrue(merged["passed"])
+        self.assertEqual(
+            printed[0],
+            "Incomplete: param W: -min 3: incomplete: "
+            "{'2024.2': 'incomplete', '2026.1': 'witnessed'}",
+        )
+        self.assertNotRegex("\n".join(printed), r"(?m)^Error:")
+        self.assertIn("1 incomplete", printed[-1])
+        status, merged, printed = self.merge(
+            record("2024.2", "incomplete"), record("2026.1", "witnessed"), strict=True
+        )
+        self.assertEqual(status, 1)
+        self.assertFalse(merged["passed"])
+        self.assertTrue(merged["strict"])
+        self.assertTrue(printed[0].startswith("Error: param W: -min 3: incomplete: "))
 
     def test_a_contradiction_fails(self):
         status, merged, printed = self.merge(
@@ -1905,7 +1940,7 @@ class Preparation(unittest.TestCase):
         r = check(self.facts("7"), accepting(0, 100), **{"gen.py": BELOW_SEVEN})
         self.assertEqual(r.status_or("param W", "-min 7"), "incomplete")
         self.assertIn("preparation refused", r.outcomes("param W", "-min 7"))
-        self.assertEqual(r.status, 1)
+        self.assertEqual(r.status, 0)
 
     def test_a_bound_scoped_to_the_generator(self):
         r = check(self.facts("{7 generator}"), accepting(0, 100), **{"gen.py": BELOW_SEVEN})
@@ -1953,13 +1988,79 @@ class Products(unittest.TestCase):
         self.assertIn("key.sv records no binding and no recording index names it", reason)
 
 
+#: a top that accepts V of 1 to 3, Vivado with a critical warning no fact accounts for
+#: at 3 (as the FIFO's RAM_STYLE "shift"): member 3 cannot be decided in synthesis
+UNDECIDED_MEMBER = """\
+PARAMS = {"V": ("int unsigned", None)}
+
+
+def check(p, tool, view, units, sources):
+    if p["V"] not in (1, 2, 3):
+        return [("error", "V is no mode.")]
+    if p["V"] == 3 and tool == "vivado":
+        return [("cw", "Netlist 29-72", "Incorrect value specified for property 'ram_style'.")]
+    return []
+"""
+
+
 class ExitStatus(unittest.TestCase):
-    """The check's exit status is its verdict; the runner takes it as the test's."""
+    """The check's exit status is its verdict; the runner takes it as the test's. An
+    incomplete side is listed and does not fail the run, but under --strict."""
 
     def test_a_contradiction(self):
         r = check(PINS + "param\tW\t{int unsigned}\t-min 3\ncase\tok\t{W {4}}\n", accepting(1, 8))
         self.assertEqual(r.status_or("param W", "-min 3"), "contradicted")
         self.assertEqual(r.status, 1)
+
+    def test_an_incomplete_side_is_listed_not_failing(self):
+        r = check(
+            PINS + "param\tV\t{int unsigned}\t-values {1 2 3}\ncase\tbase\t{V {1}}\n",
+            UNDECIDED_MEMBER,
+        )
+        self.assertEqual(r.status_of("param V", "member 3"), "incomplete")
+        for side in ("member 1", "member 2", "outside -values"):
+            self.assertEqual(r.status_of("param V", side), "witnessed", side)
+        self.assertEqual(r.status, 0, r.printed)
+        self.assertEqual(r.errors, [])
+        self.assertEqual(len(r.incomplete), 1, r.printed)
+        self.assertRegex(
+            r.incomplete[0], r"^Incomplete: .*top\.facts:\d+: top param V: member 3 incomplete: "
+        )
+        self.assertRegex(r.printed[-1], r", 1 incomplete(,|$)")
+        self.assertFalse(r.statements["strict"])
+        self.assertTrue(r.statements["passed"])
+        self.assertEqual(r.statements["counts"]["incomplete"], 1)
+
+    def test_strict_fails_an_incomplete_side(self):
+        r = check(
+            PINS + "param\tV\t{int unsigned}\t-values {1 2 3}\ncase\tbase\t{V {1}}\n",
+            UNDECIDED_MEMBER,
+            strict=True,
+        )
+        self.assertEqual(r.status, 1, r.printed)
+        self.assertEqual(r.incomplete, [])
+        self.assertEqual(len(r.errors), 1, r.printed)
+        self.assertRegex(
+            r.errors[0], r"^Error: .*top\.facts:\d+: top param V: member 3 incomplete: "
+        )
+        self.assertTrue(r.statements["strict"])
+        self.assertFalse(r.statements["passed"])
+
+    def test_an_incomplete_side_beside_a_contradiction(self):
+        # member 0 refused beside its accepted control, member 3 undecided: the run fails
+        # on the contradiction alone, each listed in its own form
+        r = check(
+            PINS + "param\tV\t{int unsigned}\t-values {0 1 2 3}\ncase\tbase\t{V {1}}\n",
+            UNDECIDED_MEMBER,
+        )
+        self.assertEqual(r.status_of("param V", "member 0"), "contradicted")
+        self.assertEqual(r.status_of("param V", "member 3"), "incomplete")
+        self.assertEqual(r.status, 1)
+        self.assertEqual(len(r.errors), 1, r.printed)
+        self.assertIn("param V: member 0 contradicted: ", r.errors[0])
+        self.assertEqual(len(r.incomplete), 1, r.printed)
+        self.assertIn("param V: member 3 incomplete: ", r.incomplete[0])
+        self.assertFalse(r.statements["passed"])
 
     def test_the_runner_takes_it(self):
         # a check that prints 255 Error lines and exits 1 fails the runner's test
@@ -1993,6 +2094,52 @@ class ExitStatus(unittest.TestCase):
             )
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("FAIL", done.stdout)
+
+    def test_the_runner_passes_an_incomplete_side(self):
+        # the check itself, its tools faked, under the runner: one side incomplete and
+        # the rest witnessed is a test that passes, the side listed in its output
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            (root / "rtl/g").mkdir(parents=True)
+            (root / "scripts").mkdir()
+            (root / "bin").mkdir()
+            for name in ("run_tests.sh", "abc_facts.py", "abc_reader.py"):
+                (root / "rtl" / name).write_text((HERE / name).read_text())
+            (root / "scripts/run_tests.sh").write_text(
+                (HERE.parent / "scripts/run_tests.sh").read_text()
+            )
+            (root / "rtl/g/top.abc").write_text("read_sv top.sv\n")
+            (root / "rtl/g/top.sv").write_text("module top;\nendmodule\n")
+            (root / "rtl/g/top.facts").write_text(
+                PINS + "param\tV\t{int unsigned}\t-values {1 2 3}\ncase\tbase\t{V {1}}\n"
+            )
+            for tool in ("xvlog", "xvhdl", "xelab", "xsim", "vivado"):
+                path = root / "bin" / tool
+                path.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" {tool} "$@"\n')
+                path.chmod(0o755)
+            model = root / "model.py"
+            model.write_text(MODEL + UNDECIDED_MEMBER)
+            env = dict(
+                os.environ,
+                PATH=f"{root / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}",
+                ABC_PYTHON=sys.executable,
+                ABC_FAKE_MODEL=str(model),
+                ABC_FAKE_RELEASE="2024.2",
+                ABC_FACTS_JOBS="4",
+            )
+            done = subprocess.run(
+                ["bash", str(root / "rtl/run_tests.sh"), "facts", "g/top"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("PASS", done.stdout)
+        # the runner's progress lines may share a line with the check's
+        listed = re.findall(r"Incomplete: .*", done.stdout)
+        self.assertEqual(len(listed), 1, done.stdout)
+        self.assertIn("top param V: member 3 incomplete: ", listed[0])
 
 
 #: a top whose analysis fails and whose Vivado has no licence: nothing is read
@@ -2187,7 +2334,7 @@ class RequiredCells(unittest.TestCase):
         side = r.side("param W", "no power of two")
         self.assertEqual(side["status"], "incomplete")
         self.assertTrue(side["reason"])
-        self.assertEqual(r.status, 1)
+        self.assertEqual(r.status, 0)
 
 
 class Controls(unittest.TestCase):
