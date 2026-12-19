@@ -10,6 +10,9 @@ param	DEPTH	{int unsigned}	-min 2
 param	DATA_WIDTH	{int unsigned}
 param	RAM_STYLE	untyped	-default	-values {"auto" "shift" "distributed" "block" "ultra"}
 
+# The implemented capacity must fit $clog2(DEPTH+1)+1 occupancy bits. This
+# relation depends on DEPTH, DATA_WIDTH and RAM_STYLE; the format cannot
+# express the derived-capacity condition from the first, shallow case.
 clock	clk
 # rst is the active-high synchronous reset.
 pin	rst	in	-clock clk
