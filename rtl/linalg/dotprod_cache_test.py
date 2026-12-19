@@ -13,7 +13,7 @@
   width up to the slice's accumulation path, unsigned, and the 2-bit signed ones;
   its index records the binding it was generated for, which makes it strict.
 - The fabric cache holds the one key dotp_axi gives compress_dotp, dense or per
-  channel.
+  channel; its index records the binding it was generated for.
 - Without its option or with an empty name, a cache is not written.
 - A fabric key compress_dotp does not take (an XNOR popcount of operands wider
   than 1 bit), or a fabric schedule deeper than the binding's FABRIC_DEPTH (1
@@ -118,6 +118,27 @@ class Caches(unittest.TestCase):
         self.assertIsNone(cs.cache_record(cs.write_cache(gen / "b.idx", schedules)[0]))
         with self.assertRaises(ValueError):
             cs.write_cache(gen / "c.idx", schedules, "A=1\nB=2")
+
+    def test_the_fabric_index_records_its_binding(self):
+        # the binding without its strings, after the entries compress_dotp reads
+        binding = (
+            "VERSION=2 SIMD=4 WEIGHT_WIDTH=3 ACTIVATION_WIDTH=2 ACCU_WIDTH=8 FABRIC=1"
+            ' FABRIC_FAMILY=2 FABRIC_COMB_DEPTH=1 FABRIC_PRELOAD=176 FABRIC_CACHE="@gen@/d.idx"'
+        )
+        key = cd.DotpKey("ultrascale", 4, 3, 2, True, False, 8, 1, 0, False, True, 176)
+        depth = cd.schedule_for(key).pipeline_stages
+        gen, _ = self.written(f"{binding} FABRIC_DEPTH={depth}")
+        lines = (gen / "d.idx").read_text().splitlines()
+        self.assertEqual(
+            lines[-1],
+            "record ACCU_WIDTH=8 ACTIVATION_WIDTH=2 FABRIC=1 FABRIC_COMB_DEPTH=1"
+            f" FABRIC_DEPTH={depth} FABRIC_FAMILY=2 FABRIC_PRELOAD=176 SIMD=4 VERSION=2"
+            " WEIGHT_WIDTH=3",
+        )
+        self.assertEqual(len(lines), 2 + int(lines[1]) + 1)
+        self.assertEqual(set(cd.read_dotp_cache(gen / "d.idx")), {key})
+        with self.assertRaises(ValueError):
+            cd.write_dotp_cache(gen / "e.idx", [], "A=1\nB=2")
 
     def test_none(self):
         for binding in [

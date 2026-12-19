@@ -19,10 +19,11 @@ facts reader decodes a literal (``abc_reader.literal``: ``4``, ``32'h4`` and
   (``compressor_dotp.write_dotp_cache``) of the one key the binding gives
   compress_dotp in dotp_axi (dense or per channel).
 
-A cache whose generic is missing or empty is not written. The compressor trees'
-index records the binding it was generated for (``abc_reader.binding_record``),
-which makes it strict: add_multi_comp fails on a key it lacks instead of computing
-the schedule, and the facts checker requires the record to be the point's own.
+A cache whose generic is missing or empty is not written. Each index records the
+binding it was generated for (``abc_reader.binding_record``), which the facts
+checker requires to be the point's own. The compressor trees' record makes their
+index strict: add_multi_comp fails on a key it lacks instead of computing the
+schedule; compress_dotp fails on a key its index lacks, recorded or not.
 
 A binding whose fabric key compress_dotp does not take (an XNOR popcount of
 operands wider than 1 bit), or whose fabric schedule is deeper than its
@@ -102,6 +103,7 @@ def main() -> None:
             raise ValueError(f"dotprod_cache: {name}={g[name]} is no string literal")
         return v
 
+    record = abc_reader.binding_record(g.items())
     version, simd, pumped = num("VERSION", 1), num("SIMD", 0), num("PUMPED_COMPUTE", 0)
     dsp_simd = (simd + pumped) // (1 + pumped)
     families = list(compressor_sched.FAMILIES)
@@ -150,12 +152,10 @@ def main() -> None:
             compressor_sched.schedule_add(family, dsp_simd, w, False) for w in range(1, p_width + 1)
         ]
         schedules.append(compressor_sched.schedule_add(family, dsp_simd, 2, True))
-        written += compressor_sched.write_cache(
-            cache, schedules, abc_reader.binding_record(g.items())
-        )
+        written += compressor_sched.write_cache(cache, schedules, record)
 
     if fabric is not None:
-        written += compressor_dotp.write_dotp_cache(fabric_cache, [fabric])
+        written += compressor_dotp.write_dotp_cache(fabric_cache, [fabric], record)
 
     print("dotprod_cache: wrote " + (" ".join(str(f) for f in written) or "nothing"))
 
