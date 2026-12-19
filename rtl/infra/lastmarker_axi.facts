@@ -13,7 +13,14 @@ param	DATA_WIDTH	{int unsigned}
 # Unused inputs: s_axis_tdata, s_axis_tvalid and s_axis_tlast = 0;
 # m_axis_tready = 1. Stream lines have no per-input tie option.
 clock	ap_clk
-reset	ap_rst_n
+# Interim pin form: active-low synchronous reset restores only the
+# TLAST counter when DIRECTION_OUT != 0 and NUM_ITERS > 1 (:41-46).
+# m_axis_tvalid follows s_axis_tvalid combinationally and is not cleared
+# by this reset (lastmarker_axi.sv:35). The reset form cannot scope a
+# reset to named state, so it cannot state this counter-only behavior.
+# A consumer connects ap_rst_n to its reset net and never ties it; the
+# inactive tie below is only for an unused pin in standalone checking.
+pin	ap_rst_n	in	-clock ap_clk	-tie {1}
 stream	s_axis	receiver	-with {tlast}
 stream	m_axis	transmitter	-with {tlast}
 
