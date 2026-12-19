@@ -65,15 +65,14 @@ module pwpolyf #(
 	localparam int unsigned  DSP_LAT     = 4;
 	localparam int unsigned  LATENCY     = DEGREE * DSP_LAT;
 
+	// At elaboration, ahead of the declarations below that a K or DEGREE of 0 leaves unshaped
+	if(K < 1) begin : genKRefused
+		$fatal(1, "%m: K must be >= 1.");
+	end
+	if(DEGREE < 1) begin : genDegreeRefused
+		$fatal(1, "%m: DEGREE must be >= 1.");
+	end
 	initial begin
-		assert(K >= 1) else begin
-			$error("%m: K must be >= 1.");
-			$finish;
-		end
-		assert(DEGREE >= 1) else begin
-			$error("%m: DEGREE must be >= 1.");
-			$finish;
-		end
 		assert(FUNC == "gelu" || FUNC == "silu" || FUNC == "sigmoid" || FUNC == "tanh") else begin
 			$error("%m: Unsupported FUNC=\"%s\". Must be gelu|silu|sigmoid|tanh.", FUNC);
 			$finish;
