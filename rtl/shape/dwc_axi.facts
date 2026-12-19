@@ -1,0 +1,20 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dwc_axi: parameters, pins and elaboration cases, held to the tools
+#	by ./run_tests.sh facts shape/dwc_axi.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	IBITS	{int unsigned}
+param	OBITS	{int unsigned}
+
+clock	ap_clk
+reset	ap_rst_n
+stream	s_axis	receiver
+stream	m_axis	transmitter
+
+case	base	{IBITS {8} OBITS {16}}	-widths {s_axis_tdata {8} m_axis_tdata {16}}
+case	ibits	{IBITS {16}}	-from base
+case	obits	{OBITS {32}}	-from base

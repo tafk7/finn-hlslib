@@ -1,0 +1,34 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	requant_axi: parameters, pins and elaboration cases, held to the tools
+#	by ./run_tests.sh facts nonlin/requant_axi.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	VERSION	{int unsigned}	-default
+param	K	{int unsigned}
+param	N	{int unsigned}
+param	C	{int unsigned}
+param	PE	{int unsigned}	-default
+param	SCALES	shortreal	-dims {PE C/PE}
+param	BIASES	shortreal	-dims {PE C/PE}
+param	SIGNED_OUT	bit	-default
+param	SIGNED_IN	bit	-default
+
+clock	ap_clk
+reset	ap_rst_n
+stream	s_axis	receiver
+stream	m_axis	transmitter
+
+case	base	{K {8} N {4} C {4} PE {2} SCALES {'{'{0.5, 0.375}, '{0.25, 1.0}}} BIASES {'{'{0.0, 0.5}, '{1.0, 2.0}}}}	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+case	pe1	{SCALES {'{'{0.5, 0.375, 0.25, 1.0}}} BIASES {'{'{0.0, 0.5, 1.0, 2.0}}}}	-from base	-omit {PE}
+case	k	{K {12}}	-from base
+case	n	{N {5}}	-from base
+case	c	{C {8} SCALES {'{'{0.5, 0.375, 0.25, 1.0}, '{0.5, 0.375, 0.25, 1.0}}} BIASES {'{'{0.0, 0.5, 1.0, 2.0}, '{0.0, 0.5, 1.0, 2.0}}}}	-from base
+case	version	{VERSION {2}}	-from base
+case	scales	{SCALES {'{'{1.5, 0.375}, '{0.25, 1.0}}}}	-from base
+case	biases	{BIASES {'{'{0.0, 0.5}, '{1.0, 3.0}}}}	-from base
+case	signed_out	{SIGNED_OUT {1}}	-from base
+case	signed_in	{SIGNED_IN {0}}	-from base

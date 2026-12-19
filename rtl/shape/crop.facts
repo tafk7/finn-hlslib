@@ -1,0 +1,37 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	crop: parameters, pins and elaboration cases, held to the tools
+#	by ./run_tests.sh facts shape/crop.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	H	{int unsigned}
+param	W	{int unsigned}
+param	CF	{int unsigned}
+param	DATA_WIDTH	{int unsigned}
+param	CROP_N	{int unsigned}
+param	CROP_E	{int unsigned}	-default
+param	CROP_S	{int unsigned}	-default
+param	CROP_W	{int unsigned}	-default
+
+clock	clk
+# rst is synchronous and active high.
+pin	rst	in	-clock clk
+pin	idat	in	-clock clk
+pin	ivld	in	-clock clk
+pin	irdy	out	-clock clk
+pin	odat	out	-clock clk
+pin	ovld	out	-clock clk
+pin	ordy	in	-clock clk
+
+case	base	{H {4} W {4} CF {1} DATA_WIDTH {8} CROP_N {1}}	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1} idat {8} odat {8}}
+case	h	{H {6}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
+case	w	{W {6}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
+case	cf	{CF {2}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
+case	width	{DATA_WIDTH {12}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
+case	n	{CROP_N {0} CROP_E {1} CROP_S {1} CROP_W {1}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
+case	e	{CROP_E {0}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
+case	s	{CROP_S {0}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
+case	w_crop	{CROP_W {0}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}

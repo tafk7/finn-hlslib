@@ -1,0 +1,29 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	softmaxf: parameters, pins and elaboration cases, held to the tools
+#	by ./run_tests.sh facts nonlin/softmaxf.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	N	{int unsigned}
+param	SIMD	{int unsigned}
+param	NR_ITERS	{int unsigned}	-default
+param	TI_WIDTH	{int unsigned}	-default	-values {32}
+
+clock	clk
+# rst is synchronous and active high.
+pin	rst	in	-clock clk
+pin	idat	in	-clock clk
+pin	ivld	in	-clock clk
+pin	irdy	out	-clock clk
+pin	odat	out	-clock clk
+pin	ovld	out	-clock clk
+pin	ordy	in	-clock clk
+
+case	base	{N {8} SIMD {4}}	-part xcvc1902-vsva2197-2MP-e-S	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1} idat {128} odat {128}}
+case	n	{N {16}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
+case	simd	{SIMD {2}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
+case	iters	{NR_ITERS {1}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
+case	ti	{TI_WIDTH {32}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}

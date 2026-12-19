@@ -1,0 +1,45 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	where: parameters, pins and elaboration cases, held to the tools
+#	by ./run_tests.sh facts shape/where.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	DATA_WIDTH	{int unsigned}
+param	PE	{int unsigned}	-default
+param	NDIMS	{int unsigned}
+param	OUT_SHAPE	{int unsigned}	-dims {NDIMS}	-default	-tied {COND_SHAPE X_SHAPE Y_SHAPE}	-alone {'{4, 4}}
+param	COND_SHAPE	{int unsigned}	-dims {NDIMS}	-default
+param	X_SHAPE	{int unsigned}	-dims {NDIMS}	-default
+param	Y_SHAPE	{int unsigned}	-dims {NDIMS}	-default
+param	RAM_STYLE	untyped	-default
+
+clock	clk
+# rst is synchronous and active high.
+pin	rst	in	-clock clk
+pin	cdat	in	-clock clk
+pin	cvld	in	-clock clk
+pin	crdy	out	-clock clk
+pin	xdat	in	-clock clk
+pin	xvld	in	-clock clk
+pin	xrdy	out	-clock clk
+pin	ydat	in	-clock clk
+pin	yvld	in	-clock clk
+pin	yrdy	out	-clock clk
+pin	odat	out	-clock clk
+pin	ovld	out	-clock clk
+pin	ordy	in	-clock clk
+
+case	base	{DATA_WIDTH {8} PE {2} NDIMS {2} OUT_SHAPE {'{2, 4}} COND_SHAPE {'{2, 4}} X_SHAPE {'{2, 4}} Y_SHAPE {'{2, 4}}}	-widths {rst {1} cvld {1} crdy {1} xvld {1} xrdy {1} yvld {1} yrdy {1} ovld {1} ordy {1} cdat {2} xdat {16} ydat {16} odat {16}}
+case	width	{DATA_WIDTH {12}}	-from base	-widths {rst {1} cvld {1} crdy {1} xvld {1} xrdy {1} yvld {1} yrdy {1} ovld {1} ordy {1}}
+case	pe	{PE {4}}	-from base	-widths {rst {1} cvld {1} crdy {1} xvld {1} xrdy {1} yvld {1} yrdy {1} ovld {1} ordy {1}}
+case	ndims	{NDIMS {3} OUT_SHAPE {'{1, 2, 4}} COND_SHAPE {'{1, 2, 4}} X_SHAPE {'{1, 2, 4}} Y_SHAPE {'{1, 2, 4}}}	-from base	-widths {rst {1} cvld {1} crdy {1} xvld {1} xrdy {1} yvld {1} yrdy {1} ovld {1} ordy {1}}
+case	out	{OUT_SHAPE {'{4, 4}} COND_SHAPE {'{4, 4}} X_SHAPE {'{4, 4}} Y_SHAPE {'{4, 4}}}	-from base	-widths {rst {1} cvld {1} crdy {1} xvld {1} xrdy {1} yvld {1} yrdy {1} ovld {1} ordy {1}}
+case	out_only	{OUT_SHAPE {'{2, 4}} X_SHAPE {'{1, 4}}}	-from base	-widths {rst {1} cvld {1} crdy {1} xvld {1} xrdy {1} yvld {1} yrdy {1} ovld {1} ordy {1}}
+case	cond	{COND_SHAPE {'{2, 1}}}	-from base	-widths {rst {1} cvld {1} crdy {1} xvld {1} xrdy {1} yvld {1} yrdy {1} ovld {1} ordy {1}}
+case	x	{X_SHAPE {'{2, 1}}}	-from base	-widths {rst {1} cvld {1} crdy {1} xvld {1} xrdy {1} yvld {1} yrdy {1} ovld {1} ordy {1}}
+case	y	{Y_SHAPE {'{2, 1}}}	-from base	-widths {rst {1} cvld {1} crdy {1} xvld {1} xrdy {1} yvld {1} yrdy {1} ovld {1} ordy {1}}
+case	ram	{RAM_STYLE {"block"}}	-from base	-widths {rst {1} cvld {1} crdy {1} xvld {1} xrdy {1} yvld {1} yrdy {1} ovld {1} ordy {1}}
+case	defaults	{}	-from base	-omit {PE OUT_SHAPE COND_SHAPE X_SHAPE Y_SHAPE}	-widths {rst {1} cvld {1} crdy {1} xvld {1} xrdy {1} yvld {1} yrdy {1} ovld {1} ordy {1}}
