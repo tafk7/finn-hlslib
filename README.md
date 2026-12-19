@@ -295,9 +295,9 @@ in synthesis, a simulation-only module. A refusal shows a domain or a tie only w
 own check makes it: Vivado's `$error` or `$fatal` at elaboration (`Synth 8-6058`), XSim's at
 elaboration (`XSIM 43-4462`, `VRFC 10-8279`) or an `Error:`, `Fatal:` or `Failure:` line at the
 one-step simulation; or, for `-synthesis`, where synthesis lacks only the top's simulation-only
-units, as a build's does. A unit missing otherwise (`Synth 8-439`, `VRFC 10-2063`) or an analysis
-that failed is incomplete evidence, and any other refusal is no check of the top: each fails the
-check, naming the probe and the tool's line. The checks:
+units, as a build's does. A unit missing otherwise (`Synth 8-439`, `8-5826`, `VRFC 10-2063`,
+`10-2987`) or an analysis that failed is incomplete evidence, and any other refusal is no check of
+the top: each fails the check, naming the probe and the tool's line. The checks:
 
 - every pin the tools list belongs to a line, and every pin a line expands to is listed, with
   its direction and the protocol's width; each `-widths` holds; a tie fits its pin; Vivado reads

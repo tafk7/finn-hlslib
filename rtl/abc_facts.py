@@ -95,10 +95,12 @@ UNOPENED = {
 #: (a check in an initial block reports at the one-step simulation, an Error line)
 OWN_CHECK = ("Synth 8-6058", "XSIM 43-4462", "VRFC 10-8279")
 #: the messages in which Vivado and XSim report a unit a design instantiates that
-#: they do not find, each pattern taking the unit's name
+#: they do not find, a Verilog module or a VHDL entity, each pattern taking its name
 UNRESOLVED = {
     "Synth 8-439": re.compile(r"module '([^']+)' not found"),
+    "Synth 8-5826": re.compile(r"no such design unit '([^']+)'"),
     "VRFC 10-2063": re.compile(r"Module <([^>]+)> not found"),
+    "VRFC 10-2987": re.compile(r"'([^']+)' is not compiled in library"),
 }
 #: Vivado's echo of an elaboration, naming its design
 SYNTH_TOP = re.compile(r"Command: synth_design\b.*?-top (\S+)")

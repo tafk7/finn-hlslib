@@ -103,6 +103,71 @@ class Texts(unittest.TestCase):
         self.assertIn("VRFC 10-2861", abc_facts.first_lines(warn))
 
 
+class Refusals(unittest.TestCase):
+    """What refused a probe, as Vivado and XSim 2024.2 and 2026.1 print it: a top's
+    own check ($error or $fatal, at elaboration or in an initial block; a VHDL
+    assertion), a unit not found (a Verilog module, a VHDL entity), or another error."""
+
+    CHECKS: ClassVar[list[str]] = [
+        "ERROR: [Synth 8-6058] Synth Error: sv_error: A of 2 is above 1  [sv_error.sv:3]",
+        "ERROR: [XSIM 43-4462] File sv_error.sv, line 3: $error : sv_error: A of %0d is above 1",
+        "ERROR: [VRFC 10-8279] $fatal : sv_fatal: A of 2 is above 1 [sv_fatal.sv:3]",
+    ]
+    MISSING: ClassVar[list[tuple[str, str]]] = [
+        ("ERROR: [Synth 8-439] module 'nowhere' not found [sv_missing.sv:3]", "nowhere"),
+        (
+            (
+                "ERROR: [Synth 8-5826] no such design unit 'nowhere' in library 'work'"
+                " [vhd_missing.vhdl:10]"
+            ),
+            "nowhere",
+        ),
+        (
+            (
+                "ERROR: [VRFC 10-2063] Module <nowhere> not found while processing module"
+                " instance <bad.u> [sv_missing.sv:3]"
+            ),
+            "nowhere",
+        ),
+        (
+            (
+                "ERROR: [VRFC 10-2987] 'nowhere' is not compiled in library 'work'"
+                " [vhd_missing.vhdl:10]"
+            ),
+            "nowhere",
+        ),
+    ]
+
+    def test_classified(self):
+        for line in self.CHECKS:
+            with self.subTest(line=line):
+                failed = "ERROR: [Synth 8-6156] failed synthesizing module 'top' [top.sv:1]"
+                self.assertEqual(abc_facts.refusal(f"{failed}\n{line}\n"), ("check", line))
+        for line, unit in self.MISSING:
+            with self.subTest(line=line):
+                self.assertEqual(abc_facts.refusal(line + "\n"), ("unresolved", line))
+                self.assertEqual(abc_facts.unresolved_units(line), {unit})
+        other = "ERROR: [VRFC 10-1775] range must be bounded by constant expressions [top.sv:4]"
+        self.assertEqual(abc_facts.refusal(other), ("other", other))
+
+    def test_checks_at_the_step(self):
+        printed = (
+            "Error: sv_initial: A of 2 is above 1\n"
+            "Fatal: sv_initial_fatal: A of 2 is above 1\n"
+            "Failure: vhd_failure: A is above 1\n"
+            "ERROR: [XSIM 43-3225] Cannot find design unit work.x\n"
+        )
+        self.assertEqual(len(abc_facts.checks_at_step(printed)), 3)
+
+    def test_declared_units(self):
+        with tempfile.TemporaryDirectory() as d:
+            sv, vhdl = Path(d) / "a.sv", Path(d) / "b.vhdl"
+            sv.write_text("package p;\nendpackage\nmodule fifo_gauge #(int W)();\nendmodule\n")
+            vhdl.write_text("entity Gauge_E is\nend entity;\n")
+            self.assertEqual(abc_facts.declared_units(sv), {"p", "fifo_gauge"})
+            self.assertEqual(abc_facts.declared_units(vhdl), {"gauge_e"})
+
+
 class Pins(unittest.TestCase):
     """Each line of the facts expands to the pins its protocol names."""
 
