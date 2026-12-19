@@ -1,0 +1,18 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	passthru_axi: the parameters an instantiator binds and every pin,
+#	held to the tools' elaboration by ./run_tests.sh facts infra/passthru_axi.
+# @author	Thomas Keller <github@tafk.dev>
+#
+# Wiring only: no clock, no reset; the stream passes through.
+#############################################################################
+
+param	DATA_WIDTH	{int unsigned}
+
+stream	s_axis	receiver
+stream	m_axis	transmitter
+
+case	base	{DATA_WIDTH {8}}	-widths {s_axis_tdata {8} m_axis_tdata {8}}
+case	width	{DATA_WIDTH {16}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {16}}
