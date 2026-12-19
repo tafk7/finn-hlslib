@@ -45,17 +45,20 @@ among the synthesis sources (listed, Verilog `$readmem`).
 
 `facts()` reads the facts of a canonical top, `<top>.facts` beside its .abc in the
 .abc's command syntax, read by a parser of its own: the parameters an instantiator
-may bind (`param`), every pin, by a line per clock, reset, stream and bus and one per
-side-band pin (`clock`, `reset`, `stream`, `axilite`, `aximm`, `pin`), the cases at
-which the tools elaborate the top (`case`) and the width mismatches inside it that are
-intended (`mismatch`). A braced word is taken verbatim; a case's values are name and
-braced-value pairs, each a SystemVerilog literal (`literal()`, `render()`). Where the
-top's closure declares options, each case states its selection, `-options {...}` or
-inherited by `-from`. A case with `-refused <NAME>` or `-lacks {<unit> ...}` is one the
-tools must refuse, by the top's own check naming the parameter or for want of the
-units, each tool of its `-tools` in each of its views. A top without a `clock` line is
-clockless: its streams and pins name no clock, and it has no reset, bus or `-clock`.
-Builds do not read them; `./run_tests.sh facts <group>/<top>` holds them to the tools.
+may bind (`param`), the ties between them at named values (`tie`), every pin, by a
+line per clock, reset, stream and bus and one per side-band pin (`clock`, `reset`,
+`stream`, `axilite`, `aximm`, `pin`), the cases at which the tools elaborate the top
+(`case`), the width mismatches inside it that are intended (`mismatch`) and the guards
+of the top the format cannot state (`unstated`). A braced word is taken verbatim; a
+case's values are name and braced-value pairs, each a SystemVerilog literal
+(`literal()`, `render()`). Where the top's closure declares options, each case states
+its selection, `-options {...}` or inherited by `-from`. A case with `-refused` (and
+`-mentions <NAME>`) or `-lacks {<unit> ...}` is one the tools must refuse, the one change
+from its accepted parent `-from` names: one parameter moved, or an option withheld,
+each tool of its `-tools` in each of its views. A top without a `clock` line is
+declared clockless: its streams and pins name no clock, and it has no reset, bus or
+`-clock`. Builds do not read them; `./run_tests.sh facts <group>/<top>` witnesses them
+with the tools.
 
 The reader refuses a description with a `Refusal` (a missing file with `NotFound`),
 whose message names the file and line, the module or the argument at fault; the
@@ -454,6 +457,7 @@ _RANGES = {"int unsigned": (0, 2**32 - 1), "int": (-(2**31), 2**31 - 1)}
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
 _FACTS_DIRECTIVES = {
     "param",
+    "tie",
     "clock",
     "reset",
     "stream",
@@ -462,6 +466,7 @@ _FACTS_DIRECTIVES = {
     "pin",
     "case",
     "mismatch",
+    "unstated",
 }
 #: the clock a pin is synchronous to where its line names none, in a top with a clock
 CLOCK = "ap_clk"
@@ -478,10 +483,9 @@ class Param:
     """A parameter of a top that an instantiator may bind (`param`): its type, the
     packed (`bit`, `logic`) and unpacked extents of an array, whether the top gives
     it a default, and the values the top accepts where fewer than its type holds:
-    `values`, a fixed domain; `minimum`, `maximum`, bounds; `synthesis`, the values
-    synthesis accepts where they are fewer. `tied` names the parameters the top ties
-    it to by its own check, which refuses it moved to `alone`. A parameter naming
-    files the top opens says how (`opens`: `file`, the name, or `prefix`, the
+    `values`, a fixed domain; `minimum`, `maximum`, bounds; `pow2`, powers of two
+    alone; `synthesis`, the values synthesis accepts where they are fewer. A parameter
+    naming files the top opens says how (`opens`: `file`, the name, or `prefix`, the
     beginning of the names) and what the top does where one is missing (`missing`:
     `ignored` or `refused`)."""
 
@@ -494,11 +498,40 @@ class Param:
     values: tuple[Value, ...] = ()
     minimum: int | None = None
     maximum: int | None = None
+    pow2: bool = False
     synthesis: tuple[Value, ...] = ()
-    tied: tuple[str, ...] = ()
-    alone: Value | None = None
     opens: str | None = None
     missing: str | None = None
+
+
+@dataclass(frozen=True)
+class Tie:
+    """A tie (`tie`): from the anchor case `anchor` (the first case the tools accept
+    where None), the parameter `name` moved to `value` together with each partner moved
+    to its value is accepted, `name` moved alone is refused, and, with two partners or
+    more, `name` moved with every partner but one is refused. A statement at those
+    tuples in the anchor's context, no more. `texts` keeps each literal as stated."""
+
+    name: str
+    value: Value
+    partners: tuple[tuple[str, Value], ...]
+    line: int
+    texts: dict[str, str] = field(default_factory=dict)
+    anchor: str | None = None
+
+
+@dataclass(frozen=True)
+class Unstated:
+    """A guard of the top the format cannot state (`unstated`): its `kind`, `element`
+    (over an array's elements) or `relation` (between parameters: divisibility, order,
+    a mode excluding another), the stated parameters it constrains, the source lines
+    that enforce it (file, line) and what it requires, in words."""
+
+    kind: str
+    names: tuple[str, ...]
+    sites: tuple[tuple[str, int], ...]
+    text: str
+    line: int
 
 
 @dataclass(frozen=True)
@@ -517,12 +550,14 @@ class Clock:
 
 @dataclass(frozen=True)
 class Reset:
-    """A reset (`reset`): one 1-bit input, active low, synchronous to `clock`."""
+    """A reset (`reset`): one 1-bit input, synchronous to `clock`, asserted at the level
+    `active` (`low`, as `ap_rst_n`, or `high`)."""
 
     directive: ClassVar[str] = "reset"
     pin: str
     line: int
     clock: str | None = CLOCK
+    active: str = "low"
 
     @property
     def named(self) -> str:
@@ -534,8 +569,9 @@ class Reset:
 class Stream:
     """An AXI stream (`stream`): `<prefix>_tdata`, `_tvalid` and `_tready`, with the
     signals of `extra` (`tlast`, `tkeep`) in `tdata`'s direction; a receiver's
-    `tdata` is an input, a transmitter's an output. A clockless top's stream names no
-    `clock`: it passes through."""
+    `tdata` is an input, a transmitter's an output. `pins` names the pin of each signal
+    where the pins are not named after the stream (`-pins`), the stream's name then
+    being the channel's. A clockless top's stream names no `clock`: it passes through."""
 
     directive: ClassVar[str] = "stream"
     prefix: str
@@ -543,11 +579,22 @@ class Stream:
     line: int
     extra: tuple[str, ...] = ()
     clock: str | None = CLOCK
+    pins: tuple[tuple[str, str], ...] = ()
 
     @property
     def named(self) -> str:
         """The name its line declares it by."""
         return self.prefix
+
+    @property
+    def signals(self) -> dict[str, str]:
+        """Each signal of the stream (`tdata`, `tvalid`, `tready`, then `extra`) and
+        its pin."""
+        mapped = dict(self.pins)
+        return {
+            s: mapped.get(s, f"{self.prefix}_{s}")
+            for s in ("tdata", "tvalid", "tready", *self.extra)
+        }
 
 
 @dataclass(frozen=True)
@@ -616,10 +663,11 @@ class Case:
     none where the top declares none). `parameters` holds each value as read, `texts`
     the literal as the file states it.
 
-    A case the tools must refuse states why: `refused`, the parameter a message of the
-    top's own check names, or `lacks`, the units whose absence refuses it, each named;
-    `tools` are those that must refuse it, each in each of its views it elaborates
-    (Vivado the synthesis view alone)."""
+    A case the tools must refuse is one change from its accepted parent `parent`:
+    `refused`, one parameter moved, the error message naming `mentions` where given; or
+    `lacks`, an option withheld, refused for want of exactly those units. `tools` are
+    those that must refuse it, each in each of its views it elaborates (Vivado the
+    synthesis view alone)."""
 
     name: str
     parameters: dict[str, Value]
@@ -630,14 +678,16 @@ class Case:
     widths: dict[str, int] = field(default_factory=dict)
     generate: tuple[str, ...] = ()
     options: tuple[str, ...] = ()
-    refused: str | None = None
+    refused: bool = False
+    mentions: str | None = None
     lacks: tuple[str, ...] = ()
     tools: tuple[str, ...] = TOOLS
+    parent: str | None = None
 
     @property
     def accepted(self) -> bool:
         """Whether the tools must accept the case: it states no refusal."""
-        return self.refused is None and not self.lacks
+        return not self.refused and not self.lacks
 
     @property
     def elaborations(self) -> tuple[tuple[str, str], ...]:
@@ -663,7 +713,8 @@ class Mismatch:
 @dataclass(frozen=True)
 class Facts:
     """The facts file of a canonical top: its parameters, the lines that declare its
-    pins (in the file's order), its cases and its intended width mismatches."""
+    pins (in the file's order), its cases, its intended width mismatches, its ties and
+    the guards it leaves unstated."""
 
     top: str
     path: Path
@@ -671,6 +722,12 @@ class Facts:
     declarations: tuple[Declaration, ...]
     cases: tuple[Case, ...]
     mismatches: tuple[Mismatch, ...]
+    ties: tuple[Tie, ...] = ()
+    unstated: tuple[Unstated, ...] = ()
+
+    def case(self, name: str) -> Case | None:
+        """The case of that name, or None where the file states none."""
+        return next((c for c in self.cases if c.name == name), None)
 
     def param(self, name: str) -> Param | None:
         """The parameter of that name, or None where the file states none."""
@@ -1025,19 +1082,8 @@ def _param(words: list[_Word], line: int, path: Path) -> Param:
         raise Refusal(f"{where}: {at}: type {type_} is none of {', '.join(TYPES)}")
     o = _options(
         rest,
-        {"default"},
-        {
-            "packed",
-            "dims",
-            "values",
-            "min",
-            "max",
-            "synthesis",
-            "tied",
-            "alone",
-            "opens",
-            "missing",
-        },
+        {"default", "pow2"},
+        {"packed", "dims", "values", "min", "max", "synthesis", "opens", "missing"},
         where,
     )
 
@@ -1047,7 +1093,6 @@ def _param(words: list[_Word], line: int, path: Path) -> Param:
     def word(key: str) -> str | None:
         return o[key].text if key in o else None
 
-    alone = _literal(_braced(o["alone"], where, at, "alone"), where, at) if "alone" in o else None
     p = Param(
         name.text,
         type_,
@@ -1058,28 +1103,35 @@ def _param(words: list[_Word], line: int, path: Path) -> Param:
         values=tuple(_literal(w.text, where, at) for w in listed("values")),
         minimum=_integer(o["min"], where, f"{at}: -min") if "min" in o else None,
         maximum=_integer(o["max"], where, f"{at}: -max") if "max" in o else None,
+        pow2="pow2" in o,
         synthesis=tuple(_literal(w.text, where, at) for w in listed("synthesis")),
-        tied=_names(o["tied"], path, f"{at}: -tied") if "tied" in o else (),
-        alone=alone,
         opens=word("opens"),
         missing=word("missing"),
     )
     if p.packed and p.type not in ("bit", "logic"):
         raise Refusal(f"{where}: {at}: -packed is for a bit or logic vector")
-    if (p.minimum is not None or p.maximum is not None) and p.type not in _INTEGRAL:
-        raise Refusal(f"{where}: {at}: -min and -max bound an integral type")
+    if (p.minimum is not None or p.maximum is not None or p.pow2) and p.type not in _INTEGRAL:
+        raise Refusal(f"{where}: {at}: -min, -max and -pow2 bound an integral type")
+    if (p.minimum is not None or p.maximum is not None or p.pow2) and p.dims:
+        raise Refusal(f"{where}: {at}: -min, -max and -pow2 bound a scalar, not an array")
     if p.minimum is not None and p.maximum is not None and p.minimum > p.maximum:
         raise Refusal(f"{where}: {at}: -min {p.minimum} lies above -max {p.maximum}")
-    for v in p.values + p.synthesis + (() if p.alone is None else (p.alone,)):
+    if p.pow2:
+        if p.values:
+            raise Refusal(f"{where}: {at}: -pow2 or -values, not both")
+        for bound, value in (("-min", p.minimum), ("-max", p.maximum)):
+            if value is not None and not _power_of_two(value):
+                raise Refusal(f"{where}: {at}: {bound} {value} is no power of two, under -pow2")
+    for v in p.values + p.synthesis:
         if not _of_type(p, v):
             raise Refusal(f"{where}: {at}: {render(v)} is no value of {p.type}")
     for v in p.values + p.synthesis:
         if not _bounded(p, v):
-            raise Refusal(f"{where}: {at}: {render(v)} lies outside -min and -max")
+            raise Refusal(f"{where}: {at}: {render(v)} lies outside -min, -max and -pow2")
+    if len(set(p.values)) != len(p.values):
+        raise Refusal(f"{where}: {at}: -values names a value twice")
     if p.values and p.synthesis and not set(p.synthesis) <= set(p.values):
         raise Refusal(f"{where}: {at}: -synthesis names values outside -values")
-    if bool(p.tied) != (p.alone is not None):
-        raise Refusal(f"{where}: {at}: -tied and -alone go together")
     if (p.opens is None) != (p.missing is None):
         raise Refusal(f"{where}: {at}: -opens and -missing go together")
     if p.opens is not None:
@@ -1090,10 +1142,17 @@ def _param(words: list[_Word], line: int, path: Path) -> Param:
     return p
 
 
+def _power_of_two(value: int) -> bool:
+    return value >= 1 and value & (value - 1) == 0
+
+
 def _bounded(p: Param, value: Value) -> bool:
-    """Whether each integer of a value lies within the parameter's -min and -max."""
+    """Whether each integer of a value lies within the parameter's -min and -max, and
+    is a power of two under -pow2."""
     return all(
-        (p.minimum is None or v >= p.minimum) and (p.maximum is None or v <= p.maximum)
+        (p.minimum is None or v >= p.minimum)
+        and (p.maximum is None or v <= p.maximum)
+        and (not p.pow2 or _power_of_two(v))
         for v in _flat(value)
         if isinstance(v, int)
     )
@@ -1127,8 +1186,11 @@ def _declaration(cmd: str, words: list[_Word], line: int, path: Path) -> Declara
     if not words or not _IDENT.fullmatch(head[0]):
         raise Refusal(f"{where}: {cmd} takes a name first")
     if cmd == "reset":
-        o = _options(words[1:], set(), {"clock"}, where)
-        return Reset(head[0], line, o["clock"].text if "clock" in o else None)
+        o = _options(words[1:], set(), {"clock", "active"}, where)
+        active = o["active"].text if "active" in o else "low"
+        if active not in ("low", "high"):
+            raise Refusal(f"{where}: reset {head[0]}: -active low|high")
+        return Reset(head[0], line, o["clock"].text if "clock" in o else None, active)
     if cmd == "aximm":
         o = _options(words[1:], {"read", "write"}, {"prefix", "absent", "clock"}, where)
         if "read" in o and "write" in o:
@@ -1145,11 +1207,23 @@ def _declaration(cmd: str, words: list[_Word], line: int, path: Path) -> Declara
     if cmd == "stream":
         if len(words) < 2 or head[1] not in ("receiver", "transmitter"):
             raise Refusal(f"{where}: stream takes a prefix, receiver or transmitter, and options")
-        o = _options(words[2:], set(), {"with", "clock"}, where)
+        o = _options(words[2:], set(), {"with", "clock", "pins"}, where)
         extra = _names(o["with"], path, f"stream {head[0]} -with") if "with" in o else ()
         if not set(extra) <= {"tlast", "tkeep"}:
             raise Refusal(f"{where}: stream {head[0]}: -with takes tlast and tkeep")
-        return Stream(head[0], head[1], line, extra, o["clock"].text if "clock" in o else None)
+        pins: tuple[tuple[str, str], ...] = ()
+        if "pins" in o:
+            items = _names(o["pins"], path, f"stream {head[0]} -pins")
+            pins = tuple(zip(items[::2], items[1::2], strict=False))
+            signals = ("tdata", "tvalid", "tready", *extra)
+            if len(items) % 2 or sorted(s for s, _ in pins) != sorted(signals):
+                raise Refusal(
+                    f"{where}: stream {head[0]}: -pins names the pin of each of its signals,"
+                    f" {{{' '.join(f'{s} <pin>' for s in signals)}}}"
+                )
+        return Stream(
+            head[0], head[1], line, extra, o["clock"].text if "clock" in o else None, pins
+        )
     if len(words) < 2 or head[1] not in ("in", "out"):
         raise Refusal(f"{where}: pin takes a name, in or out, and options")
     o = _options(words[2:], set(), {"clock", "tie"}, where)
@@ -1176,7 +1250,7 @@ def _case(
     at = f"case {name.text}"
     o = _options(
         rest,
-        set(),
+        {"refused"},
         {
             "from",
             "omit",
@@ -1185,7 +1259,7 @@ def _case(
             "widths",
             "generate",
             "options",
-            "refused",
+            "mentions",
             "lacks",
             "tools",
         },
@@ -1229,23 +1303,26 @@ def _case(
     generate = tuple(w.text for w in _items(o["generate"], path)) if "generate" in o else None
     if generate == ():
         raise Refusal(f"{where}: {at}: -generate takes a command")
-    refused = o["refused"].text if "refused" in o else None
-    if refused is not None and not _IDENT.fullmatch(refused):
-        raise Refusal(f"{where}: {at}: -refused takes the name of a parameter")
+    refused = "refused" in o
+    mentions = o["mentions"].text if "mentions" in o else None
+    if mentions is not None and (not refused or not _IDENT.fullmatch(mentions)):
+        raise Refusal(f"{where}: {at}: -mentions names a parameter, with -refused")
     lacks = _names(o["lacks"], path, f"{at}: -lacks") if "lacks" in o else ()
-    if refused is not None and lacks:
+    if refused and lacks:
         raise Refusal(f"{where}: {at}: a case is refused for one reason, -refused or -lacks")
     if "lacks" in o and (not lacks or any(not _IDENT.fullmatch(u) for u in lacks)):
         raise Refusal(f"{where}: {at}: -lacks takes the names of units")
     tools = _names(o["tools"], path, f"{at}: -tools") if "tools" in o else TOOLS
-    if "tools" in o and refused is None and not lacks:
+    if "tools" in o and not refused and not lacks:
         raise Refusal(
             f"{where}: {at}: -tools names the tools that refuse a case, with -refused or -lacks"
         )
     if not set(tools) <= set(TOOLS):
         raise Refusal(f"{where}: {at}: -tools among {' '.join(TOOLS)}")
-    if (refused is not None or lacks) and widths:
+    if (refused or lacks) and widths:
         raise Refusal(f"{where}: {at}: -widths: the tools read no pin of a case they refuse")
+    if refused or lacks:
+        _one_change(base, texts, o, effective, where, at, bool(lacks))
     case = Case(
         name.text,
         {k: _literal(t, where, f"{at}: {k}") for k, t in texts.items()},
@@ -1257,12 +1334,100 @@ def _case(
         generate if generate is not None else (base.generate if base else ()),
         effective,
         refused,
+        mentions,
         lacks,
         tuple(t for t in TOOLS if t in tools),
+        base.name if base is not None else None,
     )
     if not case.elaborations:
         raise Refusal(f"{where}: {at}: -tools {{vivado}} elaborates the synthesis view alone")
     return case
+
+
+def _one_change(
+    base: Case | None,
+    texts: dict[str, str],
+    o: dict[str, "_Word | bool"],
+    chosen: tuple[str, ...],
+    where: str,
+    at: str,
+    lacks: bool,
+) -> None:
+    """A case the tools refuse is its accepted parent with one change: a parameter
+    moved (`-refused`) or an option withheld (`-lacks`), nothing else."""
+    if base is None or not base.accepted:
+        raise Refusal(
+            f"{where}: {at}: a refused case names the accepted case it changes, -from <case>"
+        )
+    for option in ("omit", "views", "part", "generate"):
+        if option in o:
+            raise Refusal(
+                f"{where}: {at}: -{option}: a refused case keeps its parent's values, views,"
+                " part and generator"
+            )
+    moved = sorted(k for k in set(texts) | set(base.texts) if texts.get(k) != base.texts.get(k))
+    if lacks:
+        if moved:
+            raise Refusal(
+                f"{where}: {at}: -lacks withholds an option at its parent's values, but it moves"
+                f" {' '.join(moved)}"
+            )
+        if not set(chosen) < set(base.options) or "options" not in o:
+            raise Refusal(f"{where}: {at}: -lacks withholds an option its parent -from takes")
+        return
+    if len(moved) != 1:
+        raise Refusal(
+            f"{where}: {at}: -refused moves one parameter of its parent, not"
+            f" {' '.join(moved) or 'none'}"
+        )
+    if "options" in o:
+        raise Refusal(f"{where}: {at}: -options: a refused case keeps its parent's options")
+
+
+def _tie(words: list[_Word], line: int, path: Path) -> Tie:
+    where = f"{path}:{line}"
+    if len(words) < 2 or not _IDENT.fullmatch(words[0].text) or not words[1].braced:
+        raise Refusal(
+            f"{where}: tie takes a name, its braced value and -with {{<NAME> {{<v>}} ...}}"
+        )
+    name, value, *rest = words
+    at = f"tie {name.text}"
+    o = _options(rest, set(), {"with", "from"}, where)
+    if "with" not in o:
+        raise Refusal(f"{where}: {at}: -with {{<NAME> {{<v>}} ...}} names its partners")
+    partners = _pairs(o["with"], path, f"{at}: -with")
+    if not partners or any(n == name.text for n, _ in partners):
+        raise Refusal(f"{where}: {at}: -with names one partner or more, other than {name.text}")
+    texts = {name.text: value.text, **dict(partners)}
+    return Tie(
+        name.text,
+        _literal(value.text, where, at),
+        tuple((n, _literal(v, where, f"{at}: {n}")) for n, v in partners),
+        line,
+        texts,
+        o["from"].text if "from" in o else None,
+    )
+
+
+def _unstated(words: list[_Word], line: int, path: Path) -> Unstated:
+    where = f"{path}:{line}"
+    if len(words) != 4 or words[0].text not in ("element", "relation"):
+        raise Refusal(
+            f"{where}: unstated takes element|relation, its parameters, its sites and what"
+            " it requires"
+        )
+    names = _names(words[1], path, "unstated")
+    if not names:
+        raise Refusal(f"{where}: unstated names the parameters it constrains")
+    sites = []
+    for site in _items(words[2], path):
+        file, _, number = site.text.rpartition(":")
+        if not file or not number.isdigit():
+            raise Refusal(f"{where}: unstated: {site.text} is no file:line")
+        sites.append((file, int(number)))
+    if not sites or not words[3].text.strip():
+        raise Refusal(f"{where}: unstated names its sites and what it requires")
+    return Unstated(words[0].text, names, tuple(sites), words[3].text, line)
 
 
 def _mismatch(words: list[_Word], line: int, path: Path) -> Mismatch:
@@ -1290,6 +1455,8 @@ def facts(module: str) -> Facts:
     declarations: list[Declaration] = []
     cases: dict[str, Case] = {}
     mismatches: list[Mismatch] = []
+    ties: list[Tie] = []
+    unstated: list[Unstated] = []
     for command in _split(path.read_text(), path):
         head, *words = command
         cmd, line = head.text, head.line
@@ -1311,6 +1478,10 @@ def facts(module: str) -> Facts:
             cases[c.name] = c
         elif cmd == "mismatch":
             mismatches.append(_mismatch(words, line, path))
+        elif cmd == "tie":
+            ties.append(_tie(words, line, path))
+        elif cmd == "unstated":
+            unstated.append(_unstated(words, line, path))
         elif cmd in _ABC_DIRECTIVES:
             raise Refusal(f"{where}: {cmd} is a directive of an .abc file, not of facts")
         else:
@@ -1321,8 +1492,6 @@ def facts(module: str) -> Facts:
         for extent in p.packed + p.dims:
             if _IDENT.fullmatch(extent) and extent not in names:
                 raise Refusal(f"{where}: extent {extent} names no stated parameter")
-        if p.name in p.tied or not set(p.tied) <= names:
-            raise Refusal(f"{where}: -tied names other stated parameters")
     clocks = {d.pin for d in declarations if isinstance(d, Clock)}
     for i, d in enumerate(declarations):
         if isinstance(d, Clock):
@@ -1345,8 +1514,6 @@ def facts(module: str) -> Facts:
             raise Refusal(f"{at}: its clock {d.clock} is declared by no clock line")
     if not cases:
         raise Refusal(f"{path}: no case")
-    if not any(c.accepted for c in cases.values()):
-        raise Refusal(f"{path}: no case the tools accept, only cases they refuse")
     for c in cases.values():
         where = f"{path}:{c.line}: case {c.name}"
         for key, value in c.parameters.items():
@@ -1361,10 +1528,38 @@ def facts(module: str) -> Facts:
         for p in params:
             if not p.default and p.name not in c.parameters:
                 raise Refusal(f"{where}: omits {p.name}, which has no default")
-        if c.refused is not None and c.refused not in names:
-            raise Refusal(f"{where}: -refused {c.refused}, which is no stated parameter")
+        if c.mentions is not None and c.mentions not in names:
+            raise Refusal(f"{where}: -mentions {c.mentions}, which is no stated parameter")
+    first = next(c for c in cases.values() if c.accepted)
+    for tie in ties:
+        where = f"{path}:{tie.line}: tie {tie.name}"
+        anchor = cases.get(tie.anchor) if tie.anchor is not None else first
+        if anchor is None or not anchor.accepted:
+            raise Refusal(f"{where}: -from {tie.anchor}, which is no case the tools accept")
+        for key, value in ((tie.name, tie.value), *tie.partners):
+            p = next((q for q in params if q.name == key), None)
+            if p is None:
+                raise Refusal(f"{where}: {key} is no stated parameter")
+            if not _of_type(p, value):
+                raise Refusal(f"{where}: {key} {{{tie.texts[key]}}} is no value of {p.type}")
+            if anchor.texts.get(key) == tie.texts[key]:
+                raise Refusal(
+                    f"{where}: {key} {{{tie.texts[key]}}} is case {anchor.name}'s own value: a"
+                    " tie moves each of its parameters"
+                )
+    for u in unstated:
+        for key in u.names:
+            if key not in names:
+                raise Refusal(f"{path}:{u.line}: unstated: {key} is no stated parameter")
     return Facts(
-        abc.stem, path, tuple(params), tuple(declarations), tuple(cases.values()), tuple(mismatches)
+        abc.stem,
+        path,
+        tuple(params),
+        tuple(declarations),
+        tuple(cases.values()),
+        tuple(mismatches),
+        tuple(ties),
+        tuple(unstated),
     )
 
 

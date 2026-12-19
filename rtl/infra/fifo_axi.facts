@@ -31,3 +31,6 @@ case	ultra	{DEPTH {5000} DATA_WIDTH {72} RAM_STYLE {"ultra"}}
 case	narrow	{DEPTH {600} DATA_WIDTH {13} COUNT_WIDTH {10}}	-widths {count {10} maxcount {10}}
 case	gauge	{DEPTH {37} DATA_WIDTH {8} GAUGE {1}}	-views {simulation}
 case	gauge_log	{DATA_LOGFILE {"fifo_axi_gauge.log"} LOG_VERBOSE {1} LOG_FLUSH_CYCLES {100}}	-from gauge
+
+# Guards the format cannot state, each with the lines that enforce it
+unstated	relation	{DEPTH RAM_STYLE}	{fifo.sv:174}	{the occupancy counter holds the capacity RAM_STYLE gives DEPTH}

@@ -23,13 +23,13 @@ param	PE	{int unsigned}
 param	SIMD	{int unsigned}
 # pixel lanes serve the per-channel dot products: the input generator's taps
 # (NB) and the output reorder's results per beat (R_I) follow them
-param	LANES	{int unsigned}	-default	-tied {DEPTHWISE REORDER R_I NB}	-alone {2}
-param	TH	{int unsigned}	-default
+param	LANES	{int unsigned}	-default	-min 1
+param	TH	{int unsigned}	-default	-min 1
 param	WSIMD	{int unsigned}	-default
 param	SEGMENTLEN	{int unsigned}	-default
 param	ACTIVATION_WIDTH	{int unsigned}
 param	WEIGHT_WIDTH	{int unsigned}
-param	ACCU_WIDTH	{int unsigned}
+param	ACCU_WIDTH	{int unsigned}	-min 1
 param	NARROW_WEIGHTS	bit	-default
 param	SIGNED_ACTIVATIONS	bit	-default
 param	PUMPED_COMPUTE	bit	-default
@@ -44,8 +44,7 @@ param	FABRIC_COMB_DEPTH	{int unsigned}	-default
 param	FABRIC_ACC_KIND	{int unsigned}	-default
 param	FABRIC_BOOTH	bit	-default
 # an XNOR popcount takes 1-bit bipolar operands on the fabric
-param	FABRIC_BIPOLAR	bit	-default	\
-	-tied {FABRIC WEIGHT_WIDTH ACTIVATION_WIDTH SIGNED_ACTIVATIONS}	-alone {1}
+param	FABRIC_BIPOLAR	bit	-default
 param	FABRIC_PRELOAD	{int unsigned}	-default
 param	FABRIC_CACHE	string	-default	-opens file	-missing refused
 # behavioural models in place of the DSP slices and the trees, for simulation
@@ -71,7 +70,7 @@ param	FM_SIZE	{int unsigned}	-default
 param	D	{int unsigned}	-default
 param	DIMS	{int unsigned}	-dims {D}	-default
 param	COEFS	{int unsigned}	-dims {D}	-default
-param	LAST_MASK	{int unsigned}	-default	-tied {D}	-alone {4}
+param	LAST_MASK	{int unsigned}	-default
 param	LANE_COEF	{int unsigned}	-default
 param	NB	{int unsigned}	-default
 param	K	{int unsigned}	-default
@@ -142,6 +141,10 @@ case	fc	{VERSION {1} DEPTHWISE {0} PE {2} SIMD {4} LANES {1} TH {1} WSIMD {8} SE
 	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
 case	fc_narrow	{NARROW_WEIGHTS {1}}	-from fc	\
 	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+# the read nest at its defaults: one level of one element, tlast on every beat (D
+# omitted alone leaves fc's LAST_MASK 2 selecting a level beyond D 1)
+case	fc_nest_defaults	{}	-from fc	-omit {FM_SIZE D DIMS COEFS LAST_MASK}	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
 case	dw_lanes	{VERSION {1} DEPTHWISE {1} PE {2} SIMD {1} LANES {2} TH {1} WSIMD {2} SEGMENTLEN {0}
 		ACTIVATION_WIDTH {3} WEIGHT_WIDTH {4} ACCU_WIDTH {10} NARROW_WEIGHTS {0}
 		SIGNED_ACTIVATIONS {0} PUMPED_COMPUTE {0} C {4} E {2} IH {6} IW {8}
@@ -208,8 +211,75 @@ case	fabric	{FABRIC {1} FABRIC_FAMILY {2} FABRIC_DEPTH {4} FABRIC_COMB_DEPTH {1}
 case	fabric_behavioral	{COMPRESSOR_BEHAVIORAL {1}}	-from fabric	-views {simulation}
 case	fabric_withheld	{}	-from fabric	-options {}	-lacks {compress_dotp}
 
+# Tiling: the weight tile of PE*SIMD/WSIMD beats is refilled within TH beats
+case	fc_tiled	{TH {2}}	-from fc	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+
+# The column buffer's depth: colbuf_window refuses one below its least,
+# KW/WIN_G + (SW+WIN_G-1)/WIN_G, 4 here; WIN_D 0 takes the least. Its message
+# names its own D, not WIN_D, so the refusal claims no mention.
+case	conv_colbuf	{WIN_COLBUF {1} DH {1} WIN_D {4}}	-from conv_dil21	\
+	-widths {s_axis_weights_tdata {72} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+case	conv_colbuf_least	{WIN_D {0}}	-from conv_colbuf	\
+	-widths {s_axis_weights_tdata {72} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+case	conv_colbuf_short	{WIN_D {3}}	-from conv_colbuf	-refused
+
 # No result fits in no bits: the top's own check refuses ACCU_WIDTH 0, with and
 # without the compressor, and on the DSP58's INT8 core
-case	accu_zero	{ACCU_WIDTH {0}}	-from fc	-refused ACCU_WIDTH
-case	accu_zero_compressor	{ACCU_WIDTH {0}}	-from compressor	-refused ACCU_WIDTH
-case	accu_zero_int8	{ACCU_WIDTH {0}}	-from segment_simd18	-refused ACCU_WIDTH
+case	accu_zero	{ACCU_WIDTH {0}}	-from fc	-refused	-mentions ACCU_WIDTH
+case	accu_zero_compressor	{ACCU_WIDTH {0}}	-from compressor	-refused	-mentions ACCU_WIDTH
+case	accu_zero_int8	{ACCU_WIDTH {0}}	-from segment_simd18	-refused	-mentions ACCU_WIDTH
+
+# Modes that exclude one another, each from a case in the mode: a tie where one
+# partner lifts the guard, else a refusal-only case naming the parameter
+# an XNOR popcount takes 1-bit operands on the fabric (dotp_axi.sv:164)
+tie	FABRIC_BIPOLAR	{1}	-with {WEIGHT_WIDTH {1} ACTIVATION_WIDTH {1}}	-from fabric
+# the fabric dot product neither tiles nor pumps (dotp_axi.sv:168)
+tie	TH	{2}	-with {FABRIC {0}}	-from fabric
+tie	PUMPED_COMPUTE	{1}	-with {FABRIC {0}}	-from fabric
+# pumping an input of SIMD 1 (dotp_axi.sv:156)
+case	dw_lanes_pumped	{PUMPED_COMPUTE {1}}	-from dw_lanes	-refused	-mentions SIMD
+# tiling needs broadcast activations and no pumping (dotp_axi.sv:173, :177)
+case	dw_lanes_tiled	{TH {2}}	-from dw_lanes	-refused	-mentions TH
+case	fc_tiled_pumped	{PUMPED_COMPUTE {1}}	-from fc_tiled	-refused	-mentions TH
+# WSIMD divides PE*SIMD, and the tile is refilled within TH beats (dotp_axi.sv:181, :185)
+case	fc_tiled_wsimd	{WSIMD {3}}	-from fc_tiled	-refused	-mentions WSIMD
+tie	WSIMD	{2}	-with {TH {4}}	-from fc_tiled
+# LAST_MASK selects levels of the read nest's D (dotprod.sv:195)
+case	fc_last_mask	{LAST_MASK {4}}	-from fc	-refused	-mentions LAST_MASK
+# pixel lanes need the output reorder, which takes LANES results per beat
+# (dotprod.sv:199, :203)
+case	dw_lanes_unordered	{REORDER {0}}	-from dw_lanes	-refused	-mentions LANES
+case	dw_lanes_r_i	{R_I {1}}	-from dw_lanes	-refused	-mentions R_I
+# the window: WIN_G divides KW; folding and the column buffer serve dense windows
+# without dilation; the column buffer needs DH 1; WIN_R splits the window's beat
+# (dotprod.sv:179, :183, :187, :191). WIN_G's refusal names the window's own G, so
+# it claims no mention.
+case	conv_win_g	{WIN_G {2}}	-from conv_dil21	-refused
+tie	DW	{2}	-with {WIN_FOLD {0}}	-from conv_dil21
+tie	DH	{2}	-with {WIN_COLBUF {0}}	-from conv_colbuf
+case	conv_win_r	{WIN_R {5}}	-from conv_dil21	-refused	-mentions WIN_R
+
+# Guards the format cannot state, each with the lines that enforce it
+unstated	relation	{SEGMENTLEN SIMD VERSION WEIGHT_WIDTH ACTIVATION_WIDTH}	{dotp_axi.sv:143}	{on the INT8 core, SEGMENTLEN is at most its chain length}
+unstated	relation	{DEPTHWISE LANES}	{dotp_axi.sv:148}	{dense dot products take one pixel lane}
+unstated	relation	{PUMPED_COMPUTE SIMD}	{dotp_axi.sv:156}	{pumping needs SIMD above 1}
+unstated	relation	{FABRIC_BIPOLAR FABRIC WEIGHT_WIDTH ACTIVATION_WIDTH SIGNED_ACTIVATIONS}	{dotp_axi.sv:164}	{an XNOR popcount takes unsigned 1-bit operands on the fabric}
+unstated	relation	{FABRIC TH PUMPED_COMPUTE}	{dotp_axi.sv:168}	{the fabric dot product neither tiles nor pumps}
+unstated	relation	{TH DEPTHWISE PUMPED_COMPUTE}	{dotp_axi.sv:173 dotp_axi.sv:177}	{tiling needs dense dot products and no pumping}
+unstated	relation	{WSIMD PE SIMD TH}	{dotp_axi.sv:181 dotp_axi.sv:185 dotp_weights_tile.sv:39}	{at TH above 1, WSIMD divides PE*SIMD and PE*SIMD/WSIMD is at most TH}
+unstated	relation	{ACTIVATION_WIDTH WEIGHT_WIDTH SIGNED_ACTIVATIONS NARROW_WEIGHTS VERSION SIMD}	{dotp.sv:136 dotp.sv:140 dotp.sv:144 dotp.sv:148 dotp.sv:188}	{the lane-sliced core's operands fit the DSP slice's datapaths, with slack for its lanes}
+unstated	relation	{WEIGHT_WIDTH ACTIVATION_WIDTH FABRIC_FAMILY FABRIC_COMB_DEPTH FABRIC_ACC_KIND FABRIC_BOOTH}	{compress_dotp_core.sv:100 mul_comp_map.sv:126}	{the fabric schedule's heap holds the products the binding gives}
+unstated	relation	{LAST_MASK D}	{dotprod.sv:195}	{LAST_MASK selects levels below D}
+unstated	relation	{LANES REORDER R_I DEPTHWISE}	{dotprod.sv:199 dotprod.sv:203}	{pixel lanes need the output reorder, which takes LANES results per beat per channel}
+unstated	relation	{WINDOW KW WIN_G}	{dotprod.sv:179 window.sv:113 colbuf_window.sv:91}	{WIN_G divides KW}
+unstated	relation	{WINDOW WIN_FOLD WIN_COLBUF LANES DW DEPTHWISE DH}	{dotprod.sv:183 dotprod.sv:187}	{folding and the column buffer serve dense windows of one lane without dilation; the column buffer needs folding and DH 1}
+unstated	relation	{WINDOW WIN_R WIN_G KH E LANES}	{dotprod.sv:191}	{WIN_R splits a window beat of WIN_G*KH*E elements, on one lane}
+unstated	relation	{WIN_D KW WIN_G SW}	{colbuf_window.sv:99}	{a column buffer depth WIN_D, where not 0, is at least KW/WIN_G + (SW+WIN_G-1)/WIN_G}
+unstated	relation	{KH KW SH SW DH DW WIN_NF IH IW CROP_N CROP_S CROP_W CROP_E PAD_N PAD_S PAD_W PAD_E LANES}	{window.sv:109 window.sv:117 window.sv:121 colbuf_window.sv:87 colbuf_window.sv:95}	{the window's kernel, strides, dilations and replays are positive, the padded frame holds the dilated kernel, and the output width divides into lanes}
+unstated	relation	{D FM_SIZE DIMS COEFS NB K Q G CAP LANE_COEF}	{input_gen.sv:104 input_gen.sv:114 input_gen.sv:119 input_gen.sv:123 input_gen.sv:127}	{the read nest's levels and their taps and banks agree, D at least 1}
+unstated	relation	{R_D R_FM_SIZE R_DIMS R_COEFS R_I R_NB R_K R_Q R_G R_CAP REORDER}	{input_gen.sv:104 input_gen.sv:114 input_gen.sv:119 input_gen.sv:123 input_gen.sv:127}	{the output reorder's levels and their taps and banks agree, R_D at least 1}
+unstated	element	{DIMS R_DIMS}	{input_gen.sv:109}	{every level's extent is positive}
+unstated	relation	{IH IW CROP_N CROP_S CROP_W CROP_E C E}	{crop.sv:45 crop.sv:49 crop.sv:53 crop.sv:61 crop.sv:65}	{the input crop leaves a row and a column}
+unstated	relation	{OH OW OCF OCROP_N OCROP_S OCROP_W OCROP_E}	{crop.sv:45 crop.sv:49 crop.sv:53 crop.sv:61 crop.sv:65}	{the output crop leaves a row and a column}
+unstated	relation	{C E IH IW ACTIVATION_WIDTH}	{pad.sv:59 pad.sv:63 pad.sv:67}	{the padded frame has elements of at least one bit, E divides C, and one row and one column}

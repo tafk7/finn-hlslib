@@ -8,11 +8,14 @@
 #############################################################################
 
 param	WI	{int unsigned}
+# the kernel's threshold precision KT is WT, within [1, K] (K, the larger of WI
+# and WT, holds it whatever WT); no check of the module refuses WT 0 (both tools
+# stop on a limit of their own in the AXI-lite fold), so no bound is stated
 param	WT	{int unsigned}
 param	N	{int unsigned}
 # thresholding refuses a channel count C that is not a multiple of PE
-param	C	{int unsigned}	-default	-tied {PE}	-alone {6}
-param	PE	{int unsigned}	-default	-tied {C}	-alone {3}
+param	C	{int unsigned}	-default
+param	PE	{int unsigned}	-default
 param	CMP	string	-values {"cmp_ufixed_t" "cmp_sfixed_t" "cmp_float_t"}
 param	BIAS	int	-default
 param	SETS	{int unsigned}	-default
@@ -41,3 +44,14 @@ case	float	{WI {32} WT {32} N {7} CMP {"cmp_float_t"}}	-from base	-widths {s_axi
 case	file	{THRESHOLDS_PATH {"missing_"} USE_AXILITE {0}}	-from base
 case	deep	{N {15} C {64} DEEP_PIPELINE {1} DEPTH_TRIGGER_URAM {8} DEPTH_TRIGGER_BRAM {4}}	-from base
 case	defaults	{}	-from base	-omit {C PE}
+
+# C a multiple of PE: 6 with PE 3 from base's 8 and 4, both ways
+tie	C	{6}	-with {PE {3}}	-from base
+tie	PE	{3}	-with {C {6}}	-from base
+# O_BITS holds N thresholds offset by BIAS: 1 bit holds N 1 at BIAS 0, not base's N 3
+tie	O_BITS	{1}	-with {N {1}}	-from base
+
+# Guards the format cannot state, each with the lines that enforce it
+unstated	relation	{C PE}	{thresholding.sv:100}	{C is a multiple of PE}
+unstated	relation	{O_BITS N BIAS}	{thresholding.sv:108}	{O_BITS holds N + BIAS + 1 values, signed where BIAS is negative}
+unstated	relation	{WI WT CMP}	{thresholding.sv:141}	{the comparison precision of the policy CMP at the larger of WI and WT is at most that width}
