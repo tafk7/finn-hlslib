@@ -10,10 +10,9 @@
 # options of the closure: the plain cases take neither, the compressor and
 # fabric cases take theirs and stage the schedule cache they name
 # (dotprod_cache.py), and each withheld case is the same binding without its
-# option, refused for want of the option's unit. The first case is plain: the
-# probes move its binding, which instantiates no unit of an option, so none
-# lacks a unit another case generates (no case generates one: the caches are
-# data).
+# option, refused for want of the option's unit beside its accepted parent.
+# Each probe uses an anchor in the mode its statement needs and generates the
+# cache for its exact binding; the options supply units and the caches are data.
 #############################################################################
 
 # dot products
@@ -200,6 +199,7 @@ case	segment_simd18_pumped	{SEGMENTLEN {3} PUMPED_COMPUTE {1}}	-from segment_sim
 case	compressor	{COMPRESSOR {1} CACHE {"@gen@/add_multi.idx"}}	-from fc	\
 	-options {compressor}	-generate {@python@ @src@/dotprod_cache.py}	\
 	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+case	compressor_literals	{VERSION {32'h1} COMPRESSOR {1'b1}}	-from compressor
 case	compressor_withheld	{}	-from compressor	-options {}	-lacks {add_multi_comp}
 
 # The fabric dot products in place of the DSP slices, from the cache they name
@@ -210,6 +210,11 @@ case	fabric	{FABRIC {1} FABRIC_FAMILY {2} FABRIC_DEPTH {4} FABRIC_COMB_DEPTH {1}
 	-widths {s_axis_weights_tdata {24} s_axis_input_tdata {16} m_axis_output_tdata {16}}
 case	fabric_behavioral	{COMPRESSOR_BEHAVIORAL {1}}	-from fabric	-views {simulation}
 case	fabric_withheld	{}	-from fabric	-options {}	-lacks {compress_dotp}
+# The bipolar mode's signed-activation guard is enforced by the RTL. The
+# generator separately excludes Booth from an XNOR schedule.
+case	fabric_bipolar	{FABRIC_BIPOLAR {1} WEIGHT_WIDTH {1} ACTIVATION_WIDTH {1}}	-from fabric
+case	fabric_bipolar_signed	{SIGNED_ACTIVATIONS {1}}	-from fabric_bipolar	-refused	-mentions FABRIC_BIPOLAR
+case	fabric_bipolar_booth	{FABRIC_BOOTH {1 generator}}	-from fabric_bipolar	-refused
 
 # Tiling: the weight tile of PE*SIMD/WSIMD beats is refilled within TH beats
 case	fc_tiled	{TH {2}}	-from fc	\
@@ -274,19 +279,20 @@ unstated	relation	{FABRIC_BIPOLAR FABRIC WEIGHT_WIDTH ACTIVATION_WIDTH SIGNED_AC
 unstated	relation	{FABRIC TH PUMPED_COMPUTE}	{dotp_axi.sv:168}	{the fabric dot product neither tiles nor pumps}
 unstated	relation	{TH DEPTHWISE PUMPED_COMPUTE}	{dotp_axi.sv:173 dotp_axi.sv:177}	{tiling needs dense dot products and no pumping}
 unstated	relation	{WSIMD PE SIMD TH}	{dotp_axi.sv:181 dotp_axi.sv:185 dotp_weights_tile.sv:39}	{at TH above 1, WSIMD divides PE*SIMD and PE*SIMD/WSIMD is at most TH}
-unstated	relation	{ACTIVATION_WIDTH WEIGHT_WIDTH SIGNED_ACTIVATIONS NARROW_WEIGHTS VERSION SIMD}	{dotp.sv:136 dotp.sv:140 dotp.sv:144 dotp.sv:148 dotp.sv:188}	{the lane-sliced core's operands fit the DSP slice's datapaths, with slack for its lanes}
-unstated	relation	{WEIGHT_WIDTH ACTIVATION_WIDTH FABRIC_FAMILY FABRIC_COMB_DEPTH FABRIC_ACC_KIND FABRIC_BOOTH}	{compress_dotp_core.sv:100 mul_comp_map.sv:126}	{the fabric schedule's heap holds the products the binding gives}
+unstated	relation	{ACTIVATION_WIDTH WEIGHT_WIDTH SIGNED_ACTIVATIONS NARROW_WEIGHTS VERSION SIMD DEPTHWISE LANES PE PUMPED_COMPUTE FABRIC}	{dotp.sv:128 dotp.sv:132 dotp.sv:136 dotp.sv:140 dotp.sv:144 dotp.sv:148 dotp.sv:188}	{when the lane-sliced core is selected, its lanes and effective SIMD are positive, both operands have at least two bits and fit the DSP datapaths, with nonnegative slack for the packed lanes}
+unstated	relation	{FABRIC WEIGHT_WIDTH ACTIVATION_WIDTH SIMD PUMPED_COMPUTE DEPTHWISE FABRIC_FAMILY FABRIC_COMB_DEPTH FABRIC_ACC_KIND FABRIC_BOOTH}	{compress_dotp_core.sv:100 mul_comp_map.sv:126}	{when the fabric core is selected, the schedule input width equals effective SIMD times the heap bits per product, and the multiplier takes its wider operand first}
 unstated	relation	{FABRIC_DEPTH FABRIC_FAMILY SIMD PUMPED_COMPUTE WEIGHT_WIDTH ACTIVATION_WIDTH SIGNED_ACTIVATIONS DEPTHWISE ACCU_WIDTH FABRIC_COMB_DEPTH FABRIC_ACC_KIND FABRIC_BOOTH FABRIC_PRELOAD FABRIC_BIPOLAR}	{dotprod_cache.py:140}	{the fabric schedule the binding gives has at most FABRIC_DEPTH pipeline stages}
+unstated	relation	{FABRIC FABRIC_BIPOLAR FABRIC_BOOTH}	{dotprod_cache.py:123}	{the fabric cache generator refuses an XNOR schedule with Booth enabled}
 unstated	relation	{LAST_MASK D}	{dotprod.sv:195}	{LAST_MASK selects levels below D}
 unstated	relation	{LANES REORDER R_I DEPTHWISE}	{dotprod.sv:199 dotprod.sv:203}	{pixel lanes need the output reorder, which takes LANES results per beat per channel}
-unstated	relation	{WINDOW KW WIN_G}	{dotprod.sv:179 window.sv:113 colbuf_window.sv:91}	{WIN_G divides KW}
-unstated	relation	{WINDOW WIN_FOLD WIN_COLBUF LANES DW DEPTHWISE DH}	{dotprod.sv:183 dotprod.sv:187}	{folding and the column buffer serve dense windows of one lane without dilation; the column buffer needs folding and DH 1}
-unstated	relation	{WINDOW WIN_R WIN_G KH E LANES}	{dotprod.sv:191}	{WIN_R splits a window beat of WIN_G*KH*E elements, on one lane}
-unstated	relation	{WIN_D KW WIN_G SW}	{colbuf_window.sv:99}	{a column buffer depth WIN_D, where not 0, is at least KW/WIN_G + (SW+WIN_G-1)/WIN_G}
-unstated	relation	{KH KW SH SW DH DW WIN_NF IH IW CROP_N CROP_S CROP_W CROP_E PAD_N PAD_S PAD_W PAD_E LANES}	{window.sv:109 window.sv:117 window.sv:121 colbuf_window.sv:87 colbuf_window.sv:95}	{the window's kernel, strides, dilations and replays are positive, the padded frame holds the dilated kernel, and the output width divides into lanes}
-unstated	relation	{D FM_SIZE DIMS COEFS NB K Q G CAP LANE_COEF}	{input_gen.sv:104 input_gen.sv:114 input_gen.sv:119 input_gen.sv:123 input_gen.sv:127}	{the read nest's levels and their taps and banks agree, D at least 1}
-unstated	relation	{R_D R_FM_SIZE R_DIMS R_COEFS R_I R_NB R_K R_Q R_G R_CAP REORDER}	{input_gen.sv:104 input_gen.sv:114 input_gen.sv:119 input_gen.sv:123 input_gen.sv:127}	{the output reorder's levels and their taps and banks agree, R_D at least 1}
-unstated	element	{DIMS R_DIMS}	{input_gen.sv:109}	{every level's extent is positive}
-unstated	relation	{IH IW CROP_N CROP_S CROP_W CROP_E C E}	{crop.sv:45 crop.sv:49 crop.sv:53 crop.sv:61 crop.sv:65}	{the input crop leaves a row and a column}
-unstated	relation	{OH OW OCF OCROP_N OCROP_S OCROP_W OCROP_E}	{crop.sv:45 crop.sv:49 crop.sv:53 crop.sv:61 crop.sv:65}	{the output crop leaves a row and a column}
-unstated	relation	{C E IH IW ACTIVATION_WIDTH}	{pad.sv:59 pad.sv:63 pad.sv:67}	{the padded frame has elements of at least one bit, E divides C, and one row and one column}
+unstated	relation	{WINDOW KW WIN_G}	{dotprod.sv:179 window.sv:113 colbuf_window.sv:91}	{when WINDOW is enabled, WIN_G is positive and divides KW}
+unstated	relation	{WINDOW WIN_FOLD WIN_COLBUF LANES DW DEPTHWISE DH}	{dotprod.sv:183 dotprod.sv:187}	{when WINDOW is enabled, WIN_FOLD or WIN_COLBUF requires LANES 1, DW 1 and DEPTHWISE 0; WIN_COLBUF additionally requires WIN_FOLD and DH 1}
+unstated	relation	{WINDOW WIN_R WIN_G KH E LANES}	{dotprod.sv:191}	{when WINDOW is enabled and WIN_R exceeds 1, LANES is 1 and WIN_R divides WIN_G*KH*E}
+unstated	relation	{WINDOW WIN_COLBUF WIN_D KW WIN_G SW}	{colbuf_window.sv:99}	{when WINDOW and WIN_COLBUF are enabled, WIN_D 0 selects the automatic depth; every nonzero WIN_D is at least KW/WIN_G + (SW+WIN_G-1)/WIN_G}
+unstated	relation	{WINDOW WIN_COLBUF WIN_FOLD WIN_G KH KW SH SW DH DW WIN_NF IH IW C E CROP_N CROP_S CROP_W CROP_E PAD_N PAD_S PAD_W PAD_E LANES}	{window.sv:109 window.sv:117 window.sv:121 colbuf_window.sv:87 colbuf_window.sv:95}	{when WINDOW is enabled, kernel dimensions, strides, WIN_G and replays are positive and the padded frame holds the kernel; without WIN_COLBUF, dilations and C/E channel folds are positive and the output width is divisible by LANES; WIN_FOLD multiplies the padded width by C/E before these tests}
+unstated	relation	{WINDOW D LANES NB CAP}	{input_gen.sv:104 input_gen.sv:119 input_gen.sv:127}	{when WINDOW is disabled, D is positive; if LANES or NB exceeds 1, NB covers LANES taps and CAP is positive}
+unstated	relation	{REORDER R_D R_FM_SIZE R_I R_NB R_K R_CAP}	{input_gen.sv:104 input_gen.sv:119 input_gen.sv:123 input_gen.sv:127}	{when REORDER is enabled, R_D is positive; if R_I or R_NB exceeds 1, R_NB covers R_I input atoms and R_CAP is positive; R_I above 1 additionally requires R_K 1 and R_I dividing R_NB and R_FM_SIZE}
+unstated	element	{DIMS R_DIMS WINDOW REORDER}	{input_gen.sv:109}	{every DIMS element is positive when WINDOW is disabled; every R_DIMS element is positive when REORDER is enabled}
+unstated	relation	{IH IW CROP_N CROP_S CROP_W CROP_E C E ACTIVATION_WIDTH}	{crop.sv:45 crop.sv:49 crop.sv:53 crop.sv:57 crop.sv:61 crop.sv:65}	{when any input crop is nonzero, IH, IW, C/E and E*ACTIVATION_WIDTH are positive, CROP_N+CROP_S is less than IH and CROP_W+CROP_E is less than IW}
+unstated	relation	{OH OW OCF OCROP_N OCROP_S OCROP_W OCROP_E PE ACCU_WIDTH}	{crop.sv:45 crop.sv:49 crop.sv:53 crop.sv:57 crop.sv:61 crop.sv:65}	{when any output crop is nonzero, OH, OW, OCF and PE*ACCU_WIDTH are positive, OCROP_N+OCROP_S is less than OH and OCROP_W+OCROP_E is less than OW}
+unstated	relation	{C E IH IW ACTIVATION_WIDTH CROP_N CROP_S CROP_W CROP_E PAD_N PAD_S PAD_W PAD_E}	{pad.sv:59 pad.sv:63 pad.sv:67}	{when any padding is nonzero, ACTIVATION_WIDTH, C and E are positive, E divides C, IH-CROP_N-CROP_S and IW-CROP_W-CROP_E are positive}
