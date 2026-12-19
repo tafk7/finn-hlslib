@@ -8,9 +8,10 @@
 #############################################################################
 
 param	WI	{int unsigned}
-# the kernel's threshold precision KT is WT, within [1, K] (K, the larger of WI
-# and WT, holds it whatever WT); no check of the module refuses WT 0 (both tools
-# stop on a limit of their own in the AXI-lite fold), so no bound is stated
+# the kernel's threshold precision KT is WT, which thresholding's check requires
+# within [1, K] (K, the larger of WI and WT, holds it whatever WT); at WT 0 both
+# tools stop on a limit of their own in the AXI-lite fold before that check, so no
+# bound is stated and the guard is listed below
 param	WT	{int unsigned}
 param	N	{int unsigned}
 # thresholding refuses a channel count C that is not a multiple of PE
@@ -54,4 +55,5 @@ tie	O_BITS	{1}	-with {N {1}}	-from base
 # Guards the format cannot state, each with the lines that enforce it
 unstated	relation	{C PE}	{thresholding.sv:100}	{C is a multiple of PE}
 unstated	relation	{O_BITS N BIAS}	{thresholding.sv:108}	{O_BITS holds N + BIAS + 1 values, signed where BIAS is negative}
+unstated	relation	{WT WI}	{thresholding_axi.sv:181 thresholding.sv:104}	{the threshold precision KT, which is WT, lies within 1 and K, the larger of WI and WT}
 unstated	relation	{WI WT CMP}	{thresholding.sv:141}	{the comparison precision of the policy CMP at the larger of WI and WT is at most that width}

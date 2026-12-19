@@ -232,8 +232,14 @@ case	accu_zero_int8	{ACCU_WIDTH {0}}	-from segment_simd18	-refused	-mentions ACC
 
 # Modes that exclude one another, each from a case in the mode: a tie where one
 # partner lifts the guard, else a refusal-only case naming the parameter
-# an XNOR popcount takes 1-bit operands on the fabric (dotp_axi.sv:164)
-tie	FABRIC_BIPOLAR	{1}	-with {WEIGHT_WIDTH {1} ACTIVATION_WIDTH {1}}	-from fabric
+# an XNOR popcount takes 1-bit operands on the fabric: the cache's generator
+# refuses a bipolar key of wider operands before any tool runs, ahead of
+# dotp_axi's own check (dotp_axi.sv:164), so the refusals are the generator's
+tie	FABRIC_BIPOLAR	{1 generator}	-with {WEIGHT_WIDTH {1} ACTIVATION_WIDTH {1}}	-from fabric
+# the fabric schedule fits FABRIC_DEPTH, which sizes dotp_axi's output queue: the
+# cache's generator refuses a deeper schedule before any tool runs (the fabric
+# case's schedule has 4 pipeline stages)
+case	fabric_shallow	{FABRIC_DEPTH {3 generator}}	-from fabric	-refused
 # the fabric dot product neither tiles nor pumps (dotp_axi.sv:168)
 tie	TH	{2}	-with {FABRIC {0}}	-from fabric
 tie	PUMPED_COMPUTE	{1}	-with {FABRIC {0}}	-from fabric
@@ -270,6 +276,7 @@ unstated	relation	{TH DEPTHWISE PUMPED_COMPUTE}	{dotp_axi.sv:173 dotp_axi.sv:177
 unstated	relation	{WSIMD PE SIMD TH}	{dotp_axi.sv:181 dotp_axi.sv:185 dotp_weights_tile.sv:39}	{at TH above 1, WSIMD divides PE*SIMD and PE*SIMD/WSIMD is at most TH}
 unstated	relation	{ACTIVATION_WIDTH WEIGHT_WIDTH SIGNED_ACTIVATIONS NARROW_WEIGHTS VERSION SIMD}	{dotp.sv:136 dotp.sv:140 dotp.sv:144 dotp.sv:148 dotp.sv:188}	{the lane-sliced core's operands fit the DSP slice's datapaths, with slack for its lanes}
 unstated	relation	{WEIGHT_WIDTH ACTIVATION_WIDTH FABRIC_FAMILY FABRIC_COMB_DEPTH FABRIC_ACC_KIND FABRIC_BOOTH}	{compress_dotp_core.sv:100 mul_comp_map.sv:126}	{the fabric schedule's heap holds the products the binding gives}
+unstated	relation	{FABRIC_DEPTH FABRIC_FAMILY SIMD PUMPED_COMPUTE WEIGHT_WIDTH ACTIVATION_WIDTH SIGNED_ACTIVATIONS DEPTHWISE ACCU_WIDTH FABRIC_COMB_DEPTH FABRIC_ACC_KIND FABRIC_BOOTH FABRIC_PRELOAD FABRIC_BIPOLAR}	{dotprod_cache.py:140}	{the fabric schedule the binding gives has at most FABRIC_DEPTH pipeline stages}
 unstated	relation	{LAST_MASK D}	{dotprod.sv:195}	{LAST_MASK selects levels below D}
 unstated	relation	{LANES REORDER R_I DEPTHWISE}	{dotprod.sv:199 dotprod.sv:203}	{pixel lanes need the output reorder, which takes LANES results per beat per channel}
 unstated	relation	{WINDOW KW WIN_G}	{dotprod.sv:179 window.sv:113 colbuf_window.sv:91}	{WIN_G divides KW}
