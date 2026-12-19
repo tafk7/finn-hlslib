@@ -36,7 +36,8 @@ instantiates the VLNV.
 
 `procedures()` returns the Tcl files a closure declares with `procedures <file>...`:
 procedures with which an integrator builds a module's surroundings (a block design).
-A build sources none of them.
+A module's files follow those of everything it imports, wherever its `procedures` line
+stands, each once. A build sources none of them.
 
 `opens beside|listed <file>...` marks sources the module has read as opening data
 files by name: the tool finds a bare name beside the source (VHDL file I/O) or
@@ -52,6 +53,11 @@ braced-value pairs, each a SystemVerilog literal (`literal()`, `render()`). Wher
 top's closure declares options, each case states its selection, `-options {...}` or
 inherited by `-from`. Builds do not read them; `./run_tests.sh facts <group>/<top>`
 holds them to the tools.
+
+The reader refuses a description with a `Refusal` (a missing file with `NotFound`),
+whose message names the file and line, the module or the argument at fault; the
+command line prints such a refusal alone, and any other error with its traceback. A
+selection of options is checked before it is read: a string is no selection.
 
 Usage: abc_reader.py files [--view synthesis|simulation] [--options <name>,...] <group>/<module>
        (prints the sources, one per line; all of them without --view, with every
@@ -103,6 +109,16 @@ _ABC_DIRECTIVES = _TEST_DIRECTIVES | {
     "procedures",
     "config",
 }
+
+
+class Refusal(ValueError):
+    """A description the reader refuses, in a message naming the file and line, the
+    module or the argument at fault: what the command line prints alone."""
+
+
+class NotFound(FileNotFoundError):
+    """A file a description names, or a module's .abc or facts file, that does not
+    exist, in a message naming it: what the command line prints alone."""
 
 
 @dataclass(frozen=True)
@@ -158,12 +174,14 @@ def _words(text: str, line: int = 1) -> list[tuple[int, list[str]]]:
                 depth += {"{": 1, "}": -1}.get(text[j], 0)
                 j += 1
             if depth:
-                raise ValueError(f"unbalanced braces from line {line}")
+                raise Refusal(f"unbalanced braces from line {line}")
             words.append(text[i + 1 : j - 1])
             line += text.count("\n", i, j)
             i = j
         elif c == '"':
-            j = text.index('"', i + 1)
+            j = text.find('"', i + 1)
+            if j < 0:
+                raise Refusal(f"a quote from line {line} that no quote closes")
             words.append(text[i + 1 : j])
             line += text.count("\n", i, j)
             i = j + 1
@@ -195,19 +213,21 @@ def _resolve(base: Path, args: list[str]) -> list[Path]:
 def _abc_file(dep: Path) -> Path:
     path = dep.parent / (os.path.splitext(dep.name)[0] + ".abc")
     if not path.is_file():
-        raise FileNotFoundError(f"abc: cannot resolve import: {path} does not exist")
+        raise NotFound(f"abc: cannot resolve import: {path} does not exist")
     return path
 
 
 @dataclass
 class _Frame:
-    """A module's .abc as it is read: the module (the `ref` of abc.tcl), its view
-    and the files it has read."""
+    """A module's .abc as it is read: the module (the `ref` of abc.tcl), its view,
+    the files it has read and the procedure files it declares, which join the
+    closure's after its imports are read."""
 
     abc: Path
     top: bool
     view: str | None = None
     reads: list[Path] = field(default_factory=list)
+    procedures: list[Path] = field(default_factory=list)
 
     @property
     def here(self) -> Path:
@@ -236,7 +256,7 @@ class _Closure:
 def _xdc(frame: _Frame, args: list[str], where: str) -> list[Source]:
     """The constraints of a `read_xdc`, with the qualifiers abc.tcl gives them."""
     if frame.view:
-        raise ValueError(f"{where}: read_xdc: a simulation-only module reads no constraints")
+        raise Refusal(f"{where}: read_xdc: a simulation-only module reads no constraints")
     steps: tuple[str, ...] = ("synthesis", "implementation")
     scope: str | None = frame.ref
     scoped = None
@@ -244,19 +264,19 @@ def _xdc(frame: _Frame, args: list[str], where: str) -> list[Source]:
         qualifier, *args = args
         if qualifier in ("-top", "-ref"):
             if scoped:
-                raise ValueError(f"{where}: read_xdc: {scoped} and {qualifier} together")
+                raise Refusal(f"{where}: read_xdc: {scoped} and {qualifier} together")
             scoped = qualifier
             if qualifier == "-top":
                 scope = None
             elif not args or args[0].startswith("-"):
-                raise ValueError(f"{where}: read_xdc: -ref takes a module")
+                raise Refusal(f"{where}: read_xdc: -ref takes a module")
             else:
                 scope, *args = args
         else:
             steps = ("synthesis",) if qualifier == "synth" else ("implementation",)
     for a in args:
         if a.startswith("-"):
-            raise ValueError(
+            raise Refusal(
                 f"{where}: read_xdc {a}: Vivado's own arguments, which the reader cannot interpret"
             )
     return [Source((frame.here / f).resolve(), "xdc", steps, scope) for f in args]
@@ -264,21 +284,25 @@ def _xdc(frame: _Frame, args: list[str], where: str) -> list[Source]:
 
 def _read(abc: Path, closure: _Closure, top: bool) -> None:
     frame = _Frame(abc, top)
-    for line, (cmd, *args) in _words(abc.read_text()):
+    try:
+        commands = _words(abc.read_text())
+    except Refusal as refusal:
+        raise Refusal(f"{abc}: {refusal}") from None
+    for line, (cmd, *args) in commands:
         where = f"{abc}:{line}"
         if cmd == "import":
             option = None
             if args[:1] == ["-option"]:
                 if len(args) < 3 or not _OPTION.fullmatch(args[1]):
-                    raise ValueError(f"{where}: import -option takes a name, then modules")
+                    raise Refusal(f"{where}: import -option takes a name, then modules")
                 option, args = args[1], args[2:]
             for a in args:
                 if a.startswith("-"):
-                    raise ValueError(f"{where}: import {a}: no module (-option qualifies, first)")
+                    raise Refusal(f"{where}: import {a}: no module (-option qualifies, first)")
             deps = _resolve(frame.here, args)
             if option is not None:
                 if not deps:
-                    raise ValueError(f"{where}: import -option {option} resolves no module")
+                    raise Refusal(f"{where}: import -option {option} resolves no module")
                 if option not in closure.declared:
                     closure.declared.append(option)
                 if closure.selected is not None and option not in closure.selected:
@@ -300,54 +324,71 @@ def _read(abc: Path, closure: _Closure, top: bool) -> None:
             frame.reads.extend(s.path for s in read)
         elif cmd == "view":
             if args != ["simulation"]:
-                raise ValueError(f"{where}: unknown view {' '.join(args)}")
+                raise Refusal(f"{where}: unknown view {' '.join(args)}")
             if frame.reads:
-                raise ValueError(f"{where}: view simulation follows the module's reads")
+                raise Refusal(f"{where}: view simulation follows the module's reads")
             frame.view = args[0]
         elif cmd == "opens":
             if not args or args[0] not in ("beside", "listed"):
-                raise ValueError(f"{where}: opens takes beside or listed, then files")
+                raise Refusal(f"{where}: opens takes beside or listed, then files")
             for f in args[1:]:
                 path = (frame.here / f).resolve()
                 if path not in frame.reads:
-                    raise ValueError(f"{where}: opens {f}, which the module does not read")
+                    raise Refusal(f"{where}: opens {f}, which the module does not read")
                 i = max(i for i, s in enumerate(closure.sources) if s.path == path)
                 closure.sources[i] = replace(closure.sources[i], opens=args[0])
         elif cmd == "component":
             if len(args) != 2 or len(args[1].split(":")) != 4:
-                raise ValueError(f"{where}: component takes a directory and a VLNV")
+                raise Refusal(f"{where}: component takes a directory and a VLNV")
             closure.components.append(((frame.here / args[0]).resolve(), args[1]))
         elif cmd == "procedures":
             if not args:
-                raise ValueError(f"{where}: procedures takes files")
+                raise Refusal(f"{where}: procedures takes files")
             for f in args:
                 path = (frame.here / f).resolve()
                 if not path.is_file():
-                    raise ValueError(f"{where}: procedures {f}: {path} does not exist")
-                if path not in closure.procedures:
-                    closure.procedures.append(path)
+                    raise Refusal(f"{where}: procedures {f}: {path} does not exist")
+                frame.procedures.append(path)
         elif cmd == "config":
             if frame.top:
                 closure.configs[args[0]] = args[1]  # the testbench generics
         elif cmd in _FACTS_DIRECTIVES:
-            raise ValueError(f"{where}: {cmd} is a directive of a .facts file, not of an .abc")
+            raise Refusal(f"{where}: {cmd} is a directive of a .facts file, not of an .abc")
         elif cmd not in _TEST_DIRECTIVES:
-            raise ValueError(f"{where}: unknown directive {cmd}")
+            raise Refusal(f"{where}: unknown directive {cmd}")
+    # a module's procedures follow those of everything it imports, wherever it
+    # declares them, as its sources follow theirs
+    for path in frame.procedures:
+        if path not in closure.procedures:
+            closure.procedures.append(path)
+
+
+def _selected(options: Iterable[str] | None) -> frozenset[str] | None:
+    """A caller's selection of options as the reader takes it, checked before it is
+    converted: None (every option), or a collection of names, each a string. A string
+    is refused: its characters are no names."""
+    if options is None:
+        return None
+    if isinstance(options, str):
+        raise TypeError(f"options: a collection of names, not the string {options!r}")
+    names = tuple(options)
+    for name in names:
+        if not isinstance(name, str):
+            raise TypeError(f"options: {name!r} is no name")
+    return frozenset(names)
 
 
 def _closure(module: str, options: Iterable[str] | None = None) -> _Closure:
     """The reading of `module` and its imports under a selection of options: every
     option where None; else each name must be reached, by an `import -option` of a
     module the selection reads."""
-    if isinstance(options, str):
-        raise TypeError(f"options: a collection of names, not the string {options!r}")
+    selected = _selected(options)
     top = (ROOT / module).resolve()
-    selected = None if options is None else frozenset(options)
     closure = _Closure({top}, selected)
     _read(_abc_file(top), closure, True)
     for name in sorted(set() if selected is None else selected - set(closure.declared)):
         declared = _closure(module).declared
-        raise ValueError(
+        raise Refusal(
             f"{module}: option {name} is reached on no import -option of its closure as"
             f" selected; it declares {', '.join(declared) or 'none'}"
         )
@@ -362,7 +403,7 @@ def sources(
     `simulation`; with every option (`options` None, as a build), or with the options
     named (`()`, none)."""
     if view is not None and view not in VIEWS:
-        raise ValueError(f"unknown view {view}, not one of {', '.join(VIEWS)}")
+        raise Refusal(f"unknown view {view}, not one of {', '.join(VIEWS)}")
     found = _closure(module, options).sources
     return [s for s in found if not (view == "synthesis" and s.simulation_only)]
 
@@ -376,10 +417,10 @@ def options(module: str) -> tuple[str, ...]:
 def selection(module: str, options: Iterable[str] | None = None) -> tuple[str, ...]:
     """The options a selection takes, checked as `sources()` checks it, in the order of
     `options(module)`: all of them where None."""
+    taken = _selected(options)
     every = tuple(_closure(module).declared)
-    if options is None:
+    if taken is None:
         return every
-    taken = set(options)
     _closure(module, taken)
     return tuple(o for o in every if o in taken)
 
@@ -666,9 +707,9 @@ def _split(text: str, path: Path, line: int = 1, *, items: bool = False) -> list
                 depth += {"{": 1, "}": -1}.get(text[j], 0)
                 j += 1
             if depth:
-                raise ValueError(f"{path}:{line}: a {{ that no }} closes")
+                raise Refusal(f"{path}:{line}: a {{ that no }} closes")
             if j < n and text[j] not in " \t\r\n" and not continuation(j):
-                raise ValueError(f"{path}:{line}: {text[j]!r} follows a closing }}")
+                raise Refusal(f"{path}:{line}: {text[j]!r} follows a closing }}")
             words.append(_Word(text[i + 1 : j - 1], True, line))
             line += text.count("\n", i, j)
             i = j
@@ -677,10 +718,10 @@ def _split(text: str, path: Path, line: int = 1, *, items: bool = False) -> list
             while j < n and text[j] not in " \t\r\n" and not continuation(j):
                 depth += {"{": 1, "}": -1}.get(text[j], 0)
                 if depth < 0:
-                    raise ValueError(f"{path}:{line}: a }} that closes no {{")
+                    raise Refusal(f"{path}:{line}: a }} that closes no {{")
                 j += 1
             if depth:
-                raise ValueError(
+                raise Refusal(
                     f"{path}:{line}: {text[i:j]}: braces that do not balance in a word"
                     " (a value with blanks is braced whole)"
                 )
@@ -702,9 +743,9 @@ def _names(word: _Word, path: Path, what: str) -> tuple[str, ...]:
     names = tuple(w.text for w in _items(word, path))
     for name in names:
         if not _IDENT.fullmatch(name):
-            raise ValueError(f"{path}:{word.line}: {what}: {name} is no name")
+            raise Refusal(f"{path}:{word.line}: {what}: {name} is no name")
     if len(set(names)) != len(names):
-        raise ValueError(f"{path}:{word.line}: {what}: a name given twice")
+        raise Refusal(f"{path}:{word.line}: {what}: a name given twice")
     return names
 
 
@@ -712,19 +753,19 @@ def _pairs(word: _Word, path: Path, what: str) -> list[tuple[str, str]]:
     """Name and braced-value pairs, `{NAME {value} ...}`: each value verbatim."""
     found = _items(word, path)
     if len(found) % 2 or any(n.braced or not _IDENT.fullmatch(n.text) for n in found[::2]):
-        raise ValueError(
+        raise Refusal(
             f"{path}:{word.line}: {what}: {{{word.text}}} is no list of name and"
             " braced-value pairs, {NAME {value} ...}"
         )
     pairs: list[tuple[str, str]] = []
     for name, value in zip(found[::2], found[1::2], strict=True):
         if not value.braced:
-            raise ValueError(
+            raise Refusal(
                 f"{path}:{value.line}: {what}: {name.text}'s value is braced,"
                 f" {name.text} {{{value.text}}}"
             )
         if any(n == name.text for n, _ in pairs):
-            raise ValueError(f"{path}:{name.line}: {what}: {name.text} given twice")
+            raise Refusal(f"{path}:{name.line}: {what}: {name.text} given twice")
         pairs.append((name.text, value.text))
     return pairs
 
@@ -767,8 +808,8 @@ def _string(text: str, start: int) -> tuple[str, int]:
             out.append(chr(int(hexadecimal.group(1), 16)))
             i += 1 + len(hexadecimal.group(0))
         else:
-            raise ValueError(f"{text}: \\{escape} is no escape of a string literal")
-    raise ValueError(f"{text}: a string literal without its closing quote")
+            raise Refusal(f"{text}: \\{escape} is no escape of a string literal")
+    raise Refusal(f"{text}: a string literal without its closing quote")
 
 
 def _elements(inner: str) -> list[str]:
@@ -786,13 +827,13 @@ def _elements(inner: str) -> list[str]:
         elif c == "}":
             depth -= 1
             if depth < 0:
-                raise ValueError(f"'{{{inner}}}: a }} that closes no {{")
+                raise Refusal(f"'{{{inner}}}: a }} that closes no {{")
         elif c == "," and depth == 0:
             found.append(inner[start:i])
             start = i + 1
         i += 1
     if depth:
-        raise ValueError(f"'{{{inner}}}: a {{ that no }} closes")
+        raise Refusal(f"'{{{inner}}}: a {{ that no }} closes")
     found.append(inner[start:])
     return found
 
@@ -814,13 +855,13 @@ def literal(text: str) -> Value:
     if text.startswith('"'):
         value, end = _string(text, 0)
         if end != len(text):
-            raise ValueError(f"{text}: {text[end:]} follows the string's closing quote")
+            raise Refusal(f"{text}: {text[end:]} follows the string's closing quote")
         return value
     if text.startswith("'{") and text.endswith("}"):
         if not text[2:-1].strip():
-            raise ValueError(f"{text}: an assignment pattern without elements")
+            raise Refusal(f"{text}: an assignment pattern without elements")
         return tuple(literal(t) for t in _elements(text[2:-1]))
-    raise ValueError(f'{text}: not a literal (an integer, a real, a "string" or \'{{...}})')
+    raise Refusal(f'{text}: not a literal (an integer, a real, a "string" or \'{{...}})')
 
 
 def render(value: Value) -> str:
@@ -843,7 +884,7 @@ def render(value: Value) -> str:
             elif ord(c) < 256:
                 out.append(f"\\{ord(c):03o}")
             else:
-                raise ValueError(f"{value!r}: a string literal holds bytes only")
+                raise Refusal(f"{value!r}: a string literal holds bytes only")
         return '"' + "".join(out) + '"'
     return "'{" + ", ".join(render(v) for v in value) + "}"
 
@@ -871,21 +912,21 @@ def _of_type(param: Param, value: Value) -> bool:
 def _literal(text: str, where: str, what: str) -> Value:
     try:
         return literal(text)
-    except ValueError as error:
-        raise ValueError(f"{where}: {what}: {error}") from None
+    except Refusal as error:
+        raise Refusal(f"{where}: {what}: {error}") from None
 
 
 def _braced(word: _Word, where: str, at: str, option: str) -> str:
     """A value an option takes braced, `-<option> {<v>}`: its text verbatim."""
     if not word.braced:
-        raise ValueError(f"{where}: {at}: -{option}'s value is braced, -{option} {{{word.text}}}")
+        raise Refusal(f"{where}: {at}: -{option}'s value is braced, -{option} {{{word.text}}}")
     return word.text
 
 
 def _integer(word: _Word, where: str, what: str) -> int:
     value = _literal(word.text, where, what)
     if not isinstance(value, int):
-        raise ValueError(f"{where}: {what} takes an integer, not {word.text}")
+        raise Refusal(f"{where}: {what} takes an integer, not {word.text}")
     return value
 
 
@@ -898,32 +939,32 @@ def _options(
     while i < len(words):
         key = words[i]
         if key.braced or not key.text.startswith("-"):
-            raise ValueError(f"{where}: {key.text} is no option (an option begins with -)")
+            raise Refusal(f"{where}: {key.text} is no option (an option begins with -)")
         name = key.text[1:]
         if name in out:
-            raise ValueError(f"{where}: {key.text} given twice")
+            raise Refusal(f"{where}: {key.text} given twice")
         if name in flags:
             out[name] = True
             i += 1
         elif name in valued:
             if i + 1 == len(words):
-                raise ValueError(f"{where}: {key.text} takes a value")
+                raise Refusal(f"{where}: {key.text} takes a value")
             out[name] = words[i + 1]
             i += 2
         else:
-            raise ValueError(f"{where}: unknown option {key.text}")
+            raise Refusal(f"{where}: unknown option {key.text}")
     return out
 
 
 def _param(words: list[_Word], line: int, path: Path) -> Param:
     where = f"{path}:{line}"
     if len(words) < 2 or not _IDENT.fullmatch(words[0].text):
-        raise ValueError(f"{where}: param takes a name, a type and options")
+        raise Refusal(f"{where}: param takes a name, a type and options")
     name, kind, *rest = words
     at = f"param {name.text}"
     type_ = " ".join(kind.text.split())
     if type_ not in TYPES:
-        raise ValueError(f"{where}: {at}: type {type_} is none of {', '.join(TYPES)}")
+        raise Refusal(f"{where}: {at}: type {type_} is none of {', '.join(TYPES)}")
     o = _options(
         rest,
         {"default"},
@@ -966,28 +1007,28 @@ def _param(words: list[_Word], line: int, path: Path) -> Param:
         missing=word("missing"),
     )
     if p.packed and p.type not in ("bit", "logic"):
-        raise ValueError(f"{where}: {at}: -packed is for a bit or logic vector")
+        raise Refusal(f"{where}: {at}: -packed is for a bit or logic vector")
     if (p.minimum is not None or p.maximum is not None) and p.type not in _INTEGRAL:
-        raise ValueError(f"{where}: {at}: -min and -max bound an integral type")
+        raise Refusal(f"{where}: {at}: -min and -max bound an integral type")
     if p.minimum is not None and p.maximum is not None and p.minimum > p.maximum:
-        raise ValueError(f"{where}: {at}: -min {p.minimum} lies above -max {p.maximum}")
+        raise Refusal(f"{where}: {at}: -min {p.minimum} lies above -max {p.maximum}")
     for v in p.values + p.synthesis + (() if p.alone is None else (p.alone,)):
         if not _of_type(p, v):
-            raise ValueError(f"{where}: {at}: {render(v)} is no value of {p.type}")
+            raise Refusal(f"{where}: {at}: {render(v)} is no value of {p.type}")
     for v in p.values + p.synthesis:
         if not _bounded(p, v):
-            raise ValueError(f"{where}: {at}: {render(v)} lies outside -min and -max")
+            raise Refusal(f"{where}: {at}: {render(v)} lies outside -min and -max")
     if p.values and p.synthesis and not set(p.synthesis) <= set(p.values):
-        raise ValueError(f"{where}: {at}: -synthesis names values outside -values")
+        raise Refusal(f"{where}: {at}: -synthesis names values outside -values")
     if bool(p.tied) != (p.alone is not None):
-        raise ValueError(f"{where}: {at}: -tied and -alone go together")
+        raise Refusal(f"{where}: {at}: -tied and -alone go together")
     if (p.opens is None) != (p.missing is None):
-        raise ValueError(f"{where}: {at}: -opens and -missing go together")
+        raise Refusal(f"{where}: {at}: -opens and -missing go together")
     if p.opens is not None:
         if p.opens not in ("file", "prefix") or p.missing not in ("ignored", "refused"):
-            raise ValueError(f"{where}: {at}: -opens file|prefix -missing ignored|refused")
+            raise Refusal(f"{where}: {at}: -opens file|prefix -missing ignored|refused")
         if p.type not in ("string", "untyped"):
-            raise ValueError(f"{where}: {at}: a parameter that names files is a string or untyped")
+            raise Refusal(f"{where}: {at}: a parameter that names files is a string or untyped")
     return p
 
 
@@ -1015,7 +1056,7 @@ def _declaration(cmd: str, words: list[_Word], line: int, path: Path) -> Declara
     head = [w.text for w in words[:2]]
     if cmd == "clock":
         if len(words) != 1 or not _IDENT.fullmatch(head[0]):
-            raise ValueError(f"{where}: clock takes a pin")
+            raise Refusal(f"{where}: clock takes a pin")
         return Clock(head[0], line)
     if cmd == "axilite":
         o = _options(words, set(), {"prefix", "absent", "clock"}, where)
@@ -1024,14 +1065,14 @@ def _declaration(cmd: str, words: list[_Word], line: int, path: Path) -> Declara
         clock = o["clock"].text if "clock" in o else CLOCK
         return AxiLite(prefix, line, absent, clock)
     if not words or not _IDENT.fullmatch(head[0]):
-        raise ValueError(f"{where}: {cmd} takes a name first")
+        raise Refusal(f"{where}: {cmd} takes a name first")
     if cmd == "reset":
         o = _options(words[1:], set(), {"clock"}, where)
         return Reset(head[0], line, o["clock"].text if "clock" in o else CLOCK)
     if cmd == "aximm":
         o = _options(words[1:], {"read", "write"}, {"prefix", "absent", "clock"}, where)
         if "read" in o and "write" in o:
-            raise ValueError(f"{where}: aximm {head[0]}: -read or -write, not both")
+            raise Refusal(f"{where}: aximm {head[0]}: -read or -write, not both")
         channels = ("read",) if "read" in o else ("write",) if "write" in o else ("read", "write")
         return AxiMM(
             head[0],
@@ -1043,22 +1084,20 @@ def _declaration(cmd: str, words: list[_Word], line: int, path: Path) -> Declara
         )
     if cmd == "stream":
         if len(words) < 2 or head[1] not in ("receiver", "transmitter"):
-            raise ValueError(
-                f"{where}: stream takes a prefix, receiver or transmitter, and options"
-            )
+            raise Refusal(f"{where}: stream takes a prefix, receiver or transmitter, and options")
         o = _options(words[2:], set(), {"with", "clock"}, where)
         extra = _names(o["with"], path, f"stream {head[0]} -with") if "with" in o else ()
         if not set(extra) <= {"tlast", "tkeep"}:
-            raise ValueError(f"{where}: stream {head[0]}: -with takes tlast and tkeep")
+            raise Refusal(f"{where}: stream {head[0]}: -with takes tlast and tkeep")
         return Stream(head[0], head[1], line, extra, o["clock"].text if "clock" in o else CLOCK)
     if len(words) < 2 or head[1] not in ("in", "out"):
-        raise ValueError(f"{where}: pin takes a name, in or out, and options")
+        raise Refusal(f"{where}: pin takes a name, in or out, and options")
     o = _options(words[2:], set(), {"clock", "tie"}, where)
     if "tie" in o:
         _braced(o["tie"], where, f"pin {head[0]}", "tie")
     tie = _integer(o["tie"], where, f"pin {head[0]}: -tie") if "tie" in o else None
     if tie is not None and (head[1] != "in" or tie < 0):
-        raise ValueError(f"{where}: pin {head[0]}: -tie is an input's, a value of its bits")
+        raise Refusal(f"{where}: pin {head[0]}: -tie is an input's, a value of its bits")
     return Pin(head[0], head[1], line, o["clock"].text if "clock" in o else CLOCK, tie)
 
 
@@ -1072,7 +1111,7 @@ def _case(
     """A `case` line; `top` is the module and the options its closure declares."""
     where = f"{path}:{line}"
     if len(words) < 2 or not _IDENT.fullmatch(words[0].text) or words[0].text in cases:
-        raise ValueError(f"{where}: case takes a new name, its values and options")
+        raise Refusal(f"{where}: case takes a new name, its values and options")
     name, given, *rest = words
     at = f"case {name.text}"
     o = _options(
@@ -1082,7 +1121,7 @@ def _case(
     if "from" in o:
         base = cases.get(o["from"].text)
         if base is None:
-            raise ValueError(f"{where}: {at}: -from {o['from'].text}, no case before it")
+            raise Refusal(f"{where}: {at}: -from {o['from'].text}, no case before it")
     module, declared = top
     given_options = o.get("options")
     if isinstance(given_options, _Word):
@@ -1090,7 +1129,7 @@ def _case(
     elif base is not None:
         chosen = base.options
     elif declared:
-        raise ValueError(
+        raise Refusal(
             f"{where}: {at}: {module} declares the options {' '.join(declared)}: -options"
             " {<name> ...} states the case's selection, -options {} none"
         )
@@ -1098,24 +1137,24 @@ def _case(
         chosen = ()
     try:
         effective = selection(module, chosen)
-    except ValueError as refusal:
-        raise ValueError(f"{where}: {at}: -options: {refusal}") from None
+    except Refusal as refusal:
+        raise Refusal(f"{where}: {at}: -options: {refusal}") from None
     texts = dict(base.texts) if base else {}
     for key in _names(o["omit"], path, f"{at}: -omit") if "omit" in o else ():
         if texts.pop(key, None) is None:
-            raise ValueError(f"{where}: {at}: -omit {key}, which it is not given")
+            raise Refusal(f"{where}: {at}: -omit {key}, which it is not given")
     texts.update(_pairs(given, path, at))
     views = tuple(w.text for w in _items(o["views"], path)) if "views" in o else None
     if views is not None and (not views or not set(views) <= set(VIEWS)):
-        raise ValueError(f"{where}: {at}: -views among {' '.join(VIEWS)}")
+        raise Refusal(f"{where}: {at}: -views among {' '.join(VIEWS)}")
     widths: dict[str, int] = {}
     for pin, bits in _pairs(o["widths"], path, f"{at}: -widths") if "widths" in o else ():
         if not re.fullmatch(r"[1-9]\d*", bits):
-            raise ValueError(f"{where}: {at}: -widths {pin} {{{bits}}} is no number of bits")
+            raise Refusal(f"{where}: {at}: -widths {pin} {{{bits}}} is no number of bits")
         widths[pin] = int(bits)
     generate = tuple(w.text for w in _items(o["generate"], path)) if "generate" in o else None
     if generate == ():
-        raise ValueError(f"{where}: {at}: -generate takes a command")
+        raise Refusal(f"{where}: {at}: -generate takes a command")
     return Case(
         name.text,
         {k: _literal(t, where, f"{at}: {k}") for k, t in texts.items()},
@@ -1132,12 +1171,12 @@ def _case(
 def _mismatch(words: list[_Word], line: int, path: Path) -> Mismatch:
     where = f"{path}:{line}"
     if len(words) != 4:
-        raise ValueError(f"{where}: mismatch takes a module, a port, its sites and a reason")
+        raise Refusal(f"{where}: mismatch takes a module, a port, its sites and a reason")
     sites = []
     for site in _items(words[2], path):
         file, _, number = site.text.rpartition(":")
         if not file or not number.isdigit():
-            raise ValueError(f"{where}: mismatch: {site.text} is no file:line")
+            raise Refusal(f"{where}: mismatch: {site.text} is no file:line")
         sites.append((file, int(number)))
     return Mismatch(words[0].text, words[1].text, tuple(sites), words[3].text, line)
 
@@ -1148,7 +1187,7 @@ def facts(module: str) -> Facts:
     abc = _abc_file((ROOT / module).resolve())
     path = abc.with_suffix(".facts")
     if not path.is_file():
-        raise FileNotFoundError(f"{module}: no facts file {path}")
+        raise NotFound(f"{module}: no facts file {path}")
     top = (module, options(module))
     params: list[Param] = []
     declarations: list[Declaration] = []
@@ -1159,16 +1198,16 @@ def facts(module: str) -> Facts:
         cmd, line = head.text, head.line
         where = f"{path}:{line}"
         if head.braced:
-            raise ValueError(f"{where}: a braced word where a directive begins")
+            raise Refusal(f"{where}: a braced word where a directive begins")
         if cmd == "param":
             p = _param(words, line, path)
             if any(q.name == p.name for q in params):
-                raise ValueError(f"{where}: param {p.name} stated twice")
+                raise Refusal(f"{where}: param {p.name} stated twice")
             params.append(p)
         elif cmd in ("clock", "reset", "stream", "axilite", "aximm", "pin"):
             d = _declaration(cmd, words, line, path)
             if any((e.directive, e.named) == (d.directive, d.named) for e in declarations):
-                raise ValueError(f"{where}: {cmd} {d.named} declared twice")
+                raise Refusal(f"{where}: {cmd} {d.named} declared twice")
             declarations.append(d)
         elif cmd == "case":
             c = _case(words, line, path, cases, top)
@@ -1176,41 +1215,39 @@ def facts(module: str) -> Facts:
         elif cmd == "mismatch":
             mismatches.append(_mismatch(words, line, path))
         elif cmd in _ABC_DIRECTIVES:
-            raise ValueError(f"{where}: {cmd} is a directive of an .abc file, not of facts")
+            raise Refusal(f"{where}: {cmd} is a directive of an .abc file, not of facts")
         else:
-            raise ValueError(f"{where}: unknown facts directive {cmd}")
+            raise Refusal(f"{where}: unknown facts directive {cmd}")
     names = {p.name for p in params}
     for p in params:
         where = f"{path}:{p.line}: param {p.name}"
         for extent in p.packed + p.dims:
             if _IDENT.fullmatch(extent) and extent not in names:
-                raise ValueError(f"{where}: extent {extent} names no stated parameter")
+                raise Refusal(f"{where}: extent {extent} names no stated parameter")
         if p.name in p.tied or not set(p.tied) <= names:
-            raise ValueError(f"{where}: -tied names other stated parameters")
+            raise Refusal(f"{where}: -tied names other stated parameters")
     clocks = {d.pin for d in declarations if isinstance(d, Clock)}
     for d in declarations:
         if not isinstance(d, Clock) and d.clock not in clocks:
-            raise ValueError(
+            raise Refusal(
                 f"{path}:{d.line}: {d.directive} {d.named}: its clock {d.clock}"
                 " is declared by no clock line"
             )
     if not cases:
-        raise ValueError(f"{path}: no case")
+        raise Refusal(f"{path}: no case")
     for c in cases.values():
         where = f"{path}:{c.line}: case {c.name}"
         for key, value in c.parameters.items():
             p = next((q for q in params if q.name == key), None)
             if p is None:
-                raise ValueError(f"{where}: {key} is no stated parameter")
+                raise Refusal(f"{where}: {key} is no stated parameter")
             if not _of_type(p, value):
-                raise ValueError(f"{where}: {key} {{{c.texts[key]}}} is no value of {p.type}")
+                raise Refusal(f"{where}: {key} {{{c.texts[key]}}} is no value of {p.type}")
             if not _within(p, value, "synthesis" in c.views):
-                raise ValueError(
-                    f"{where}: {key} {{{c.texts[key]}}} lies outside its stated domain"
-                )
+                raise Refusal(f"{where}: {key} {{{c.texts[key]}}} lies outside its stated domain")
         for p in params:
             if not p.default and p.name not in c.parameters:
-                raise ValueError(f"{where}: omits {p.name}, which has no default")
+                raise Refusal(f"{where}: omits {p.name}, which has no default")
     return Facts(
         abc.stem, path, tuple(params), tuple(declarations), tuple(cases.values()), tuple(mismatches)
     )
@@ -1236,7 +1273,7 @@ def _main(argv: list[str]) -> None:
             lines = list(options(a.module))
         for line in lines:
             print(line)
-    except (ValueError, FileNotFoundError) as refusal:
+    except (Refusal, NotFound) as refusal:
         sys.exit(f"abc_reader.py: {refusal}")
 
 

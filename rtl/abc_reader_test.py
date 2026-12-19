@@ -9,6 +9,7 @@ Usage: python3 rtl/abc_reader_test.py [-v]
 """
 
 import importlib.util
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -426,6 +427,26 @@ class Procedures(Case):
             self.assertEqual(found, [root / "g/b.tcl", root / "g/a.tcl", root / "g/top.tcl"])
             self.assertEqual(abc_reader.sources("g/top"), [])
 
+    def test_dependencies_first_wherever_declared(self):
+        """A module's procedures follow its imports' even where it declares them before
+        an import: the namespace a dependency's file creates exists when the module's
+        file, which defines a procedure in it, is sourced."""
+        files = {
+            "g/top.abc": "procedures top.tcl\nimport common\n",
+            "g/common.abc": "procedures common.tcl\n",
+            "g/common.tcl": "namespace eval clocks {}\n",
+            "g/top.tcl": "proc clocks::configure {} { return configured }\n",
+        }
+        with Tree(files) as root:
+            found = abc_reader.procedures("g/top")
+            self.assertEqual(found, [root / "g/common.tcl", root / "g/top.tcl"])
+            tclsh = shutil.which("tclsh")
+            if tclsh is None:
+                return
+            script = "".join(f"source {{{f}}}\n" for f in found) + "puts [clocks::configure]\n"
+            run = subprocess.run([tclsh], input=script, capture_output=True, text=True, check=False)
+            self.assertEqual((run.returncode, run.stdout), (0, "configured\n"), run.stderr)
+
     def test_follows_the_selection(self):
         files = {
             "g/top.abc": "import -option x a\n",
@@ -584,8 +605,18 @@ class Options(Case):
                 self.assertRefused(files, "g/top", "{root}/g/top.abc:1: import -")
 
     def test_a_string_is_no_selection(self):
-        with Tree(self.FILES), self.assertRaises(TypeError):
-            abc_reader.sources("g/top", options="x")
+        """Each entry point checks a selection before it converts it: a string's
+        characters are no names, and every name is a string."""
+        with Tree(self.FILES):
+            for call in (
+                lambda o: abc_reader.sources("g/top", options=o),
+                lambda o: abc_reader.selection("g/top", o),
+                lambda o: abc_reader.components("g/top", o),
+                lambda o: abc_reader.procedures("g/top", o),
+            ):
+                for given in ("x", "xy", ["x", 1]):
+                    with self.subTest(given=given), self.assertRaises(TypeError):
+                        call(given)
 
     def test_command_line(self):
         def run(*args: str) -> subprocess.CompletedProcess:
@@ -605,6 +636,29 @@ class Options(Case):
         self.assertEqual(refused.returncode, 1)
         self.assertIn("infra/fifo_axi: option x is reached on no import -option", refused.stderr)
         self.assertEqual(run("options", "--view", "synthesis", "infra/fifo_axi").returncode, 2)
+
+    def test_command_line_refusals_alone(self):
+        """The command line prints the reader's own refusals alone, each naming what it
+        refuses; any other exception keeps its traceback."""
+        files = {"g/m.abc": 'read_sv a.sv\nread_sv "b.sv\n', "g/top.abc": "import gone\n"}
+        with Tree(files) as root:
+            with self.assertRaises(SystemExit) as caught:
+                abc_reader._main(["files", "g/m"])
+            self.assertEqual(
+                str(caught.exception),
+                f"abc_reader.py: {root}/g/m.abc: a quote from line 2 that no quote closes",
+            )
+            with self.assertRaises(SystemExit) as caught:
+                abc_reader._main(["files", "g/top"])
+            self.assertIn(f"{root}/g/gone.abc does not exist", str(caught.exception))
+            for unexpected in (ValueError("from a helper"), FileNotFoundError("from a helper")):
+                with (
+                    self.subTest(unexpected=type(unexpected).__name__),
+                    mock.patch.object(abc_reader, "_read", side_effect=unexpected),
+                    self.assertRaises(type(unexpected)) as raised,
+                ):
+                    abc_reader._main(["files", "g/m"])
+                self.assertIs(raised.exception, unexpected)
 
 
 class Facts(unittest.TestCase):

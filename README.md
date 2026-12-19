@@ -227,8 +227,11 @@ import of the same module reads it there. Each name of a selection must be reach
 the order first declared, and `selection(module, options)` the names a selection takes, in that
 order. `components()` takes the same selection, and so does `procedures(module)` (`abc_reader.py
 procedures <group>/<module>`), which returns the procedure files of a closure, dependencies'
-first, each once; the reader refuses `procedures` without a file and a file that does not exist.
-`python3 rtl/abc_reader_test.py` tests the reader, without Vivado.
+first (a module's after those of everything it imports, wherever its `procedures` line stands),
+each once; the reader refuses `procedures` without a file and a file that does not exist. A
+selection is checked before it is read: a string is no selection. The command line prints the
+reader's own refusals alone, each naming the file and line or the module at fault, and any other
+error with its traceback. `python3 rtl/abc_reader_test.py` tests the reader, without Vivado.
 
 #### Facts of a canonical top
 
