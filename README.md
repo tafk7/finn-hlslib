@@ -329,7 +329,9 @@ the top: each fails the check, naming the probe and the tool's line. The checks:
   localparam (overriding it is refused); omitting a parameter without `-default` is refused, and
   omitting one with it is accepted;
 - a value outside `-values`, `-min`, `-max` is refused in each view, outside `-synthesis` by
-  synthesis, and a `-tied` parameter moved alone by the top's own check in simulation;
+  synthesis, and a `-tied` parameter moved alone by the top's own check in simulation (a top
+  refuses a simulation-only value by a check under `` `ifdef SYNTHESIS ``, a macro Vivado's
+  synthesis defines and XSim does not);
 - every file a design could not open (`Synth 8-4445`, `8-3302`) is named by the value of an
   `-opens` parameter; a `-missing ignored` one has a case showing it, a `-missing refused` one is
   refused without its file, by a message naming it, probed from the first synthesis case that
