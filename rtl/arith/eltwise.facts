@@ -47,17 +47,25 @@ case	pe	{PE {4}}	-from base
 case	op	{OP {"SUB"}}	-from base
 case	scale	{B_SCALE {0.5}}	-from base
 case	behavioral	{FORCE_BEHAVIORAL {1}}	-from base	-views {simulation}
-case	int	{A_FLOAT {0} B_FLOAT {0} A_WIDTH {8} B_WIDTH {8}}	-from base
-case	int_mul	{OP {"MUL"} A_FLOAT {0} B_FLOAT {0} A_WIDTH {8} B_WIDTH {8}}	-from base
+case	int	{A_FLOAT {0} B_FLOAT {0} A_WIDTH {8} B_WIDTH {8}}	-from base \
+	-widths {adat {16} bdat {16} odat {18}}
+case	int_mul	{OP {"MUL"} A_FLOAT {0} B_FLOAT {0} A_WIDTH {8} B_WIDTH {8}}	-from base \
+	-widths {adat {16} bdat {16} odat {32}}
 case	a_float	{A_FLOAT {0} A_WIDTH {8}}	-from base
 case	b_float	{B_FLOAT {0} B_WIDTH {8}}	-from base
 case	a_width	{A_FLOAT {0} A_WIDTH {12}}	-from base
 case	a_width8	{A_FLOAT {0} A_WIDTH {8}}	-from base
 case	b_width	{B_FLOAT {0} B_WIDTH {12}}	-from base
 case	b_width8	{B_FLOAT {0} B_WIDTH {8}}	-from base
-case	a_signed	{A_SIGNED {1}}	-from base
-case	b_signed	{B_SIGNED {1}}	-from base
+# These two table cases show signedness ignored on floating inputs.
+case	a_signed_ignored	{A_SIGNED {1}}	-from base
+case	b_signed_ignored	{B_SIGNED {1}}	-from base
 case	rep	{B_REP_D {2} B_REP_DIMS {'{2, 3}} B_REP_COEFS {'{3, 1}}}	-from base
 case	defaults	{}	-from base	-omit {PE}
+# Integer width parameters are ignored when the corresponding input is float.
 case	a_float_w8	{A_WIDTH {8}}	-from base
 case	b_float_w8	{B_WIDTH {8}}	-from base
+case	a_signed	{A_FLOAT {0} A_WIDTH {8} A_SIGNED {1}}	-from base	-widths {adat {16} bdat {64} odat {64}}
+case	b_signed	{B_FLOAT {0} B_WIDTH {8} B_SIGNED {1}}	-from base	-widths {adat {64} bdat {16} odat {64}}
+case	int_signed	{A_SIGNED {1} B_SIGNED {1}}	-from int	-widths {adat {16} bdat {16} odat {18}}
+case	sbr	{OP {"SBR"}}	-from base

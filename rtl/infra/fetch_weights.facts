@@ -112,8 +112,9 @@ case	iw	{PE {1} SIMD {8} IWSIMD {8}}	-from base
 case	iw_tiled	{TH {2}}	-from iw
 case	ow	{PE {4} OWSIMD {16}}	-from base
 case	defaults	{}	-from base	-omit {TH WEIGHT_WIDTH}
-case	layers256	{N_LAYERS {256}}	-from base
+case	layers256	{N_LAYERS {256} IDX_BITS {8}}	-from base	-widths {s_idx_tdata {8}}
 
 # Direct input and output parallelism move together in the iw and ow cases.
 mismatch	axi_dma_rd_u	m_axi_arid	{fetch_weights.sv:355}	{The two-bit ARID output zero-extends the DMA's one-bit zero ID.}
 mismatch	axi_dma_rd_u	m_axi_rid	{fetch_weights.sv:366}	{The DMA takes only the low bit of the two-bit RID input.}
+case	layers256_wide_idx	{IDX_BITS {16}}	-from layers256	-widths {s_idx_tdata {16}}
