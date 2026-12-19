@@ -31,7 +31,8 @@ module dotp_accu_tb;
 		SPARSE,	// a single +1 or -1 per output: its range is one activation's
 		NONNEG,	// in {0, 1, 2}
 		ONES,	// all 1: the widest sums of the activations
-		ZERO	// all 0: ACCU_WIDTH 1
+		ZERO,	// all 0: ACCU_WIDTH 1
+		FIRST	// all 1 for output 0, all 0 above it: one lane at its bound below zero lanes
 	} style_e;
 
 	typedef struct {
@@ -48,7 +49,7 @@ module dotp_accu_tb;
 		style_e  style;
 		bit  unsigned_read;	// ACCU_WIDTH is the unsigned width, p read unsigned
 	} cfg_t;
-	localparam int unsigned  TEST_COUNT = 14;
+	localparam int unsigned  TEST_COUNT = 15;
 	localparam cfg_t  TESTS[TEST_COUNT] = '{
 		'{ 0, 1,  3, 4,    3, 8,  8, 0, 0, 0, MIXED,  0 },	// 2 lanes, 2 pipes (last partial)
 		'{ 0, 1,  7, 5,    2, 4,  8, 0, 0, 1, SPARSE, 0 },	// 2 lanes, 4 pipes
@@ -63,7 +64,8 @@ module dotp_accu_tb;
 		'{ 0, 3, 10, 5,    3, 3,  3, 0, 1, 1, SPARSE, 0 },	// 5 lanes, 2 pipes
 		'{ 1, 3,  2, 3,    3, 8,  8, 1, 0, 0, MIXED,  0 },
 		'{ 1, 3,  3, 9,    2, 8,  8, 0, 0, 0, NONNEG, 1 },
-		'{ 0, 1,  2, 2,    2,12, 12, 0, 0, 0, SPARSE, 0 }	// 1 lane per slice, 2 pipes
+		'{ 0, 1,  2, 2,    2,12, 12, 0, 0, 0, SPARSE, 0 },	// 1 lane per slice, 2 pipes
+		'{ 0, 1,  2, 2,    4, 8,  8, 0, 0, 0, FIRST,  0 }	// 2 lanes in 1 slice: 2040 of 2047 beside 0
 	};
 
 	//-----------------------------------------------------------------------
@@ -83,6 +85,7 @@ module dotp_accu_tb;
 		end
 		ONES:  return  1;
 		ZERO:  return  0;
+		FIRST:  return  pe == 0;
 		endcase
 	endfunction : weight
 
