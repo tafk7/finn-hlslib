@@ -14,7 +14,7 @@ param	MW	{int unsigned}	-min 1
 param	N_REPS	{int unsigned}	-min 1
 param	WEIGHT_WIDTH	{int unsigned}	-min 1
 param	ADDR_BITS	{int unsigned}	-default
-param	DATA_BITS	{int unsigned}	-min 1	-pow2
+param	DATA_BITS	{int unsigned}	-min {8 generator}	-pow2
 param	LEN_BITS	{int unsigned}	-default
 param	IDX_BITS	{int unsigned}	-default
 param	N_LAYERS	{int unsigned}
@@ -23,11 +23,17 @@ param	WSIMD	{int unsigned}	-default
 param	EN_MLO	bit	-default
 param	HAS_BASE_ADDRESS	bit	-default
 
-tie	DATA_BITS	{4}	-with {WEIGHT_WIDTH {4}}	-from base
+tie	DATA_BITS	{8}	-with {WEIGHT_WIDTH {4}}	-from wide_weight
 tie	WSIMD	{3}	-with {MH {6} SIMD {3}}	-from tiled
 tie	WSIMD	{1}	-with {TH {8}}	-from tiled
 unstated	relation	{DATA_BITS WEIGHT_WIDTH}	{fetch_weights_axi.sv:138 vpc.sv:59}	{DATA_BITS/WEIGHT_WIDTH >= 1; the tie witnesses one tuple, not the order predicate}
 unstated	relation	{TH PE SIMD WSIMD MH MW}	{fetch_weights_axi.sv:112 fetch_weights.sv:176 fetch_weights.sv:180 fetch_weights.sv:184 vpc.sv:59}	{when TH > 1, WSIMD > 0, WSIMD divides MH*MW and PE*SIMD, and PE*SIMD/WSIMD <= TH; the ties witness tuples, not the conditional predicates}
+# Byte-addressed AXI needs DATA_BITS >= 8; the RTL only checks positive
+# powers of two. The case preparation enforces this lower bound.
+# The byte-rounded axis_dwc bus drops upper zero padding at
+# local_weight_buffer.idat (fetch_weights.sv:381) when IWSIMD*WEIGHT_WIDTH
+# is not a byte multiple. The mismatch form cannot limit by case or width;
+# positive cases here keep that product byte-aligned.
 clock	ap_clk
 reset	ap_rst_n
 aximm	weights
@@ -37,7 +43,8 @@ pin	base_address	in	-tie {0}
 pin	done	out
 
 case	base	{PE {2} SIMD {4} TH {1} MH {4} MW {8} N_REPS {1} WEIGHT_WIDTH {8} DATA_BITS {64} N_LAYERS {2}} \
-	-widths {m_axi_weights_ARADDR {64} m_axi_weights_RDATA {64} s_axis_idx_tdata {16} m_axis_output_tdata {64}}
+	-widths {m_axi_weights_ARADDR {64} m_axi_weights_RDATA {64} s_axis_idx_tdata {16} m_axis_output_tdata {64}} \
+	-generate {@python@ @src@/fetch_weights_facts.py}
 case	tiled	{TH {4} WSIMD {4}}	-from base
 case	mh	{MH {8}}	-from base
 case	mw	{MW {16}}	-from base
@@ -60,7 +67,5 @@ mismatch	axi_dma_rd_u	m_axi_arid	{fetch_weights.sv:355}	{The two-bit ARID output
 mismatch	axi_dma_rd_u	m_axi_rid	{fetch_weights.sv:366}	{The DMA takes only the low bit of the two-bit RID input.}
 case	layers256_wide_idx	{IDX_BITS {16}}	-from layers256	-widths {s_axis_idx_tdata {16}}
 
-# Small bus widths isolate DATA_BITS from the element-width relation.
-case	data1	{DATA_BITS {1} WEIGHT_WIDTH {1}}	-from base
-case	data2	{DATA_BITS {2} WEIGHT_WIDTH {1}}	-from base
-case	data4	{DATA_BITS {4} WEIGHT_WIDTH {1}}	-from base
+case	data8	{DATA_BITS {8}}	-from base
+case	wide_weight	{WEIGHT_WIDTH {16}}	-from base
