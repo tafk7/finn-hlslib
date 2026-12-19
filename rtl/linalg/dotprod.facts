@@ -1,0 +1,214 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dotprod: the parameters an instantiator binds and every pin, held
+#	to the tools' elaboration by ./run_tests.sh facts linalg/dotprod.
+# @author	Thomas Keller <github@tafk.dev>
+#
+# The compressor trees (COMPRESSOR) and the fabric dot products (FABRIC) are
+# options of the closure: the plain cases take neither, the compressor and
+# fabric cases take theirs and stage the schedule cache they name
+# (dotprod_cache.py), and each withheld case is the same binding without its
+# option, refused for want of the option's unit. The first case is plain: the
+# probes move its binding, which instantiates no unit of an option, so none
+# lacks a unit another case generates (no case generates one: the caches are
+# data).
+#############################################################################
+
+# dot products
+param	VERSION	{int unsigned}	-default	-values {1 2 3}
+param	DEPTHWISE	bit	-default
+param	PE	{int unsigned}
+param	SIMD	{int unsigned}
+# pixel lanes serve the per-channel dot products: the input generator's taps
+# (NB) and the output reorder's results per beat (R_I) follow them
+param	LANES	{int unsigned}	-default	-tied {DEPTHWISE REORDER R_I NB}	-alone {2}
+param	TH	{int unsigned}	-default
+param	WSIMD	{int unsigned}	-default
+param	SEGMENTLEN	{int unsigned}	-default
+param	ACTIVATION_WIDTH	{int unsigned}
+param	WEIGHT_WIDTH	{int unsigned}
+param	ACCU_WIDTH	{int unsigned}
+param	NARROW_WEIGHTS	bit	-default
+param	SIGNED_ACTIVATIONS	bit	-default
+param	PUMPED_COMPUTE	bit	-default
+param	COMPRESSOR	bit	-default
+param	CACHE	string	-default	-opens file	-missing refused
+# a plain sum in place of the compressor trees, for simulation
+param	COMPRESSOR_BEHAVIORAL	bit	-default
+param	FABRIC	bit	-default
+param	FABRIC_FAMILY	{int unsigned}	-default
+param	FABRIC_DEPTH	{int unsigned}	-default
+param	FABRIC_COMB_DEPTH	{int unsigned}	-default
+param	FABRIC_ACC_KIND	{int unsigned}	-default
+param	FABRIC_BOOTH	bit	-default
+# an XNOR popcount takes 1-bit bipolar operands on the fabric
+param	FABRIC_BIPOLAR	bit	-default	\
+	-tied {FABRIC WEIGHT_WIDTH ACTIVATION_WIDTH SIGNED_ACTIVATIONS}	-alone {1}
+param	FABRIC_PRELOAD	{int unsigned}	-default
+param	FABRIC_CACHE	string	-default	-opens file	-missing refused
+# behavioural models in place of the DSP slices and the trees, for simulation
+param	FORCE_BEHAVIORAL	bit	-default
+
+# input frame, crop and pad
+param	C	{int unsigned}
+param	E	{int unsigned}
+param	IH	{int unsigned}
+param	IW	{int unsigned}
+param	CROP_N	{int unsigned}	-default
+param	CROP_E	{int unsigned}	-default
+param	CROP_S	{int unsigned}	-default
+param	CROP_W	{int unsigned}	-default
+param	PAD_N	{int unsigned}	-default
+param	PAD_E	{int unsigned}	-default
+param	PAD_VALUE	logic	-packed {ACTIVATION_WIDTH}	-default
+param	PAD_S	{int unsigned}	-default
+param	PAD_W	{int unsigned}	-default
+
+# read nest; its tlast selects levels of the D the nest has
+param	FM_SIZE	{int unsigned}	-default
+param	D	{int unsigned}	-default
+param	DIMS	{int unsigned}	-dims {D}	-default
+param	COEFS	{int unsigned}	-dims {D}	-default
+param	LAST_MASK	{int unsigned}	-default	-tied {D}	-alone {4}
+param	LANE_COEF	{int unsigned}	-default
+param	NB	{int unsigned}	-default
+param	K	{int unsigned}	-default
+param	SKEW	bit	-default
+param	Q	{int unsigned}	-default
+param	G	{int unsigned}	-default
+param	PHASE	{int unsigned}	-default
+param	ROW_OR	bit	-default
+param	ADDR_REG	bit	-default
+param	CAP	{int unsigned}	-default
+
+# window instead of the read nest
+param	WINDOW	bit	-default
+param	KH	{int unsigned}	-default
+param	KW	{int unsigned}	-default
+param	SH	{int unsigned}	-default
+param	SW	{int unsigned}	-default
+param	DH	{int unsigned}	-default
+param	DW	{int unsigned}	-default
+param	WIN_G	{int unsigned}	-default
+param	WIN_NF	{int unsigned}	-default
+param	WIN_R	{int unsigned}	-default
+param	WIN_FOLD	bit	-default
+param	WIN_COLBUF	bit	-default
+param	WIN_D	{int unsigned}	-default
+
+# output reorder
+param	REORDER	bit	-default
+param	R_FM_SIZE	{int unsigned}	-default
+param	R_D	{int unsigned}	-default
+param	R_DIMS	{int unsigned}	-dims {R_D}	-default
+param	R_COEFS	{int unsigned}	-dims {R_D}	-default
+param	R_I	{int unsigned}	-default
+param	R_NB	{int unsigned}	-default
+param	R_K	{int unsigned}	-default
+param	R_SKEW	bit	-default
+param	R_Q	{int unsigned}	-default
+param	R_G	{int unsigned}	-default
+param	R_PHASE	{int unsigned}	-default
+param	R_ROW_OR	bit	-default
+param	R_ADDR_REG	bit	-default
+param	R_CAP	{int unsigned}	-default
+
+# output crop
+param	OH	{int unsigned}	-default
+param	OW	{int unsigned}	-default
+param	OCF	{int unsigned}	-default
+param	OCROP_N	{int unsigned}	-default
+param	OCROP_E	{int unsigned}	-default
+param	OCROP_S	{int unsigned}	-default
+param	OCROP_W	{int unsigned}	-default
+
+clock	ap_clk
+# the pumped dot products' clock (PUMPED_COMPUTE): twice ap_clk's rate, in phase
+clock	ap_clk2x
+reset	ap_rst_n
+stream	s_axis_weights	receiver
+stream	s_axis_input	receiver
+stream	m_axis_output	transmitter
+
+# Plain: the DSP dot products, neither option
+case	fc	{VERSION {1} DEPTHWISE {0} PE {2} SIMD {4} LANES {1} TH {1} WSIMD {8} SEGMENTLEN {0}
+		ACTIVATION_WIDTH {4} WEIGHT_WIDTH {4} ACCU_WIDTH {16} NARROW_WEIGHTS {0}
+		SIGNED_ACTIVATIONS {1} PUMPED_COMPUTE {0} C {12} E {4} IH {1} IW {1}
+		CROP_N {0} CROP_E {0} CROP_S {0} CROP_W {0} PAD_N {0} PAD_E {0} PAD_S {0} PAD_W {0}
+		PAD_VALUE {0} FM_SIZE {3} D {2} DIMS {'{3, 3}} COEFS {'{0, 1}} LAST_MASK {2}}	\
+	-part xc7z020clg400-1	-options {}	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+case	fc_narrow	{NARROW_WEIGHTS {1}}	-from fc	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+case	dw_lanes	{VERSION {1} DEPTHWISE {1} PE {2} SIMD {1} LANES {2} TH {1} WSIMD {2} SEGMENTLEN {0}
+		ACTIVATION_WIDTH {3} WEIGHT_WIDTH {4} ACCU_WIDTH {10} NARROW_WEIGHTS {0}
+		SIGNED_ACTIVATIONS {0} PUMPED_COMPUTE {0} C {4} E {2} IH {6} IW {8}
+		CROP_N {0} CROP_E {0} CROP_S {0} CROP_W {0} PAD_N {0} PAD_E {1} PAD_S {0} PAD_W {1}
+		PAD_VALUE {0} FM_SIZE {120} D {5} DIMS {'{4, 2, 2, 3, 3}} COEFS {'{20, 8, 1, 20, 2}}
+		LAST_MASK {24} LANE_COEF {4} NB {2} K {4} SKEW {0} Q {1} G {2} PHASE {2} ROW_OR {0}
+		ADDR_REG {0} CAP {92} REORDER {1} R_FM_SIZE {4} R_D {2} R_DIMS {'{2, 2}}
+		R_COEFS {'{1, 2}} R_I {2} R_NB {2} R_K {1} R_SKEW {0} R_Q {1} R_G {2} R_PHASE {2}
+		R_ROW_OR {1} R_ADDR_REG {0} R_CAP {5}}	\
+	-part xc7z020clg400-1	-options {}	\
+	-widths {s_axis_weights_tdata {8} s_axis_input_tdata {8} m_axis_output_tdata {24}}
+case	dw_lanes_dsp58	{VERSION {3} SEGMENTLEN {1}}	-from dw_lanes	-part xcvc1902-vsva2197-2MP-e-S	\
+	-widths {s_axis_weights_tdata {8} s_axis_input_tdata {8} m_axis_output_tdata {24}}
+case	conv	{VERSION {2} DEPTHWISE {0} PE {3} SIMD {2} LANES {1} TH {1} WSIMD {6} SEGMENTLEN {0}
+		ACTIVATION_WIDTH {3} WEIGHT_WIDTH {4} ACCU_WIDTH {11} NARROW_WEIGHTS {0}
+		SIGNED_ACTIVATIONS {1} PUMPED_COMPUTE {0} C {4} E {2} IH {7} IW {6}
+		CROP_N {0} CROP_E {0} CROP_S {0} CROP_W {0} PAD_N {1} PAD_E {2} PAD_S {1} PAD_W {0}
+		PAD_VALUE {0} FM_SIZE {144} D {6} DIMS {'{4, 6, 2, 3, 3, 2}}
+		COEFS {'{32, 2, 0, 16, 2, 1}} LAST_MASK {56}}	\
+	-part xczu7ev-ffvc1156-2-e	-options {}	\
+	-widths {s_axis_weights_tdata {24} s_axis_input_tdata {8} m_axis_output_tdata {40}}
+case	conv_pad_value	{PAD_VALUE {5}}	-from conv	\
+	-widths {s_axis_weights_tdata {24} s_axis_input_tdata {8} m_axis_output_tdata {40}}
+case	conv_dil21	{VERSION {2} DEPTHWISE {0} PE {2} SIMD {12} LANES {1} TH {1} WSIMD {24} SEGMENTLEN {0}
+		ACTIVATION_WIDTH {4} WEIGHT_WIDTH {3} ACCU_WIDTH {11} NARROW_WEIGHTS {0}
+		SIGNED_ACTIVATIONS {1} PUMPED_COMPUTE {0} C {4} E {4} IH {9} IW {9}
+		CROP_N {0} CROP_E {0} CROP_S {0} CROP_W {0} PAD_N {0} PAD_E {0} PAD_S {0} PAD_W {0}
+		PAD_VALUE {0} FM_SIZE {1} D {1} DIMS {'{1}} COEFS {'{0}} LAST_MASK {0}
+		WINDOW {1} KH {3} KW {3} SH {1} SW {1} DH {2} DW {1} WIN_G {1} WIN_NF {2} WIN_R {1}
+		WIN_FOLD {1} WIN_COLBUF {0}}	\
+	-part xczu7ev-ffvc1156-2-e	-options {}	\
+	-widths {s_axis_weights_tdata {72} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+case	conv_dil2d_window	{DW {2} WIN_FOLD {0}}	-from conv_dil21	\
+	-widths {s_axis_weights_tdata {72} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+case	fc_su_dsp	{VERSION {2} DEPTHWISE {0} PE {2} SIMD {4} LANES {1} TH {1} WSIMD {8} SEGMENTLEN {0}
+		ACTIVATION_WIDTH {3} WEIGHT_WIDTH {3} ACCU_WIDTH {8} NARROW_WEIGHTS {0}
+		SIGNED_ACTIVATIONS {0} PUMPED_COMPUTE {0} C {12} E {4} IH {1} IW {1}
+		CROP_N {0} CROP_E {0} CROP_S {0} CROP_W {0} PAD_N {0} PAD_E {0} PAD_S {0} PAD_W {0}
+		PAD_VALUE {0} FM_SIZE {3} D {2} DIMS {'{4, 3}} COEFS {'{0, 1}} LAST_MASK {2}}	\
+	-part xczu7ev-ffvc1156-2-e	-options {}	\
+	-widths {s_axis_weights_tdata {24} s_axis_input_tdata {16} m_axis_output_tdata {16}}
+case	segment_simd18	{VERSION {3} DEPTHWISE {0} PE {4} SIMD {18} LANES {1} TH {1} WSIMD {72}
+		SEGMENTLEN {6} ACTIVATION_WIDTH {8} WEIGHT_WIDTH {8} ACCU_WIDTH {24} NARROW_WEIGHTS {0}
+		SIGNED_ACTIVATIONS {1} PUMPED_COMPUTE {0} C {72} E {18} IH {1} IW {1}
+		CROP_N {0} CROP_E {0} CROP_S {0} CROP_W {0} PAD_N {0} PAD_E {0} PAD_S {0} PAD_W {0}
+		PAD_VALUE {0} FM_SIZE {4} D {1} DIMS {'{4}} COEFS {'{1}} LAST_MASK {1}}	\
+	-part xcvc1902-vsva2197-2MP-e-S	-options {}	\
+	-widths {s_axis_weights_tdata {576} s_axis_input_tdata {144} m_axis_output_tdata {96}}
+case	segment_simd18_pumped	{SEGMENTLEN {3} PUMPED_COMPUTE {1}}	-from segment_simd18	\
+	-widths {s_axis_weights_tdata {576} s_axis_input_tdata {144} m_axis_output_tdata {96}}
+
+# The lane-sliced core's additions on compressor trees, from the cache it names
+case	compressor	{COMPRESSOR {1} CACHE {"@gen@/add_multi.idx"}}	-from fc	\
+	-options {compressor}	-generate {@python@ @src@/dotprod_cache.py}	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+case	compressor_withheld	{}	-from compressor	-options {}	-lacks {add_multi_comp}
+
+# The fabric dot products in place of the DSP slices, from the cache they name
+case	fabric	{FABRIC {1} FABRIC_FAMILY {2} FABRIC_DEPTH {4} FABRIC_COMB_DEPTH {1}
+		FABRIC_ACC_KIND {0} FABRIC_BOOTH {0} FABRIC_BIPOLAR {0} FABRIC_PRELOAD {176}
+		FABRIC_CACHE {"@gen@/dotp.idx"}}	-from fc_su_dsp	\
+	-options {fabric}	-generate {@python@ @src@/dotprod_cache.py}	\
+	-widths {s_axis_weights_tdata {24} s_axis_input_tdata {16} m_axis_output_tdata {16}}
+case	fabric_behavioral	{COMPRESSOR_BEHAVIORAL {1}}	-from fabric	-views {simulation}
+case	fabric_withheld	{}	-from fabric	-options {}	-lacks {compress_dotp}
+
+# No result fits in no bits: the top's own check refuses ACCU_WIDTH 0, with and
+# without the compressor
+case	accu_zero	{ACCU_WIDTH {0}}	-from fc	-refused ACCU_WIDTH
+case	accu_zero_compressor	{ACCU_WIDTH {0}}	-from compressor	-refused ACCU_WIDTH
