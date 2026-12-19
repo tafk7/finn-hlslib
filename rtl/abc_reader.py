@@ -473,6 +473,10 @@ CLOCK = "ap_clk"
 #: the tools that elaborate a case: XSim in either view, Vivado's RTL elaboration in
 #: the synthesis view
 TOOLS = ("xsim", "vivado")
+#: who enforces a refused side, the word after the value it moves (`{3 simulation}`):
+#: XSim alone (a VHDL assertion, which Vivado's RTL elaboration does not report), or
+#: the case's -generate, before any tool runs
+SCOPES = ("simulation", "generator")
 
 #: a parameter's value: an integer, a real, a string, or an array of values
 Value = int | float | str | tuple
@@ -487,7 +491,8 @@ class Param:
     alone; `synthesis`, the values synthesis accepts where they are fewer. A parameter
     naming files the top opens says how (`opens`: `file`, the name, or `prefix`, the
     beginning of the names) and what the top does where one is missing (`missing`:
-    `ignored` or `refused`)."""
+    `ignored` or `refused`). `min_scope` and `max_scope` name who refuses beyond a
+    bound where not every tool does (one of `SCOPES`)."""
 
     name: str
     type: str
@@ -502,6 +507,8 @@ class Param:
     synthesis: tuple[Value, ...] = ()
     opens: str | None = None
     missing: str | None = None
+    min_scope: str | None = None
+    max_scope: str | None = None
 
 
 @dataclass(frozen=True)
@@ -510,7 +517,9 @@ class Tie:
     where None), the parameter `name` moved to `value` together with each partner moved
     to its value is accepted, `name` moved alone is refused, and, with two partners or
     more, `name` moved with every partner but one is refused. A statement at those
-    tuples in the anchor's context, no more. `texts` keeps each literal as stated."""
+    tuples in the anchor's context, no more. `texts` keeps each literal as stated;
+    `scope` names who refuses alone and the single omissions where not every tool
+    does (one of `SCOPES`)."""
 
     name: str
     value: Value
@@ -518,6 +527,7 @@ class Tie:
     line: int
     texts: dict[str, str] = field(default_factory=dict)
     anchor: str | None = None
+    scope: str | None = None
 
 
 @dataclass(frozen=True)
@@ -667,7 +677,8 @@ class Case:
     `refused`, one parameter moved, the error message naming `mentions` where given; or
     `lacks`, an option withheld, refused for want of exactly those units. `tools` are
     those that must refuse it, each in each of its views it elaborates (Vivado the
-    synthesis view alone)."""
+    synthesis view alone); a refused case's `scope` names who refuses it where not
+    every tool does (one of `SCOPES`, after its moved value)."""
 
     name: str
     parameters: dict[str, Value]
@@ -683,6 +694,7 @@ class Case:
     lacks: tuple[str, ...] = ()
     tools: tuple[str, ...] = TOOLS
     parent: str | None = None
+    scope: str | None = None
 
     @property
     def accepted(self) -> bool:
@@ -747,6 +759,106 @@ class Facts:
     def views(self) -> tuple[str, ...]:
         """The views the cases are taken in."""
         return tuple(v for v in VIEWS if any(v in c.views for c in self.cases))
+
+
+# The pins a facts file declares: each line expanded by its protocol
+
+#: an AXI stream's signals and their directions at a transmitter
+STREAM = {"tdata": "out", "tvalid": "out", "tready": "in", "tlast": "out", "tkeep": "out"}
+#: AXI-Lite's signals and their directions at a subordinate
+AXILITE = {
+    **{s: "in" for s in ("AWADDR", "AWPROT", "AWVALID", "WDATA", "WSTRB", "WVALID")},
+    **{s: "in" for s in ("BREADY", "ARADDR", "ARPROT", "ARVALID", "RREADY")},
+    **{s: "out" for s in ("AWREADY", "WREADY", "BRESP", "BVALID", "ARREADY")},
+    **{s: "out" for s in ("RDATA", "RRESP", "RVALID")},
+}
+_ADDRESS = ("ID", "ADDR", "LEN", "SIZE", "BURST", "LOCK", "CACHE", "PROT", "VALID")
+#: the signals the library's AXI4 managers carry, by channel, and their directions at
+#: a manager: no QOS, REGION or USER
+AXIMM = {
+    "read": {
+        **{"AR" + s: "out" for s in _ADDRESS},
+        "ARREADY": "in",
+        **{"R" + s: "in" for s in ("ID", "DATA", "RESP", "LAST", "VALID")},
+        "RREADY": "out",
+    },
+    "write": {
+        **{"AW" + s: "out" for s in _ADDRESS},
+        "AWREADY": "in",
+        **{"W" + s: "out" for s in ("DATA", "STRB", "LAST", "VALID")},
+        "WREADY": "in",
+        **{"B" + s: "in" for s in ("ID", "RESP", "VALID")},
+        "BREADY": "out",
+    },
+}
+#: the widths the protocols fix, by signal; a strobe or keep is its data's bytes
+FIXED = {
+    **{s: 1 for s in ("tvalid", "tready", "tlast")},
+    **{s: 1 for c in AXIMM.values() for s in c if s.endswith(("VALID", "READY", "LAST"))},
+    **{s: 1 for s in AXILITE if s.endswith(("VALID", "READY"))},
+    **{c + s: w for c in ("AW", "AR") for s, w in [("PROT", 3), ("LEN", 8), ("SIZE", 3)]},
+    **{c + s: w for c in ("AW", "AR") for s, w in [("BURST", 2), ("LOCK", 1), ("CACHE", 4)]},
+    "BRESP": 2,
+    "RRESP": 2,
+}
+BYTES_OF = {"tkeep": "tdata", "WSTRB": "WDATA"}
+_FLIP = {"in": "out", "out": "in"}
+
+
+@dataclass(frozen=True)
+class Expected:
+    """A pin as a line of the facts declares it: its direction, the width its protocol
+    fixes (or the data pin whose bytes it counts), and the line (directive, name)."""
+
+    direction: str
+    width: int | None
+    bytes_of: str | None
+    key: tuple[str, str]
+    line: int
+
+
+def declared_pins(facts: Facts) -> dict[str, Expected]:
+    """Every pin the facts' lines declare, each line expanded by its protocol. A pin two
+    lines declare, or a signal -absent names that its bus does not carry, is refused,
+    naming the file and line."""
+    out: dict[str, Expected] = {}
+    for d in facts.declarations:
+        key, where = (d.directive, d.named), f"{facts.path}:{d.line}: {d.directive} {d.named}"
+        pins: list[tuple[str, str, str]] = []  # (pin, direction, signal)
+        if isinstance(d, (Clock, Reset)):
+            pins.append((d.pin, "in", ""))
+        elif isinstance(d, Pin):
+            pins.append((d.name, d.direction, ""))
+        elif isinstance(d, Stream):
+            for signal, pin in d.signals.items():
+                direction = STREAM[signal]
+                pins.append(
+                    (pin, direction if d.role == "transmitter" else _FLIP[direction], signal)
+                )
+        else:
+            if isinstance(d, AxiLite):
+                signals = dict(AXILITE)
+            else:
+                signals = {k: v for c in d.channels for k, v in AXIMM[c].items()}
+            for signal in d.absent:
+                if signals.pop(signal, None) is None:
+                    raise Refusal(f"{where}: -absent {signal}, which the bus does not carry")
+            pins += [(f"{d.prefix}_{s}", direction, s) for s, direction in signals.items()]
+        for pin, direction, signal in pins:
+            if pin in out:
+                other = out[pin]
+                raise Refusal(
+                    f"{where}: declares {pin}, which {' '.join(other.key)} at line"
+                    f" {other.line} declares"
+                )
+            width = 1 if isinstance(d, (Clock, Reset)) else FIXED.get(signal)
+            bytes_of = None
+            if isinstance(d, Stream) and signal in BYTES_OF:
+                bytes_of = d.signals[BYTES_OF[signal]]
+            elif signal in BYTES_OF:
+                bytes_of = pin[: -len(signal)] + BYTES_OF[signal]
+            out[pin] = Expected(direction, width, bytes_of, key, d.line)
+    return out
 
 
 # The facts file's own syntax: commands of words, a braced word verbatim
@@ -868,7 +980,9 @@ def _pairs(word: _Word, path: Path, what: str) -> list[tuple[str, str]]:
 # Values: SystemVerilog literals
 
 _DECIMAL = re.compile(r"-?\d+")
-_BASED = re.compile(r"(?:\d+)?'[sS]?([bBoOdDhH])([0-9a-fA-F_]+)")
+_BASED = re.compile(r"(\d+)?'([sS])?([bBoOdDhH])([0-9a-zA-Z_?]+)")
+#: the digits of each base
+_DIGITS = {"b": "01", "o": "01234567", "d": "0123456789", "h": "0123456789abcdef"}
 _REAL = re.compile(r"-?\d+(?:\.\d+(?:[eE][-+]?\d+)?|[eE][-+]?\d+)")
 _ESCAPES = {"n": "\n", "t": "\t", "v": "\v", "f": "\f", "a": "\a", "\\": "\\", '"': '"'}
 _RENDERED = {v: k for k, v in _ESCAPES.items()}
@@ -933,18 +1047,39 @@ def _elements(inner: str) -> list[str]:
     return found
 
 
+def _based(text: str, size: str | None, signed: str | None, base: str, digits: str) -> int:
+    """A based integer literal's value at its width and signedness: `4'shf` is -1. A
+    digit its base does not have, an unknown bit (`x`, `z`, `?`), a width of no bits,
+    a value its width does not hold (`2'd4`), and an unsized one beyond 32 bits are
+    refused."""
+    radix = base.lower()
+    plain = digits.replace("_", "").lower()
+    wrong = sorted({c for c in plain if c not in _DIGITS[radix]})
+    if not plain or wrong:
+        raise Refusal(f"{text}: {' '.join(wrong) or 'no digit'} is no digit of base '{radix}")
+    width = int(size) if size is not None else 32
+    if width == 0:
+        raise Refusal(f"{text}: a literal of no bits")
+    value = int(plain, {"b": 2, "o": 8, "d": 10, "h": 16}[radix])
+    if value >> width:
+        what = f"its {width} bits" if size is not None else "32 bits, unsized"
+        raise Refusal(f"{text}: {value} does not fit {what}")
+    if signed and value >> (width - 1):
+        value -= 1 << width
+    return value
+
+
 def literal(text: str) -> Value:
     """A SystemVerilog literal as a value: a decimal or based integer, a real, a
-    string, or an assignment pattern `'{...}` of literals (a tuple)."""
+    string, or an assignment pattern `'{...}` of literals (a tuple). A based integer
+    keeps its width and signedness (`4'shf` is -1); one its width cannot hold, or
+    with a digit its base lacks, is refused."""
     text = text.strip()
     if _DECIMAL.fullmatch(text):
         return int(text)
     based = _BASED.fullmatch(text)
     if based:
-        return int(
-            based.group(2).replace("_", ""),
-            {"b": 2, "o": 8, "d": 10, "h": 16}[based.group(1).lower()],
-        )
+        return _based(text, *based.groups())
     if _REAL.fullmatch(text):
         return float(text)
     if text.startswith('"'):
@@ -1009,11 +1144,13 @@ _FILL = re.compile(r"'\{\s*default\s*:\s*(.*)\}", re.DOTALL)
 
 
 def _of_type(param: Param, value: Value) -> bool:
-    """Whether each element of a value is one of the parameter's type."""
+    """Whether each element of a value is one of the parameter's type, within the
+    range its type holds where the file states its width."""
+    held = _type_range(param)
     for v in _flat(value):
         if param.type in _INTEGRAL and not isinstance(v, int):
             return False
-        if param.type in _RANGES and not _RANGES[param.type][0] <= v <= _RANGES[param.type][1]:
+        if held is not None and param.type in _INTEGRAL and not held[0] <= v <= held[1]:
             return False
         if param.type in ("bit", "logic") and v < 0:
             return False
@@ -1043,6 +1180,32 @@ def _integer(word: _Word, where: str, what: str) -> int:
     if not isinstance(value, int):
         raise Refusal(f"{where}: {what} takes an integer, not {word.text}")
     return value
+
+
+def _scoped(text: str) -> tuple[str, str | None]:
+    """A value's text and the scope word after it, braced with it (`3 simulation`);
+    None where it has none."""
+    head, _, last = text.rstrip().rpartition(" ")
+    if last in SCOPES and head.strip():
+        return head.strip(), last
+    return text, None
+
+
+def _type_range(param: Param) -> tuple[int, int] | None:
+    """The values an integral parameter's type holds, where its width is known when the
+    file is read: an int's, a scalar bit's, a vector's of numbered extents; None for a
+    vector whose width a parameter sets (it holds no value below 0) and other types."""
+    if param.type in _RANGES:
+        return _RANGES[param.type]
+    if param.type in ("bit", "logic"):
+        if not param.packed:
+            return (0, 1)
+        if all(re.fullmatch(r"\d+", b) for b in param.packed):
+            width = 1
+            for b in param.packed:
+                width *= int(b)
+            return (0, (1 << width) - 1)
+    return None
 
 
 def _options(
@@ -1088,11 +1251,22 @@ def _param(words: list[_Word], line: int, path: Path) -> Param:
     )
 
     def listed(key: str) -> tuple[_Word, ...]:
-        return tuple(_items(o[key], path)) if key in o else ()
+        found = tuple(_items(o[key], path)) if key in o else ()
+        if key in o and not found:
+            raise Refusal(f"{where}: {at}: -{key} {{}} names no value: leave it out")
+        return found
 
     def word(key: str) -> str | None:
         return o[key].text if key in o else None
 
+    def bound(key: str) -> tuple[int | None, str | None]:
+        if key not in o:
+            return None, None
+        text, scope = _scoped(o[key].text) if o[key].braced else (o[key].text, None)
+        return _integer(_Word(text, False, o[key].line), where, f"{at}: -{key}"), scope
+
+    minimum, min_scope = bound("min")
+    maximum, max_scope = bound("max")
     p = Param(
         name.text,
         type_,
@@ -1101,12 +1275,14 @@ def _param(words: list[_Word], line: int, path: Path) -> Param:
         dims=tuple(w.text for w in listed("dims")),
         default="default" in o,
         values=tuple(_literal(w.text, where, at) for w in listed("values")),
-        minimum=_integer(o["min"], where, f"{at}: -min") if "min" in o else None,
-        maximum=_integer(o["max"], where, f"{at}: -max") if "max" in o else None,
+        minimum=minimum,
+        maximum=maximum,
         pow2="pow2" in o,
         synthesis=tuple(_literal(w.text, where, at) for w in listed("synthesis")),
         opens=word("opens"),
         missing=word("missing"),
+        min_scope=min_scope,
+        max_scope=max_scope,
     )
     if p.packed and p.type not in ("bit", "logic"):
         raise Refusal(f"{where}: {at}: -packed is for a bit or logic vector")
@@ -1116,6 +1292,9 @@ def _param(words: list[_Word], line: int, path: Path) -> Param:
         raise Refusal(f"{where}: {at}: -min, -max and -pow2 bound a scalar, not an array")
     if p.minimum is not None and p.maximum is not None and p.minimum > p.maximum:
         raise Refusal(f"{where}: {at}: -min {p.minimum} lies above -max {p.maximum}")
+    for bound_, value in (("-min", p.minimum), ("-max", p.maximum)):
+        if value is not None and not _of_type(p, value):
+            raise Refusal(f"{where}: {at}: {bound_} {value} is no value of {p.type}")
     if p.pow2:
         if p.values:
             raise Refusal(f"{where}: {at}: -pow2 or -values, not both")
@@ -1291,7 +1470,11 @@ def _case(
     for key in _names(o["omit"], path, f"{at}: -omit") if "omit" in o else ():
         if texts.pop(key, None) is None:
             raise Refusal(f"{where}: {at}: -omit {key}, which it is not given")
-    texts.update(_pairs(given, path, at))
+    scopes: dict[str, str] = {}
+    for key, text in _pairs(given, path, at):
+        texts[key], scope = _scoped(text)
+        if scope is not None:
+            scopes[key] = scope
     views = tuple(w.text for w in _items(o["views"], path)) if "views" in o else None
     if views is not None and (not views or not set(views) <= set(VIEWS)):
         raise Refusal(f"{where}: {at}: -views among {' '.join(VIEWS)}")
@@ -1323,6 +1506,20 @@ def _case(
         raise Refusal(f"{where}: {at}: -widths: the tools read no pin of a case they refuse")
     if refused or lacks:
         _one_change(base, texts, o, effective, where, at, bool(lacks))
+    scope = None
+    if scopes:
+        moved = [k for k in texts if base is None or texts[k] != base.texts.get(k)]
+        if not refused or list(scopes) != moved:
+            raise Refusal(
+                f"{where}: {at}: a scope follows the value a refused case moves, {{<v> <scope>}}"
+            )
+        scope = next(iter(scopes.values()))
+        if mentions is not None and scope == "generator":
+            raise Refusal(
+                f"{where}: {at}: -mentions: a generator's refusal prints no message of a tool"
+            )
+        if "tools" in o:
+            raise Refusal(f"{where}: {at}: -tools or a scope names who refuses it, not both")
     case = Case(
         name.text,
         {k: _literal(t, where, f"{at}: {k}") for k, t in texts.items()},
@@ -1338,6 +1535,7 @@ def _case(
         lacks,
         tuple(t for t in TOOLS if t in tools),
         base.name if base is not None else None,
+        scope,
     )
     if not case.elaborations:
         raise Refusal(f"{where}: {at}: -tools {{vivado}} elaborates the synthesis view alone")
@@ -1398,14 +1596,18 @@ def _tie(words: list[_Word], line: int, path: Path) -> Tie:
     partners = _pairs(o["with"], path, f"{at}: -with")
     if not partners or any(n == name.text for n, _ in partners):
         raise Refusal(f"{where}: {at}: -with names one partner or more, other than {name.text}")
-    texts = {name.text: value.text, **dict(partners)}
+    if any(_scoped(v)[1] for _, v in partners):
+        raise Refusal(f"{where}: {at}: -with: a scope follows the tie's own value, {{<v> <scope>}}")
+    text, scope = _scoped(value.text)
+    texts = {name.text: text, **dict(partners)}
     return Tie(
         name.text,
-        _literal(value.text, where, at),
+        _literal(text, where, at),
         tuple((n, _literal(v, where, f"{at}: {n}")) for n, v in partners),
         line,
         texts,
         o["from"].text if "from" in o else None,
+        scope,
     )
 
 
@@ -1542,6 +1744,11 @@ def facts(module: str) -> Facts:
                 raise Refusal(f"{where}: {key} is no stated parameter")
             if not _of_type(p, value):
                 raise Refusal(f"{where}: {key} {{{tie.texts[key]}}} is no value of {p.type}")
+            if not _within(p, value, "synthesis" in anchor.views):
+                raise Refusal(
+                    f"{where}: {key} {{{tie.texts[key]}}} lies outside its stated domain: a tie"
+                    " moves each parameter within it"
+                )
             if anchor.texts.get(key) == tie.texts[key]:
                 raise Refusal(
                     f"{where}: {key} {{{tie.texts[key]}}} is case {anchor.name}'s own value: a"
@@ -1551,7 +1758,7 @@ def facts(module: str) -> Facts:
         for key in u.names:
             if key not in names:
                 raise Refusal(f"{path}:{u.line}: unstated: {key} is no stated parameter")
-    return Facts(
+    found = Facts(
         abc.stem,
         path,
         tuple(params),
@@ -1561,6 +1768,8 @@ def facts(module: str) -> Facts:
         tuple(ties),
         tuple(unstated),
     )
+    declared_pins(found)
+    return found
 
 
 def _main(argv: list[str]) -> None:
