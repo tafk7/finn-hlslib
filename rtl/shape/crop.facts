@@ -19,12 +19,12 @@ param	CROP_W	{int unsigned}	-default
 clock	clk
 # rst is synchronous and active high.
 pin	rst	in	-clock clk
-pin	idat	in	-clock clk
-pin	ivld	in	-clock clk
+pin	idat	in	-clock clk	-tie {0}
+pin	ivld	in	-clock clk	-tie {0}
 pin	irdy	out	-clock clk
 pin	odat	out	-clock clk
 pin	ovld	out	-clock clk
-pin	ordy	in	-clock clk
+pin	ordy	in	-clock clk	-tie {1}
 
 case	base	{H {4} W {4} CF {1} DATA_WIDTH {8} CROP_N {1}}	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1} idat {8} odat {8}}
 case	h	{H {6}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}

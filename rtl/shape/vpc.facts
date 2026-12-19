@@ -17,12 +17,12 @@ param	RELAX_THROUGHPUT	bit	-default
 clock	clk
 # rst is synchronous and active high.
 pin	rst	in	-clock clk
-pin	idat	in	-clock clk
-pin	ivld	in	-clock clk
+pin	idat	in	-clock clk	-tie {0}
+pin	ivld	in	-clock clk	-tie {0}
 pin	irdy	out	-clock clk
 pin	odat	out	-clock clk
 pin	ovld	out	-clock clk
-pin	ordy	in	-clock clk
+pin	ordy	in	-clock clk	-tie {1}
 
 case	base	{W {1} N {32} PI {4} PO {8}}	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1} idat {4} odat {8}}
 case	w	{W {2}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
