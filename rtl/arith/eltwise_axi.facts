@@ -9,7 +9,7 @@
 param	OP	untyped	-values {"ADD" "SUB" "SBR" "MUL"}
 param	PE	{int unsigned}	-default
 param	B_SCALE	shortreal	-default
-param	FORCE_BEHAVIORAL	bit	-default
+param	FORCE_BEHAVIORAL	bit	-default	-synthesis {0}
 param	A_FLOAT	bit	-default
 param	B_FLOAT	bit	-default
 param	A_WIDTH	{int unsigned}	-default
@@ -21,7 +21,8 @@ param	B_REP_DIMS	bit	-packed {{B_REP_D ? B_REP_D : 1} {32}}	-default
 param	B_REP_COEFS	bit	-packed {{B_REP_D ? B_REP_D : 1} {32}}	-default
 
 # FORCE_BEHAVIORAL = 1 is simulation-only on the floating path. Vivado
-# reports Synth 8-280 in binopf, outside the check's design-error list.
+# reports the design refusal Synth 8-280 in binopf; -synthesis uses
+# the floating base case to witness this restriction.
 # Integer-only arithmetic does not instantiate binopf and ignores this bit.
 tie	A_WIDTH	{12}	-with {B_WIDTH {12}}	-from int
 tie	A_SIGNED	{1}	-with {B_SIGNED {1}}	-from int
