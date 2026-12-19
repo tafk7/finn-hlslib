@@ -10,7 +10,8 @@
   facts reader decodes a literal, so a based literal stages what its decimal does.
 - The compressor trees' cache holds the lane-sliced core's reductions for the
   family beside the DSP slice: the SIMD (halved where pumped) addends of each
-  width up to the slice's accumulation path, unsigned, and the 2-bit signed ones.
+  width up to the slice's accumulation path, unsigned, and the 2-bit signed ones;
+  its index records the binding it was generated for, which makes it strict.
 - The fabric cache holds the one key dotp_axi gives compress_dotp, dense or per
   channel.
 - Without its option or with an empty name, a cache is not written.
@@ -103,6 +104,20 @@ class Caches(unittest.TestCase):
                 depth = cd.schedule_for(key).pipeline_stages
                 gen, _ = self.written(f"{binding} FABRIC_DEPTH={depth}")
                 self.assertEqual(set(cd.read_dotp_cache(gen / "d.idx")), {key})
+
+    def test_the_compressor_index_records_its_binding(self):
+        # the binding without its strings is the index's record: a strict index, which
+        # add_multi_comp fails on a key it lacks
+        gen, _ = self.written('VERSION=32\'h1 SIMD=4 COMPRESSOR=1 CACHE="@gen@/add_multi.idx"')
+        last = (gen / "add_multi.idx").read_text().splitlines()[-1]
+        self.assertEqual(last, "record COMPRESSOR=1 SIMD=4 VERSION=1")
+        self.assertEqual(cs.cache_record(gen / "add_multi.idx"), "COMPRESSOR=1 SIMD=4 VERSION=1")
+        self.assertEqual(len(cs.read_cache(gen / "add_multi.idx")), 49)
+        # written without a record, an index is not strict; a record is one line
+        schedules = [cs.schedule_add("7series", 4, 8, False)]
+        self.assertIsNone(cs.cache_record(cs.write_cache(gen / "b.idx", schedules)[0]))
+        with self.assertRaises(ValueError):
+            cs.write_cache(gen / "c.idx", schedules, "A=1\nB=2")
 
     def test_none(self):
         for binding in [

@@ -130,10 +130,15 @@ architecture rtl of add_multi_comp is
 
 begin
 
-	-- A miss is computed at elaboration, which is slow in synthesis.  Reported
-	-- here rather than by schedule_add(): xelab drops the reports of functions
-	-- evaluated at elaboration.
-	assert CACHE'length = 0 or schedule_cached(CACHE, FAMILY, N, ARG_WIDTH, IS_SIGNED)
+	-- A miss is computed at elaboration, which is slow in synthesis; in a strict
+	-- index, one that records the binding it was generated for, a miss fails.
+	-- Reported here rather than by schedule_add(): neither XSim nor Vivado reports
+	-- the assertions of functions evaluated at elaboration.
+	assert CACHE'length = 0 or schedule_cached(CACHE, FAMILY, N, ARG_WIDTH, IS_SIGNED) or not cache_strict(CACHE)
+		report "add_multi_comp: no schedule of (" & family_name(FAMILY) & ", " & integer'image(N) & ", " &
+		       integer'image(ARG_WIDTH) & ", " & boolean'image(IS_SIGNED) & ") in the strict index " & CACHE
+		severity failure;
+	assert CACHE'length = 0 or schedule_cached(CACHE, FAMILY, N, ARG_WIDTH, IS_SIGNED) or cache_strict(CACHE)
 		report "add_multi_comp: no schedule of (" & family_name(FAMILY) & ", " & integer'image(N) & ", " &
 		       integer'image(ARG_WIDTH) & ", " & boolean'image(IS_SIGNED) & ") in " & CACHE & ", computed it"
 		severity warning;

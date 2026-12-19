@@ -931,6 +931,26 @@ def _flat(value: Value) -> list:
     return [e for v in value for e in _flat(v)] if isinstance(value, tuple) else [value]
 
 
+def binding_record(binding: Iterable[tuple[str, str]]) -> str:
+    """The record of a binding (each name and its literal's text) that a generated
+    index keeps of the binding it was generated for: every binding that holds no
+    string, as ``NAME=<its value rendered>``, sorted by name. A string names where
+    the products are written, so it is left out, and the record is the same wherever
+    they are and however the literals are spelled (``4``, ``32'd4``). An array
+    filled with one element (``'{default: e}``) is recorded so."""
+    out = []
+    for name, text in sorted(binding):
+        fill = _FILL.fullmatch(text.strip())
+        v = literal(fill.group(1) if fill else text)
+        if not any(isinstance(e, str) for e in _flat(v)):
+            out.append(f"{name}=" + (f"'{{default: {render(v)}}}" if fill else render(v)))
+    return " ".join(out)
+
+
+#: an array filled with one element, as the checker binds a reshaped array
+_FILL = re.compile(r"'\{\s*default\s*:\s*(.*)\}", re.DOTALL)
+
+
 def _of_type(param: Param, value: Value) -> bool:
     """Whether each element of a value is one of the parameter's type."""
     for v in _flat(value):

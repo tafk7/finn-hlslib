@@ -234,6 +234,11 @@ package schedule_core is
 		is_signed : boolean
 	) return boolean;
 
+	-- Whether the cache index `cache` is strict: a line `record <binding>` after its
+	-- entries records the binding it was generated for, and a key it lacks is a
+	-- failure rather than a schedule to compute.
+	impure function cache_strict(cache : string) return boolean;
+
 	-- Dot-product schedules of compress_dotp, read from their cache only
 	-- (finn.util.compressor_dotp, index "CSDOTP 1"). The key are the integer
 	-- fields after the family: simd ww aw sw sa accu comb acc_kind products
@@ -1517,6 +1522,33 @@ package body schedule_core is
 	) return boolean is
 	begin
 		return cache'length > 0 and cache_find(cache, family, n, w, is_signed).found;
+	end function;
+
+	impure function cache_strict(cache : string) return boolean is
+		constant TAG : string := "record ";
+		file f : text open read_mode is cache;
+		variable l : line;
+		variable c : character;
+		variable good, strict : boolean;
+		variable k : integer;
+	begin
+		readline(f, l);  -- magic and revision
+		readline(f, l);
+		read(l, k);
+		for i in 1 to k loop
+			readline(f, l);
+		end loop;
+		strict := false;
+		if not endfile(f) then
+			readline(f, l);
+			strict := true;
+			for i in TAG'range loop
+				read(l, c, good);
+				strict := strict and good and c = TAG(i);
+			end loop;
+		end if;
+		file_close(f);
+		return strict;
 	end function;
 
 	-- Dot-product schedules ----------------------------------------------------

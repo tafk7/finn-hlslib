@@ -19,7 +19,10 @@ facts reader decodes a literal (``abc_reader.literal``: ``4``, ``32'h4`` and
   (``compressor_dotp.write_dotp_cache``) of the one key the binding gives
   compress_dotp in dotp_axi (dense or per channel).
 
-A cache whose generic is missing or empty is not written.
+A cache whose generic is missing or empty is not written. The compressor trees'
+index records the binding it was generated for (``abc_reader.binding_record``),
+which makes it strict: add_multi_comp fails on a key it lacks instead of computing
+the schedule, and the facts checker requires the record to be the point's own.
 
 A binding whose fabric key compress_dotp does not take (an XNOR popcount of
 operands wider than 1 bit), or whose fabric schedule is deeper than its
@@ -147,7 +150,9 @@ def main() -> None:
             compressor_sched.schedule_add(family, dsp_simd, w, False) for w in range(1, p_width + 1)
         ]
         schedules.append(compressor_sched.schedule_add(family, dsp_simd, 2, True))
-        written += compressor_sched.write_cache(cache, schedules)
+        written += compressor_sched.write_cache(
+            cache, schedules, abc_reader.binding_record(g.items())
+        )
 
     if fabric is not None:
         written += compressor_dotp.write_dotp_cache(fabric_cache, [fabric])

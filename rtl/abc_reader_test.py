@@ -923,6 +923,21 @@ class Facts(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 abc_reader.literal(text)
 
+    def test_binding_record(self):
+        # a binding's record: no strings, values decoded and sorted by name, so the
+        # spelling of a literal and the products' directory do not change it
+        for binding in (
+            [("W", "8"), ("C", "'{1, 2}"), ("CACHE", '"/a/x.idx"'), ("B", "1'b1")],
+            [("B", "1"), ("CACHE", '"/b/x.idx"'), ("W", "32'h8"), ("C", "'{1,2}")],
+        ):
+            with self.subTest(binding=binding):
+                self.assertEqual(abc_reader.binding_record(binding), "B=1 C='{1, 2} W=8")
+        self.assertEqual(abc_reader.binding_record([("N", '\'{"a", 1}')]), "")
+        self.assertEqual(
+            abc_reader.binding_record([("D", "'{default: 32'd2}"), ("E", "'{default:'{1,2}}")]),
+            "D='{default: 2} E='{default: '{1, 2}}",
+        )
+
     def test_no_facts_file(self):
         with Tree(self.TOP), self.assertRaises(FileNotFoundError):
             abc_reader.facts("g/top")
