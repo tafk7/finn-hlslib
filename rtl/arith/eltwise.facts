@@ -1,0 +1,55 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	eltwise: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	OP	untyped
+param	PE	{int unsigned}	-default
+param	B_SCALE	shortreal	-default
+param	FORCE_BEHAVIORAL	bit	-default
+param	A_FLOAT	bit	-default
+param	B_FLOAT	bit	-default
+param	A_WIDTH	{int unsigned}	-default
+param	A_SIGNED	bit	-default
+param	B_WIDTH	{int unsigned}	-default
+param	B_SIGNED	bit	-default
+param	B_REP_D	{int unsigned}	-default
+param	B_REP_DIMS	bit	-packed {{B_REP_D ? B_REP_D : 1} {32}}	-default
+param	B_REP_COEFS	bit	-packed {{B_REP_D ? B_REP_D : 1} {32}}	-default
+
+clock	clk
+# rst is the active-high synchronous reset.
+pin	rst	in	-clock clk
+pin	adat	in	-clock clk	-tie {0}
+pin	avld	in	-clock clk	-tie {0}
+pin	ardy	out	-clock clk
+pin	bdat	in	-clock clk	-tie {0}
+pin	bvld	in	-clock clk	-tie {0}
+pin	brdy	out	-clock clk
+pin	odat	out	-clock clk
+pin	ovld	out	-clock clk
+pin	ordy	in	-clock clk	-tie {1}
+
+case	base	{OP {"ADD"} PE {2}} \
+	-widths {adat {64} bdat {64} odat {64}}
+case	pe	{PE {4}}	-from base
+case	op	{OP {"SUB"}}	-from base
+case	scale	{B_SCALE {0.5}}	-from base
+case	behavioral	{FORCE_BEHAVIORAL {1}}	-from base	-views {simulation}
+case	int	{A_FLOAT {0} B_FLOAT {0} A_WIDTH {8} B_WIDTH {8}}	-from base
+case	int_mul	{OP {"MUL"} A_FLOAT {0} B_FLOAT {0} A_WIDTH {8} B_WIDTH {8}}	-from base
+case	a_float	{A_FLOAT {0} A_WIDTH {8}}	-from base
+case	b_float	{B_FLOAT {0} B_WIDTH {8}}	-from base
+case	a_width	{A_FLOAT {0} A_WIDTH {12}}	-from base
+case	a_width8	{A_FLOAT {0} A_WIDTH {8}}	-from base
+case	b_width	{B_FLOAT {0} B_WIDTH {12}}	-from base
+case	b_width8	{B_FLOAT {0} B_WIDTH {8}}	-from base
+case	a_signed	{A_SIGNED {1}}	-from base
+case	b_signed	{B_SIGNED {1}}	-from base
+case	rep	{B_REP_D {2} B_REP_DIMS {'{2, 3}} B_REP_COEFS {'{3, 1}}}	-from base
+case	defaults	{}	-from base	-omit {PE}
+case	a_float_w8	{A_WIDTH {8}}	-from base
+case	b_float_w8	{B_WIDTH {8}}	-from base

@@ -1,0 +1,23 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	axilite_stream_axi: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	ADDR_WIDTH	{int unsigned}
+param	IP_DATA_WIDTH	{int unsigned}
+param	IP_ADDR_WIDTH	{int unsigned}	-default
+
+clock	ap_clk
+reset	ap_rst_n
+axilite
+stream	m_axis_req	transmitter
+stream	s_axis_rsp	receiver
+
+case	base	{ADDR_WIDTH {12} IP_DATA_WIDTH {32}} \
+	-widths {s_axilite_AWADDR {12} m_axis_req_tdata {48} s_axis_rsp_tdata {32}}
+case	addr	{ADDR_WIDTH {16} IP_ADDR_WIDTH {10}}	-from base
+case	data	{IP_DATA_WIDTH {8}}	-from base
+case	ip_addr	{IP_ADDR_WIDTH {4}}	-from base

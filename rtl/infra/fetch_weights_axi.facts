@@ -1,0 +1,55 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	fetch_weights_axi: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	PE	{int unsigned}
+param	SIMD	{int unsigned}
+param	TH	{int unsigned}	-default
+param	MH	{int unsigned}
+param	MW	{int unsigned}
+param	N_REPS	{int unsigned}
+param	WEIGHT_WIDTH	{int unsigned}
+param	ADDR_BITS	{int unsigned}	-default
+param	DATA_BITS	{int unsigned}
+param	LEN_BITS	{int unsigned}	-default
+param	IDX_BITS	{int unsigned}	-default
+param	N_LAYERS	{int unsigned}
+param	ADDRESS_OFFSET	bit	-packed {{ADDR_BITS}}	-default
+param	WSIMD	{int unsigned}	-default
+param	EN_MLO	bit	-default
+param	HAS_BASE_ADDRESS	bit	-default
+
+clock	ap_clk
+reset	ap_rst_n
+aximm	weights
+stream	s_axis_idx	receiver
+stream	m_axis_output	transmitter
+pin	base_address	in	-tie {0}
+pin	done	out
+
+case	base	{PE {2} SIMD {4} TH {1} MH {4} MW {8} N_REPS {1} WEIGHT_WIDTH {8} DATA_BITS {64} N_LAYERS {2}} \
+	-widths {m_axi_weights_ARADDR {64} m_axi_weights_RDATA {64} s_axis_idx_tdata {16} m_axis_output_tdata {64}}
+case	tiled	{TH {4} WSIMD {4}}	-from base
+case	mh	{MH {8}}	-from base
+case	mw	{MW {16}}	-from base
+case	reps	{N_REPS {2}}	-from base
+case	ww	{WEIGHT_WIDTH {4}}	-from base
+case	addr	{ADDR_BITS {32}}	-from base
+case	data	{DATA_BITS {128}}	-from base
+case	len	{LEN_BITS {24}}	-from base
+case	idx	{IDX_BITS {8}}	-from base
+case	layers	{N_LAYERS {3}}	-from base
+case	offset	{ADDRESS_OFFSET {4096}}	-from base
+case	defaults	{}	-from base	-omit {TH}
+case	iw	{PE {1} SIMD {8}}	-from base
+case	iw_tiled	{TH {2}}	-from iw
+case	ow	{PE {4}}	-from base
+case	layers256	{N_LAYERS {256} EN_MLO {1}}	-from base
+case	base_address	{HAS_BASE_ADDRESS {1}}	-from base
+
+mismatch	axi_dma_rd_u	m_axi_arid	{fetch_weights.sv:355}	{The two-bit ARID output zero-extends the DMA's one-bit zero ID.}
+mismatch	axi_dma_rd_u	m_axi_rid	{fetch_weights.sv:366}	{The DMA takes only the low bit of the two-bit RID input.}

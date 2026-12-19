@@ -1,0 +1,34 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dynamic_load: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	PE	{int unsigned}
+param	SIMD	{int unsigned}
+param	WEIGHT_WIDTH	{int unsigned}
+param	MH	{int unsigned}
+param	MW	{int unsigned}
+param	N_REPS	{int unsigned}
+param	RAM_STYLE	untyped	-default
+
+clock	ap_clk
+reset	ap_rst_n	-clock ap_clk
+pin	ivld	in	-clock ap_clk	-tie {0}
+pin	irdy	out	-clock ap_clk
+pin	idat	in	-clock ap_clk	-tie {0}
+pin	ovld	out	-clock ap_clk
+pin	ordy	in	-clock ap_clk	-tie {1}
+pin	odat	out	-clock ap_clk
+
+case	base	{PE {2} SIMD {4} WEIGHT_WIDTH {8} MH {4} MW {8} N_REPS {1}} \
+	-widths {idat {16} odat {64}}
+case	pe	{PE {4}}	-from base
+case	simd	{SIMD {2}}	-from base
+case	ww	{WEIGHT_WIDTH {4}}	-from base
+case	mh	{MH {8}}	-from base
+case	mw	{MW {16}}	-from base
+case	reps	{N_REPS {2}}	-from base
+case	ram	{RAM_STYLE {"block"}}	-from base

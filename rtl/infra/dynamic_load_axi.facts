@@ -1,0 +1,32 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dynamic_load_axi: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	PE	{int unsigned}
+param	SIMD	{int unsigned}
+param	WEIGHT_WIDTH	{int unsigned}
+param	MH	{int unsigned}
+param	MW	{int unsigned}
+param	N_REPS	{int unsigned}
+param	RAM_STYLE	untyped	-default
+param	WSIMD	{int unsigned}	-default
+
+clock	ap_clk
+reset	ap_rst_n
+stream	s_axis_input	receiver
+stream	m_axis_output	transmitter
+
+case	base	{PE {2} SIMD {4} WEIGHT_WIDTH {8} MH {4} MW {8} N_REPS {1}} \
+	-widths {s_axis_input_tdata {16} m_axis_output_tdata {64}}
+case	pe	{PE {4}}	-from base
+case	simd	{SIMD {2}}	-from base
+case	ww	{WEIGHT_WIDTH {4}}	-from base
+case	mh	{MH {8}}	-from base
+case	mw	{MW {16}}	-from base
+case	reps	{N_REPS {2}}	-from base
+case	ram	{RAM_STYLE {"block"}}	-from base
+case	split	{WSIMD {4}}	-from base	-widths {m_axis_output_tdata {32}}

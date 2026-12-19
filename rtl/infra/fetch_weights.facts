@@ -1,0 +1,110 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	fetch_weights: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	PE	{int unsigned}
+param	SIMD	{int unsigned}
+param	TH	{int unsigned}	-default
+param	MH	{int unsigned}
+param	MW	{int unsigned}
+param	N_REPS	{int unsigned}
+param	WEIGHT_WIDTH	{int unsigned}	-default
+param	ADDR_BITS	{int unsigned}	-default
+param	DATA_BITS	{int unsigned}
+param	LEN_BITS	{int unsigned}	-default
+param	IDX_BITS	{int unsigned}	-default
+param	N_LAYERS	{int unsigned}
+param	BURST_LEN	{int unsigned}	-default
+param	N_OUTSTANDING	{int unsigned}	-default
+param	QDEPTH	{int unsigned}	-default
+param	EN_OREG	{int unsigned}	-default
+param	N_DCPL_STGS	{int unsigned}	-default
+param	DBG	{int unsigned}	-default
+param	ADDRESS_OFFSET	bit	-packed {{ADDR_BITS}}	-default
+param	IWSIMD	{int unsigned}
+param	OWSIMD	{int unsigned}
+
+clock	aclk
+reset	aresetn	-clock aclk
+pin	m_done	out	-clock aclk
+pin	m_axi_ddr_araddr	out	-clock aclk
+pin	m_axi_ddr_arburst	out	-clock aclk
+pin	m_axi_ddr_arcache	out	-clock aclk
+pin	m_axi_ddr_arid	out	-clock aclk
+pin	m_axi_ddr_arlen	out	-clock aclk
+pin	m_axi_ddr_arlock	out	-clock aclk
+pin	m_axi_ddr_arprot	out	-clock aclk
+pin	m_axi_ddr_arsize	out	-clock aclk
+pin	m_axi_ddr_arready	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_arvalid	out	-clock aclk
+pin	m_axi_ddr_awaddr	out	-clock aclk
+pin	m_axi_ddr_awburst	out	-clock aclk
+pin	m_axi_ddr_awcache	out	-clock aclk
+pin	m_axi_ddr_awid	out	-clock aclk
+pin	m_axi_ddr_awlen	out	-clock aclk
+pin	m_axi_ddr_awlock	out	-clock aclk
+pin	m_axi_ddr_awprot	out	-clock aclk
+pin	m_axi_ddr_awsize	out	-clock aclk
+pin	m_axi_ddr_awready	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_awvalid	out	-clock aclk
+pin	m_axi_ddr_rdata	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_rid	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_rlast	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_rresp	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_rready	out	-clock aclk
+pin	m_axi_ddr_rvalid	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_wdata	out	-clock aclk
+pin	m_axi_ddr_wlast	out	-clock aclk
+pin	m_axi_ddr_wstrb	out	-clock aclk
+pin	m_axi_ddr_wready	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_wvalid	out	-clock aclk
+pin	m_axi_ddr_bid	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_bresp	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_bready	out	-clock aclk
+pin	m_axi_ddr_bvalid	in	-clock aclk	-tie {0}
+pin	s_idx_tvalid	in	-clock aclk	-tie {0}
+pin	s_idx_tready	out	-clock aclk
+pin	s_idx_tdata	in	-clock aclk	-tie {0}
+pin	axis_dma_tvalid	out	-clock aclk
+pin	axis_dma_tready	in	-clock aclk	-tie {1}
+pin	axis_dma_tdata	out	-clock aclk
+pin	axis_dwc_tvalid	in	-clock aclk	-tie {0}
+pin	axis_dwc_tready	out	-clock aclk
+pin	axis_dwc_tdata	in	-clock aclk	-tie {0}
+pin	m_axis_tvalid	out	-clock aclk
+pin	m_axis_tready	in	-clock aclk	-tie {1}
+pin	m_axis_tdata	out	-clock aclk
+pin	base_address	in	-clock aclk	-tie {0}
+
+case	base	{PE {2} SIMD {4} TH {1} MH {4} MW {8} N_REPS {1} WEIGHT_WIDTH {8} DATA_BITS {64} N_LAYERS {2} IWSIMD {4} OWSIMD {8}} \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_rdata {64} s_idx_tdata {16} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	tiled	{TH {4} OWSIMD {4}}	-from base
+case	mh	{MH {8}}	-from base
+case	mw	{MW {16}}	-from base
+case	reps	{N_REPS {2}}	-from base
+case	ww	{WEIGHT_WIDTH {4}}	-from base
+case	addr	{ADDR_BITS {32}}	-from base
+case	data	{DATA_BITS {128}}	-from base
+case	len	{LEN_BITS {24}}	-from base
+case	idx	{IDX_BITS {8}}	-from base
+case	layers	{N_LAYERS {3}}	-from base
+case	burst	{BURST_LEN {8}}	-from base
+case	outstanding	{N_OUTSTANDING {32}}	-from base
+case	qdepth	{QDEPTH {16}}	-from base
+case	oreg	{EN_OREG {0}}	-from base
+case	dcpl	{N_DCPL_STGS {2}}	-from base
+case	dbg	{DBG {1}}	-from base
+case	offset	{ADDRESS_OFFSET {4096}}	-from base
+case	iw	{PE {1} SIMD {8} IWSIMD {8}}	-from base
+case	iw_tiled	{TH {2}}	-from iw
+case	ow	{PE {4} OWSIMD {16}}	-from base
+case	defaults	{}	-from base	-omit {TH WEIGHT_WIDTH}
+case	layers256	{N_LAYERS {256}}	-from base
+
+# Direct input and output parallelism move together in the iw and ow cases.
+mismatch	axi_dma_rd_u	m_axi_arid	{fetch_weights.sv:355}	{The two-bit ARID output zero-extends the DMA's one-bit zero ID.}
+mismatch	axi_dma_rd_u	m_axi_rid	{fetch_weights.sv:366}	{The DMA takes only the low bit of the two-bit RID input.}

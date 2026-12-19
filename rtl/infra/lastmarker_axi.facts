@@ -1,0 +1,22 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	lastmarker_axi: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	DIRECTION_OUT	bit
+param	NUM_ITERS	{int unsigned}	-default
+param	DATA_WIDTH	{int unsigned}
+
+clock	ap_clk
+reset	ap_rst_n
+stream	s_axis	receiver	-with {tlast}
+stream	m_axis	transmitter	-with {tlast}
+
+case	base	{DIRECTION_OUT {1} NUM_ITERS {4} DATA_WIDTH {8}} \
+	-widths {s_axis_tdata {8} m_axis_tdata {8}}
+case	in	{DIRECTION_OUT {0}}	-from base
+case	iters	{}	-from base	-omit {NUM_ITERS}
+case	width	{DATA_WIDTH {12}}	-from base

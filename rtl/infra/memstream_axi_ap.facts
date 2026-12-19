@@ -1,0 +1,34 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	memstream_axi_ap: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	SETS	{int unsigned}
+param	DEPTH	{int unsigned}
+param	WIDTH	{int unsigned}
+param	INIT_FILE	untyped	-default	-opens file	-missing ignored
+param	RAM_STYLE	untyped	-default
+param	PUMPED_MEMORY	bit	-default
+param	HIGH_PERFORMANCE	bit	-default
+
+clock	ap_clk
+reset	ap_rst_n
+clock	ap_clk2x
+axilite
+stream	s_axis_set	receiver
+stream	m_axis_output	transmitter
+
+case	base	{SETS {3} DEPTH {16} WIDTH {32}} \
+	-widths {m_axis_output_tdata {32} s_axis_set_tdata {8} s_axilite_AWADDR {8}}
+case	sets	{SETS {1}}	-from base
+case	depth	{DEPTH {64}}	-from base
+case	width	{WIDTH {48}}	-from base
+case	init	{INIT_FILE {"m.dat"}}	-from base
+case	ram	{RAM_STYLE {"block"}}	-from base
+case	pumped	{PUMPED_MEMORY {1}}	-from base
+case	fast	{HIGH_PERFORMANCE {1}}	-from base
+
+mismatch	memstream	config_address	{memstream_axi.sv:142 memstream_axi.sv:265}	{The backend truncates the upper bits of the 32-bit address.}

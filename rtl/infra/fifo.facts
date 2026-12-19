@@ -1,0 +1,29 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	fifo: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	DEPTH	{int unsigned}	-min 2
+param	DATA_WIDTH	{int unsigned}
+param	RAM_STYLE	untyped	-default	-values {"auto" "shift" "distributed" "block" "ultra"}
+
+clock	clk
+# rst is the active-high synchronous reset.
+pin	rst	in	-clock clk
+pin	idat	in	-clock clk	-tie {0}
+pin	ivld	in	-clock clk	-tie {0}
+pin	irdy	out	-clock clk
+pin	odat	out	-clock clk
+pin	ovld	out	-clock clk
+pin	ordy	in	-clock clk	-tie {1}
+pin	count	out	-clock clk
+pin	maxcount	out	-clock clk
+
+case	base	{DEPTH {16} DATA_WIDTH {8}} \
+	-widths {idat {8} odat {8} count {6}}
+case	depth	{DEPTH {64}}	-from base
+case	width	{DATA_WIDTH {12}}	-from base
+case	ram	{RAM_STYLE {"block"}}	-from base

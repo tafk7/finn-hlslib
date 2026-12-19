@@ -1,0 +1,57 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	memstream_axi: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	SETS	{int unsigned}
+param	DEPTH	{int unsigned}
+param	WIDTH	{int unsigned}
+param	INIT_FILE	untyped	-default	-opens file	-missing ignored
+param	RAM_STYLE	untyped	-default
+param	PUMPED_MEMORY	bit	-default
+param	HIGH_PERFORMANCE	bit	-default
+
+clock	clk
+clock	clk2x
+# rst is the active-high synchronous reset.
+pin	rst	in	-clock clk
+pin	awready	out	-clock clk
+pin	awvalid	in	-clock clk	-tie {0}
+pin	awprot	in	-clock clk	-tie {0}
+pin	awaddr	in	-clock clk	-tie {0}
+pin	wready	out	-clock clk
+pin	wvalid	in	-clock clk	-tie {0}
+pin	wdata	in	-clock clk	-tie {0}
+pin	wstrb	in	-clock clk
+pin	bready	in	-clock clk	-tie {0}
+pin	bvalid	out	-clock clk
+pin	bresp	out	-clock clk
+pin	arready	out	-clock clk
+pin	arvalid	in	-clock clk	-tie {0}
+pin	arprot	in	-clock clk	-tie {0}
+pin	araddr	in	-clock clk	-tie {0}
+pin	rready	in	-clock clk	-tie {0}
+pin	rvalid	out	-clock clk
+pin	rresp	out	-clock clk
+pin	rdata	out	-clock clk
+pin	s_axis_0_tready	out	-clock clk
+pin	s_axis_0_tvalid	in	-clock clk	-tie {0}
+pin	s_axis_0_tdata	in	-clock clk	-tie {0}
+pin	m_axis_0_tready	in	-clock clk	-tie {1}
+pin	m_axis_0_tvalid	out	-clock clk
+pin	m_axis_0_tdata	out	-clock clk
+
+case	base	{SETS {3} DEPTH {16} WIDTH {32}} \
+	-widths {m_axis_0_tdata {32} s_axis_0_tdata {8} awaddr {8}}
+case	sets	{SETS {1}}	-from base
+case	depth	{DEPTH {64}}	-from base
+case	width	{WIDTH {48}}	-from base
+case	init	{INIT_FILE {"m.dat"}}	-from base
+case	ram	{RAM_STYLE {"block"}}	-from base
+case	pumped	{PUMPED_MEMORY {1}}	-from base
+case	fast	{HIGH_PERFORMANCE {1}}	-from base
+
+mismatch	memstream	config_address	{memstream_axi.sv:142 memstream_axi.sv:265}	{The backend truncates the upper bits of the 32-bit address.}
