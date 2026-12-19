@@ -8,8 +8,8 @@
 #############################################################################
 
 # PE must divide C.
-param	C	{int unsigned}	-min 1	-tied {PE}	-alone {5}
-param	PE	{int unsigned}	-default	-min 1	-tied {C}	-alone {3}
+param	C	{int unsigned}	-min 1
+param	PE	{int unsigned}	-default	-min 1
 param	W	{int unsigned}	-min 1
 param	IH	{int unsigned}	-default	-min 1
 param	IW	{int unsigned}	-min 1
@@ -19,22 +19,20 @@ param	PAD_W	{int unsigned}	-default
 param	PAD_E	{int unsigned}	-default
 param	PAD_VALUE	logic	-packed {W}	-default
 param	EAGER	bit	-default
-# TOKENS requires PAD_N + PAD_S == 0. Moving TOKENS alone from base
-# violates this check; PAD_N/PAD_S moved with TOKENS=0 are unrestricted.
-# The format cannot probe those padding parameters from the tokens case.
-param	TOKENS	bit	-default	-tied {PAD_N PAD_S}	-alone {1}
+param	TOKENS	bit	-default
 param	TOKENS_W	logic	-packed {{PAD_W > 0 ? PAD_W : 1} C W}	-default
 param	TOKENS_E	logic	-packed {{PAD_E > 0 ? PAD_E : 1} C W}	-default
 
+tie C {5} -with {PE {5}}
+tie PE {3} -with {C {6}}
+tie TOKENS {1} -with {PAD_N {0} PAD_S {0}}
+unstated relation {C PE} {pad.sv:63} {PE must divide positive C}
+unstated relation {TOKENS PAD_N PAD_S} {pad.sv:71} {TOKENS requires the unsigned sum PAD_N + PAD_S to be zero}
+
 clock	clk
-# rst is synchronous and active high.
-pin	rst	in	-clock clk
-pin	idat	in	-clock clk	-tie {0}
-pin	ivld	in	-clock clk	-tie {0}
-pin	irdy	out	-clock clk
-pin	odat	out	-clock clk
-pin	ovld	out	-clock clk
-pin	ordy	in	-clock clk	-tie {1}
+reset	rst	-clock clk	-active high
+stream	i	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock clk
+stream	o	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
 
 case	base	{C {4} PE {2} W {8} IH {4} IW {4} PAD_N {1} PAD_S {1} PAD_W {1} PAD_E {1}}	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1} idat {16} odat {16}}
 case	c	{C {8}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
@@ -53,3 +51,7 @@ case	tokens_w	{TOKENS_W {5}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld 
 case	tokens_e	{TOKENS_E {5}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
 case	defaults	{}	-from base	-omit {PE PAD_W PAD_E}	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
 case	no_tokens	{PAD_N {0} PAD_S {0}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
+
+case c_min {C {1} PE {1}} -from base
+case tokens_n {PAD_N {1}} -from tokens -refused
+case tokens_s {PAD_S {1}} -from tokens -refused

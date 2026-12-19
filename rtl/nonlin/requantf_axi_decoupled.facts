@@ -7,11 +7,14 @@
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
-param	N	{int unsigned}
+param	N	{int unsigned}	-min 1
 param	C	{int unsigned}
 param	PE	{int unsigned}	-default
 param	SIGNED_OUT	bit	-default
 param	FORCE_BEHAVIORAL	bit	-default	-synthesis {0}
+
+tie PE {3} -with {C {6}}
+unstated relation {C PE} {requantf_axi_decoupled.sv:55 requantf_decoupled.sv:53} {CF = C/PE must satisfy CF*PE == C}
 
 clock	ap_clk
 reset	ap_rst_n

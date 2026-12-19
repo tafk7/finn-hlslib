@@ -7,13 +7,16 @@
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
-param	N	{int unsigned}
+param	N	{int unsigned}	-min 1
 param	C	{int unsigned}
 param	PE	{int unsigned}	-default
 param	SCALES	shortreal	-dims {PE C/PE}
 param	BIASES	shortreal	-dims {PE C/PE}
 param	SIGNED_OUT	bit	-default
 param	FORCE_BEHAVIORAL	bit	-default	-synthesis {0}
+
+tie PE {3} -with {C {6}}
+unstated relation {C PE} {requantf_axi.sv:43 requantf.sv:73} {CF = C/PE must satisfy CF*PE == C}
 
 clock	ap_clk
 reset	ap_rst_n

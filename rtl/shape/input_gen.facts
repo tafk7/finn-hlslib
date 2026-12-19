@@ -9,23 +9,15 @@
 
 param	DATA_WIDTH	{int unsigned}
 param	FM_SIZE	{int unsigned}
-# D >= 1; a probe changing D must also resize DIMS and COEFS, which the
-# current checker does not do. DIMS entries must each be positive; the
-# format has no domain over individual array elements.
 param	D	{int unsigned}	-min 1
 param	DIMS	{int unsigned}	-dims {D}
 param	COEFS	{int unsigned}	-dims {D}
 param	I	{int unsigned}	-default
 param	P	{int unsigned}	-default
 # B is the unsigned product of PDIMS.
-param	PDIMS	{int unsigned}	-dims {P}	-default	-tied {B}	-alone {'{2}}
+param	PDIMS	{int unsigned}	-dims {P}	-default
 param	PCOEFS	{int unsigned}	-dims {P}	-default
-param	B	{int unsigned}	-default	-tied {PDIMS}	-alone {2}
-# BANKED = (B > 1) || (I > 1) || (NB > 1). When BANKED, NB >= B,
-# NB >= I and CAP > 0. When I > 1, K == 1, NB % I == 0 and
-# FM_SIZE % I == 0. The format has no conditional domain or tie, and
-# probes start from the unbanked base. Moving I or NB alone to 2 also
-# leaves CAP=0, so it cannot isolate their other relationships.
+param	B	{int unsigned}	-default
 param	NB	{int unsigned}	-default
 param	K	{int unsigned}	-default
 param	SKEW	bit	-default
@@ -38,15 +30,23 @@ param	CAP	{int unsigned}	-default
 param	RAM_STYLE	untyped	-default
 param	READ_AHEAD_DEPTH	{int unsigned}	-default
 
+tie B {2} -with {PDIMS {'{2}}} -from nb
+tie PDIMS {'{2}} -with {B {2}} -from nb
+tie NB {1} -with {B {1} PDIMS {'{1}}} -from b
+tie NB {1} -with {I {1}} -from i
+tie CAP {0} -with {NB {1}} -from nb
+tie I {3} -with {NB {3} FM_SIZE {9}} -from i
+tie K {2} -with {I {1}} -from i
+unstated element {DIMS} {input_gen.sv:109} {every DIMS entry must be positive}
+unstated relation {B PDIMS} {input_gen.sv:114} {B must equal the unsigned product of PDIMS}
+unstated relation {B I NB} {input_gen.sv:119} {when B > 1 or I > 1 or NB > 1, NB must be at least B and I}
+unstated relation {I K NB FM_SIZE} {input_gen.sv:123} {when I > 1 in a banked buffer, K must be 1 and I must divide NB and FM_SIZE}
+unstated relation {B I NB CAP} {input_gen.sv:127} {when B > 1 or I > 1 or NB > 1, CAP must be nonzero}
+
 clock	clk
-# rst is synchronous and active high.
-pin	rst	in	-clock clk
-pin	idat	in	-clock clk	-tie {0}
-pin	ivld	in	-clock clk	-tie {0}
-pin	irdy	out	-clock clk
-pin	odat	out	-clock clk
-pin	ovld	out	-clock clk
-pin	ordy	in	-clock clk	-tie {1}
+reset	rst	-clock clk	-active high
+stream	i	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock clk
+stream	o	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
 pin	olst	out	-clock clk
 pin	odone	out	-clock clk
 

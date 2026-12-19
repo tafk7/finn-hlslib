@@ -8,9 +8,10 @@
 #############################################################################
 
 # vpc checks PI=IBITS, PO=OBITS and N=IBITS*OBITS for nonzero values.
-# The unsigned product must also be nonzero; the format has no product domain.
 param	IBITS	{int unsigned}	-min 1
 param	OBITS	{int unsigned}	-min 1
+
+unstated relation {IBITS OBITS} {dwc_axi.sv:30 vpc.sv:57} {vpc requires its N = IBITS*OBITS unsigned product to be nonzero}
 
 clock	ap_clk
 reset	ap_rst_n

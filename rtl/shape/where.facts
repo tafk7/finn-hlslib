@@ -8,37 +8,26 @@
 #############################################################################
 
 param	DATA_WIDTH	{int unsigned}	-min 1
-# PE divides OUT_SHAPE[NDIMS-1] and each input's innermost dimension
-# unless that input dimension is 1. The latter conditional rules cannot
-# be expressed as domains over array elements in the current format.
-param	PE	{int unsigned}	-default	-min 1	-tied {OUT_SHAPE COND_SHAPE X_SHAPE Y_SHAPE}	-alone {3}
-# NDIMS >= 1; a probe changing it must resize all four shape arrays,
-# which the current checker does not do.
+param	PE	{int unsigned}	-default	-min 1
 param	NDIMS	{int unsigned}	-min 1
-# Every shape entry is positive. At each dimension the input entries
-# must be 1 or a common non-1 value, and OUT_SHAPE must equal their
-# maximum. The format has no array-element domain or broadcast expression.
-param	OUT_SHAPE	{int unsigned}	-dims {NDIMS}	-default	-tied {COND_SHAPE X_SHAPE Y_SHAPE}	-alone {'{4, 4}}
+param	OUT_SHAPE	{int unsigned}	-dims {NDIMS}	-default
 param	COND_SHAPE	{int unsigned}	-dims {NDIMS}	-default
 param	X_SHAPE	{int unsigned}	-dims {NDIMS}	-default
 param	Y_SHAPE	{int unsigned}	-dims {NDIMS}	-default
 param	RAM_STYLE	untyped	-default
 
+tie PE {3} -with {OUT_SHAPE {'{2, 6}} COND_SHAPE {'{2, 6}} X_SHAPE {'{2, 6}} Y_SHAPE {'{2, 6}}}
+tie OUT_SHAPE {'{4, 4}} -with {COND_SHAPE {'{4, 4}} X_SHAPE {'{4, 4}} Y_SHAPE {'{4, 4}}}
+unstated element {OUT_SHAPE COND_SHAPE X_SHAPE Y_SHAPE} {where.sv:94} {every shape entry must be positive}
+unstated relation {PE NDIMS OUT_SHAPE COND_SHAPE X_SHAPE Y_SHAPE} {where.sv:88 where.sv:121 where.sv:125 where.sv:129} {PE must divide the output innermost dimension and every input innermost dimension that is not 1}
+unstated relation {NDIMS OUT_SHAPE COND_SHAPE X_SHAPE Y_SHAPE} {where.sv:98 where.sv:105 where.sv:112 where.sv:116} {at each dimension the input entries must be 1 or a common non-1 value and the output entry must be their maximum}
+
 clock	clk
-# rst is synchronous and active high.
-pin	rst	in	-clock clk
-pin	cdat	in	-clock clk	-tie {0}
-pin	cvld	in	-clock clk	-tie {0}
-pin	crdy	out	-clock clk
-pin	xdat	in	-clock clk	-tie {0}
-pin	xvld	in	-clock clk	-tie {0}
-pin	xrdy	out	-clock clk
-pin	ydat	in	-clock clk	-tie {0}
-pin	yvld	in	-clock clk	-tie {0}
-pin	yrdy	out	-clock clk
-pin	odat	out	-clock clk
-pin	ovld	out	-clock clk
-pin	ordy	in	-clock clk	-tie {1}
+reset	rst	-clock clk	-active high
+stream	c	receiver	-pins {tdata cdat tvalid cvld tready crdy}	-clock clk
+stream	x	receiver	-pins {tdata xdat tvalid xvld tready xrdy}	-clock clk
+stream	y	receiver	-pins {tdata ydat tvalid yvld tready yrdy}	-clock clk
+stream	o	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
 
 case	base	{DATA_WIDTH {8} PE {2} NDIMS {2} OUT_SHAPE {'{2, 4}} COND_SHAPE {'{2, 4}} X_SHAPE {'{2, 4}} Y_SHAPE {'{2, 4}}}	-widths {rst {1} cvld {1} crdy {1} xvld {1} xrdy {1} yvld {1} yrdy {1} ovld {1} ordy {1} cdat {2} xdat {16} ydat {16} odat {16}}
 case	width	{DATA_WIDTH {12}}	-from base	-widths {rst {1} cvld {1} crdy {1} xvld {1} xrdy {1} yvld {1} yrdy {1} ovld {1} ordy {1}}

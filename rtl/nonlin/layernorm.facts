@@ -9,18 +9,17 @@
 
 param	N	{int unsigned}
 param	SIMD	{int unsigned}
-param	NUM_RSQRT_REFINEMENTS	{int unsigned}	-default
+param	NUM_RSQRT_REFINEMENTS	{int unsigned}	-default	-min 1	-max 2
 param	FORCE_BEHAVIORAL	bit	-default	-synthesis {0}
 
+tie N {6} -with {SIMD {2}}
+unstated relation {N SIMD} {layernorm.sv:55} {SIMD must divide N}
+unstated relation {N SIMD} {layernorm.sv:53 layernorm.sv:116 rsqrtf.sv:333} {the statistics queue size divides by NN = N/SIMD, and rsqrtf requires this sustainable interval to be positive}
+
 clock	clk
-# rst is synchronous and active high.
-pin	rst	in	-clock clk
-pin	xdat	in	-clock clk
-pin	xvld	in	-clock clk
-pin	xrdy	out	-clock clk
-pin	ydat	out	-clock clk
-pin	yvld	out	-clock clk
-pin	yrdy	in	-clock clk
+reset	rst	-clock clk	-active high
+stream	x	receiver	-pins {tdata xdat tvalid xvld tready xrdy}	-clock clk
+stream	y	transmitter	-pins {tdata ydat tvalid yvld tready yrdy}	-clock clk
 
 case	base	{N {8} SIMD {4}}	-part xcvc1902-vsva2197-2MP-e-S	-widths {rst {1} xvld {1} xrdy {1} yvld {1} yrdy {1} xdat {128} ydat {128}}
 case	n	{N {16}}	-from base	-widths {rst {1} xvld {1} xrdy {1} yvld {1} yrdy {1}}
