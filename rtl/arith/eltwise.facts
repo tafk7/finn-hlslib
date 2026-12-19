@@ -6,7 +6,7 @@
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
-param	OP	untyped
+param	OP	untyped	-values {"ADD" "SUB" "SBR" "MUL"}
 param	PE	{int unsigned}	-default
 param	B_SCALE	shortreal	-default
 param	FORCE_BEHAVIORAL	bit	-default
@@ -20,6 +20,14 @@ param	B_REP_D	{int unsigned}	-default
 param	B_REP_DIMS	bit	-packed {{B_REP_D ? B_REP_D : 1} {32}}	-default
 param	B_REP_COEFS	bit	-packed {{B_REP_D ? B_REP_D : 1} {32}}	-default
 
+# FORCE_BEHAVIORAL = 1 is a simulation-only setting. Its synthesis refusal
+# is a tool error, rather than the top's check, so -synthesis cannot state it.
+# With both inputs integer, B_SCALE must be 1.0, A_SIGNED must equal
+# B_SIGNED, and A_WIDTH must equal B_WIDTH. OP = "MUL" also needs B_SCALE
+# = 1.0 on the floating path. These conditional ties cannot be stated by
+# -tied, which probes only from the first, floating ADD case.
+# When B_REP_D > 0, every B_REP_DIMS entry must be positive. The format has
+# no domain over entries of a packed array under a condition.
 clock	clk
 # rst is the active-high synchronous reset.
 pin	rst	in	-clock clk

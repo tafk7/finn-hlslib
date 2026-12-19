@@ -7,9 +7,10 @@
 #############################################################################
 
 param	ADDR_WIDTH	{int unsigned}
-param	IP_DATA_WIDTH	{int unsigned}
-param	IP_ADDR_WIDTH	{int unsigned}	-default
+param	IP_DATA_WIDTH	{int unsigned}	-max 32
+param	IP_ADDR_WIDTH	{int unsigned}	-default	-tied {ADDR_WIDTH}	-alone {11}
 
+# The word address plus two byte-select bits fits ADDR_WIDTH.
 clock	ap_clk
 reset	ap_rst_n
 axilite

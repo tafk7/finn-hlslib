@@ -6,15 +6,15 @@
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
-param	PE	{int unsigned}
-param	SIMD	{int unsigned}
-param	TH	{int unsigned}	-default
-param	MH	{int unsigned}
-param	MW	{int unsigned}
-param	N_REPS	{int unsigned}
-param	WEIGHT_WIDTH	{int unsigned}
+param	PE	{int unsigned}	-min 1
+param	SIMD	{int unsigned}	-min 1
+param	TH	{int unsigned}	-default	-min 1
+param	MH	{int unsigned}	-min 1
+param	MW	{int unsigned}	-min 1
+param	N_REPS	{int unsigned}	-min 1
+param	WEIGHT_WIDTH	{int unsigned}	-min 1
 param	ADDR_BITS	{int unsigned}	-default
-param	DATA_BITS	{int unsigned}
+param	DATA_BITS	{int unsigned}	-min 1	-tied {WEIGHT_WIDTH}	-alone {4}
 param	LEN_BITS	{int unsigned}	-default
 param	IDX_BITS	{int unsigned}	-default
 param	N_LAYERS	{int unsigned}
@@ -23,6 +23,12 @@ param	WSIMD	{int unsigned}	-default
 param	EN_MLO	bit	-default
 param	HAS_BASE_ADDRESS	bit	-default
 
+# The width converter needs DATA_BITS/WEIGHT_WIDTH >= 1.
+# DATA_BITS must be a power of two. The current format cannot state this
+# non-interval domain without enumerating every accepted value.
+# When TH > 1, WSIMD must be positive, divide MH*MW and PE*SIMD, and satisfy
+# PE*SIMD/WSIMD <= TH. The first case ignores WSIMD in direct mode; -tied
+# has no condition or choice of probe case, so it cannot state these ties.
 clock	ap_clk
 reset	ap_rst_n
 aximm	weights

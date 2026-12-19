@@ -6,28 +6,37 @@
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
-param	PE	{int unsigned}
-param	SIMD	{int unsigned}
-param	TH	{int unsigned}	-default
-param	MH	{int unsigned}
-param	MW	{int unsigned}
-param	N_REPS	{int unsigned}
-param	WEIGHT_WIDTH	{int unsigned}	-default
+param	PE	{int unsigned}	-min 1
+param	SIMD	{int unsigned}	-min 1
+param	TH	{int unsigned}	-default	-min 1
+param	MH	{int unsigned}	-min 1
+param	MW	{int unsigned}	-min 1
+param	N_REPS	{int unsigned}	-min 1
+param	WEIGHT_WIDTH	{int unsigned}	-default	-min 1
 param	ADDR_BITS	{int unsigned}	-default
-param	DATA_BITS	{int unsigned}
+param	DATA_BITS	{int unsigned}	-min 1
 param	LEN_BITS	{int unsigned}	-default
 param	IDX_BITS	{int unsigned}	-default
 param	N_LAYERS	{int unsigned}
 param	BURST_LEN	{int unsigned}	-default
-param	N_OUTSTANDING	{int unsigned}	-default
-param	QDEPTH	{int unsigned}	-default
+param	N_OUTSTANDING	{int unsigned}	-default	-min 2
+param	QDEPTH	{int unsigned}	-default	-min 2
 param	EN_OREG	{int unsigned}	-default
 param	N_DCPL_STGS	{int unsigned}	-default
 param	DBG	{int unsigned}	-default
 param	ADDRESS_OFFSET	bit	-packed {{ADDR_BITS}}	-default
-param	IWSIMD	{int unsigned}
+param	IWSIMD	{int unsigned}	-tied {MH MW}	-alone {3}
 param	OWSIMD	{int unsigned}
 
+# MH*MW must be divisible by IWSIMD.
+# When TH > 1, IWSIMD must divide PE*SIMD and PE*SIMD/IWSIMD <= TH.
+# The latter ties cannot be probed from the first, direct-mode case by the
+# current format; -tied has no condition or choice of probe case.
+# DATA_BITS must be a power of two. The current format cannot state this
+# non-interval domain without enumerating every accepted value.
+# With EN_OREG != 0, N_DCPL_STGS <= 7. The format cannot state a conditional
+# bound, and the skid capacity check's missing format argument prevents
+# the simulation probe from reaching that check.
 clock	aclk
 reset	aresetn	-clock aclk
 pin	m_done	out	-clock aclk

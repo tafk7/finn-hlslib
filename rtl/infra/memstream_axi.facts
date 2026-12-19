@@ -25,7 +25,7 @@ pin	awaddr	in	-clock clk	-tie {0}
 pin	wready	out	-clock clk
 pin	wvalid	in	-clock clk	-tie {0}
 pin	wdata	in	-clock clk	-tie {0}
-pin	wstrb	in	-clock clk
+pin	wstrb	in	-clock clk	-tie {15}
 pin	bready	in	-clock clk	-tie {0}
 pin	bvalid	out	-clock clk
 pin	bresp	out	-clock clk
