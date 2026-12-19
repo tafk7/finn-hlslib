@@ -6,8 +6,9 @@
 """Generator of the schedule caches a dotprod binding names.
 
 Run by a case's ``-generate`` in ``dotprod.facts``: it reads the binding from
-ABC_GENERICS, each parameter as ``NAME=<SystemVerilog literal>``, and writes
-the caches its CACHE and FABRIC_CACHE name:
+ABC_GENERICS, each parameter as ``NAME=<SystemVerilog literal>``, decoded as the
+facts reader decodes a literal (``abc_reader.literal``: ``4``, ``32'h4`` and
+``1'b1`` alike), and writes the caches its CACHE and FABRIC_CACHE name:
 
 - with COMPRESSOR set and a CACHE, the compressor trees' cache
   (``compressor_sched.write_cache``) of the lane-sliced core's reductions, for
@@ -26,34 +27,64 @@ import re
 import sys
 from pathlib import Path
 
-ARITH = Path(__file__).resolve().parent.parent / "arith"
-sys.path.insert(0, str(ARITH))
+RTL = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RTL / "arith"))
+sys.path.insert(0, str(RTL))
 
+import abc_reader  # noqa: E402
 import compressor_dotp  # noqa: E402
 import compressor_sched  # noqa: E402
 
-#: the start of each NAME= in ABC_GENERICS, whose values may hold blanks ('{1, 2})
-_NAME = re.compile(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=")
+#: a NAME= that starts a binding in ABC_GENERICS
+_NAME = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=")
 
 
 def generics(text: str) -> dict[str, str]:
-    """The binding of ABC_GENERICS: each name and its literal's text."""
-    starts = list(_NAME.finditer(text))
-    ends = [m.start() for m in starts[1:]] + [len(text)]
-    return {m.group(1): text[m.end() : end].strip() for m, end in zip(starts, ends)}
+    """The binding of ABC_GENERICS: each name and its literal's text. Bindings are
+    separated by blanks outside string literals and braces, so a value may hold
+    blanks ('{1, 2}) and a string may hold blanks and a NAME= of its own."""
+    out: dict[str, str] = {}
+    i, n = 0, len(text)
+    while True:
+        while i < n and text[i].isspace():
+            i += 1
+        if i == n:
+            return out
+        name = _NAME.match(text, i)
+        if name is None:
+            raise ValueError(f"dotprod_cache: ABC_GENERICS: no NAME= at {text[i:]!r}")
+        start = i = name.end()
+        depth = 0
+        while i < n and (depth or not text[i].isspace()):
+            if text[i] == '"':
+                i += 1
+                while i < n and text[i] != '"':
+                    i += 2 if text[i] == "\\" else 1
+            elif text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+            i += 1
+        out[name.group(1)] = text[start:i]
 
 
 def main() -> None:
     g = generics(os.environ.get("ABC_GENERICS", ""))
 
+    def value(name: str, default: abc_reader.Value) -> abc_reader.Value:
+        return abc_reader.literal(g[name]) if name in g else default
+
     def num(name: str, default: int) -> int:
-        return int(g.get(name, default))
+        v = value(name, default)
+        if not isinstance(v, int):
+            raise ValueError(f"dotprod_cache: {name}={g[name]} is no integer")
+        return v
 
     def path(name: str) -> str:
-        text = g.get(name, '""')
-        if not (len(text) >= 2 and text[0] == text[-1] == '"'):
-            raise ValueError(f"dotprod_cache: {name}={text} is no string literal")
-        return text[1:-1]
+        v = value(name, "")
+        if not isinstance(v, str):
+            raise ValueError(f"dotprod_cache: {name}={g[name]} is no string literal")
+        return v
 
     version, simd, pumped = num("VERSION", 1), num("SIMD", 0), num("PUMPED_COMPUTE", 0)
     dsp_simd = (simd + pumped) // (1 + pumped)

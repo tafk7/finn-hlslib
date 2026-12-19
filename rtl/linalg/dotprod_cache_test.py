@@ -5,7 +5,9 @@
 # @author	Thomas Keller <github@tafk.dev>
 """Unit checks of ``dotprod_cache``: run ``python3 dotprod_cache_test.py``.
 
-- ABC_GENERICS is read as a binding of literals, an array's blanks included.
+- ABC_GENERICS is read as a binding of literals, an array's blanks included, a
+  string's blanks and a NAME= inside it included; each value is decoded as the
+  facts reader decodes a literal, so a based literal stages what its decimal does.
 - The compressor trees' cache holds the lane-sliced core's reductions for the
   family beside the DSP slice: the SIMD (halved where pumped) addends of each
   width up to the slice's accumulation path, unsigned, and the 2-bit signed ones.
@@ -17,6 +19,7 @@
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -38,6 +41,12 @@ class Generics(unittest.TestCase):
             {"A": "1", "DIMS": "'{3, 3}", "CACHE": '"/x/a b.idx"', "B": "2"},
         )
         self.assertEqual(dc.generics(""), {})
+
+    def test_a_name_inside_a_string(self):
+        self.assertEqual(
+            dc.generics('CACHE="/x/a B=2.idx" C=1 S="q\\" D=3"'),
+            {"CACHE": '"/x/a B=2.idx"', "C": "1", "S": '"q\\" D=3"'},
+        )
 
 
 class Caches(unittest.TestCase):
@@ -99,6 +108,31 @@ class Caches(unittest.TestCase):
         ]:
             with self.subTest(binding=binding):
                 self.assertEqual(self.written(binding)[1], [])
+
+    def test_based_literals(self):
+        # run as a case's -generate runs it: a binding spelled with based literals
+        # stages the caches its decimal spelling does
+        staged = []
+        for spelling in [
+            'VERSION=1 SIMD=4 COMPRESSOR=1 CACHE="@gen@/a.idx"',
+            "VERSION=32'h1 SIMD=32'd4 COMPRESSOR=1'b1 CACHE=\"@gen@/a.idx\"",
+        ]:
+            temporary = tempfile.TemporaryDirectory()
+            self.addCleanup(temporary.cleanup)
+            gen = Path(temporary.name)
+            env = {**os.environ, "ABC_GENERICS": spelling.replace("@gen@", str(gen))}
+            done = subprocess.run(
+                [sys.executable, str(SRC / "dotprod_cache.py")],
+                cwd=gen,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(done.returncode, 0, f"{spelling}: {done.stderr.strip()}")
+            staged.append({p.name: p.read_bytes() for p in sorted(gen.iterdir())})
+        self.assertTrue(staged[0])
+        self.assertEqual(staged[1], staged[0])
 
     def test_a_cache_that_is_no_string(self):
         with self.assertRaises(ValueError):
