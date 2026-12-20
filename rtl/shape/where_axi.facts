@@ -1,0 +1,59 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	where_axi: independently broadcast condition, X and Y streams.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param DATA_WIDTH {int unsigned} -min 1
+param PE {int unsigned} -default -min 1
+param NDIMS {int unsigned} -min 1
+param OUT_SHAPE {int unsigned} -dims {NDIMS} -default
+param COND_SHAPE {int unsigned} -dims {NDIMS} -default
+param X_SHAPE {int unsigned} -dims {NDIMS} -default
+param Y_SHAPE {int unsigned} -dims {NDIMS} -default
+param RAM_STYLE untyped -default
+
+# PE defaults to 1, each shape to all ones, RAM_STYLE to "auto". Shapes
+# list outermost to innermost. Each operand's innermost size 1 gives one
+# lane per beat; otherwise it gives PE lanes. Condition lanes are one bit;
+# X/Y lanes are DATA_WIDTH bits. Output is always PE*DATA_WIDTH bits.
+# Lane zero occupies the low bits and advances along the innermost axis.
+# The four streams have exact widths without byte rounding. True condition
+# selects X and false selects Y. Each operand is buffered and replayed
+# independently in output order. RAM_STYLE is passed to memory attributes;
+# the RTL does not refuse strings outside the tool's supported hints.
+# No finite upper width or dimension is guarded; products must fit the
+# 32-bit unsigned word-count/stride arithmetic for a useful expansion.
+# Unused inputs: each receiver tdata = 0 and tvalid = 0;
+# an unused output may be drained with m_axis_output_tready = 1.
+
+unstated element {OUT_SHAPE COND_SHAPE X_SHAPE Y_SHAPE} {where.sv:94} {every shape entry must be positive}
+unstated relation {PE NDIMS OUT_SHAPE COND_SHAPE X_SHAPE Y_SHAPE} {where.sv:88 where.sv:121 where.sv:125 where.sv:129} {PE divides the output innermost dimension and each input innermost dimension other than 1}
+unstated relation {NDIMS OUT_SHAPE COND_SHAPE X_SHAPE Y_SHAPE} {where.sv:98 where.sv:105 where.sv:112 where.sv:116} {at each dimension inputs are 1 or a common non-1 size, and the output is their maximum}
+tie PE {3} -with {OUT_SHAPE {'{2, 6}} COND_SHAPE {'{2, 6}} X_SHAPE {'{2, 6}} Y_SHAPE {'{2, 6}}}
+
+clock ap_clk
+reset ap_rst_n
+stream s_axis_cond receiver
+stream s_axis_x receiver
+stream s_axis_y receiver
+stream m_axis_output transmitter
+
+case base {DATA_WIDTH {7} PE {2} NDIMS {2} OUT_SHAPE {'{2, 4}} COND_SHAPE {'{2, 4}} X_SHAPE {'{2, 4}} Y_SHAPE {'{2, 4}}} -widths {s_axis_cond_tdata {2} s_axis_x_tdata {14} s_axis_y_tdata {14} m_axis_output_tdata {14}}
+case width {DATA_WIDTH {9}} -from base -widths {s_axis_cond_tdata {2} s_axis_x_tdata {18} s_axis_y_tdata {18} m_axis_output_tdata {18}}
+case parallel {PE {4}} -from base -widths {s_axis_cond_tdata {4} s_axis_x_tdata {28} s_axis_y_tdata {28} m_axis_output_tdata {28}}
+case cond_scalar {COND_SHAPE {'{2, 1}}} -from base -widths {s_axis_cond_tdata {1} s_axis_x_tdata {14} s_axis_y_tdata {14} m_axis_output_tdata {14}}
+case x_scalar {X_SHAPE {'{2, 1}}} -from base -widths {s_axis_cond_tdata {2} s_axis_x_tdata {7} s_axis_y_tdata {14} m_axis_output_tdata {14}}
+case y_scalar {Y_SHAPE {'{2, 1}}} -from base -widths {s_axis_cond_tdata {2} s_axis_x_tdata {14} s_axis_y_tdata {7} m_axis_output_tdata {14}}
+case outer_replay {X_SHAPE {'{1, 4}}} -from base -widths {s_axis_cond_tdata {2} s_axis_x_tdata {14} s_axis_y_tdata {14} m_axis_output_tdata {14}}
+case mixed_broadcast {COND_SHAPE {'{1, 1}} X_SHAPE {'{1, 4}} Y_SHAPE {'{2, 1}}} -from base -widths {s_axis_cond_tdata {1} s_axis_x_tdata {14} s_axis_y_tdata {7} m_axis_output_tdata {14}}
+case three_dims {NDIMS {3} OUT_SHAPE {'{1, 2, 4}} COND_SHAPE {'{1, 2, 4}} X_SHAPE {'{1, 2, 4}} Y_SHAPE {'{1, 2, 4}}} -from base -widths {s_axis_cond_tdata {2} s_axis_x_tdata {14} s_axis_y_tdata {14} m_axis_output_tdata {14}}
+case minimums {DATA_WIDTH {1} PE {1} NDIMS {1} OUT_SHAPE {'{1}} COND_SHAPE {'{1}} X_SHAPE {'{1}} Y_SHAPE {'{1}}} -from base -widths {s_axis_cond_tdata {1} s_axis_x_tdata {1} s_axis_y_tdata {1} m_axis_output_tdata {1}}
+case defaults {} -from base -omit {PE OUT_SHAPE COND_SHAPE X_SHAPE Y_SHAPE} -widths {s_axis_cond_tdata {1} s_axis_x_tdata {7} s_axis_y_tdata {7} m_axis_output_tdata {7}}
+case block_ram {RAM_STYLE {"block"}} -from base -widths {s_axis_cond_tdata {2} s_axis_x_tdata {14} s_axis_y_tdata {14} m_axis_output_tdata {14}}
+case bad_parallel {PE {3}} -from base -refused
+case bad_output {OUT_SHAPE {'{2, 6}}} -from base -refused
+case bad_x {X_SHAPE {'{3, 4}}} -from base -refused
+case zero_shape {Y_SHAPE {'{0, 4}}} -from base -refused
