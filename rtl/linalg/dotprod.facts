@@ -15,7 +15,7 @@
 
 # dot products
 # VERSION: 1 DSP48E1 (7-series), 2 DSP48E2 (UltraScale), 3 DSP58 (Versal).
-# Select the corresponding device part; the format cannot scope a part.
+# With a DSP core, select the corresponding part; the format cannot scope it.
 param	VERSION	{int unsigned}	-default	-values {1 2 3}
 param	DEPTHWISE	bit	-default
 param	PE	{int unsigned}
@@ -29,6 +29,9 @@ param	SEGMENTLEN	{int unsigned}	-default
 param	ACTIVATION_WIDTH	{int unsigned}
 param	WEIGHT_WIDTH	{int unsigned}
 param	ACCU_WIDTH	{int unsigned}	-min 1
+# On the lane-sliced core, every lane's total and every subset of its products
+# must fit ACCU_WIDTH bits in the caller's signed/unsigned reading. Outside
+# that bound, one lane can corrupt another; the core does not always report it.
 param	NARROW_WEIGHTS	bit	-default
 param	SIGNED_ACTIVATIONS	bit	-default
 param	PUMPED_COMPUTE	bit	-default
@@ -78,7 +81,7 @@ param	PAD_W	{int unsigned}	-default
 
 # read nest; its tlast selects levels of the D the nest has
 # FM_SIZE counts input elements in the padded frame: the cropped and padded
-# height times width times C/E. DIMS/COEFS list nest levels innermost first.
+# height times width times C/E. DIMS/COEFS list nest levels outermost first.
 # NB, K, SKEW, Q, G, PHASE, ROW_OR, CAP and LANE_COEF must give a conflict-free
 # bank mapping with sufficient capacity for that nest and its LANES taps.
 # Runtime simulation assertions check the mapping, not elaboration guards.
@@ -114,7 +117,7 @@ param	WIN_COLBUF	bit	-default
 param	WIN_D	{int unsigned}	-default
 
 # output reorder
-# R_DIMS/R_COEFS list levels innermost first. The R_* bank mapping must likewise
+# R_DIMS/R_COEFS list levels outermost first. The R_* bank mapping must likewise
 # be conflict-free with enough capacity; it is checked only in simulation.
 param	REORDER	bit	-default
 param	R_FM_SIZE	{int unsigned}	-default
@@ -156,7 +159,8 @@ reset	ap_rst_n
 # negative results (the internal dotp_axi output instead sign-extends).
 # Elements occupy increasing bit positions, lowest index first: weights are
 # PE-major with SIMD within each channel, input has E channel elements, and
-# output has PE results. A per-channel core uses the same weight order.
+# output has PE results. Per-channel activation elements have PE minor within
+# SIMD taps; weights keep their PE-major order.
 stream	s_axis_weights	receiver
 stream	s_axis_input	receiver
 stream	m_axis_output	transmitter
@@ -209,6 +213,17 @@ case	conv_dil21	{VERSION {2} DEPTHWISE {0} PE {2} SIMD {12} LANES {1} TH {1} WSI
 	-widths {s_axis_weights_tdata {72} s_axis_input_tdata {16} m_axis_output_tdata {24}}
 case	conv_dil2d_window	{DW {2} WIN_FOLD {0}}	-from conv_dil21	\
 	-widths {s_axis_weights_tdata {72} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+# Both crop stages keep the stream's element width while removing positions.
+case	conv_input_crop	{CROP_N {1} CROP_W {1}}	-from conv_dil21	\
+	-widths {s_axis_weights_tdata {72} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+case	conv_output_crop	{OH {5} OW {7} OCF {2} OCROP_N {1} OCROP_E {1}}	-from conv_dil21	\
+	-widths {s_axis_weights_tdata {72} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+# Three slices of a 12-element window beat, four products per dot-product beat.
+case	conv_split	{WIN_R {3} SIMD {4} WSIMD {8}}	-from conv_dil21	\
+	-widths {s_axis_weights_tdata {24} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+# Per-channel windows: the 12-element window beat serves PE 2 times SIMD 6.
+case	dw_window	{DEPTHWISE {1} SIMD {6} WSIMD {12} WIN_FOLD {0}}	-from conv_dil21	\
+	-widths {s_axis_weights_tdata {40} s_axis_input_tdata {16} m_axis_output_tdata {24}}
 case	fc_su_dsp	{VERSION {2} DEPTHWISE {0} PE {2} SIMD {4} LANES {1} TH {1} WSIMD {8} SEGMENTLEN {0}
 		ACTIVATION_WIDTH {3} WEIGHT_WIDTH {3} ACCU_WIDTH {8} NARROW_WEIGHTS {0}
 		SIGNED_ACTIVATIONS {0} PUMPED_COMPUTE {0} C {12} E {4} IH {1} IW {1}
@@ -225,13 +240,37 @@ case	segment_simd18	{VERSION {3} DEPTHWISE {0} PE {4} SIMD {18} LANES {1} TH {1}
 	-widths {s_axis_weights_tdata {576} s_axis_input_tdata {144} m_axis_output_tdata {96}}
 case	segment_simd18_pumped	{SEGMENTLEN {3} PUMPED_COMPUTE {1}}	-from segment_simd18	\
 	-widths {s_axis_weights_tdata {576} s_axis_input_tdata {144} m_axis_output_tdata {96}}
+# Per-channel beats contain PE*SIMD input channels, for one or two pixel lanes.
+case	dw_simd	{DEPTHWISE {1} C {24} E {8} ACTIVATION_WIDTH {3} SIGNED_ACTIVATIONS {0}}	-from fc	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {24} m_axis_output_tdata {32}}
+case	dw_lanes_simd	{SIMD {2} WSIMD {4} C {8} E {4}}	-from dw_lanes	\
+	-widths {s_axis_weights_tdata {16} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+# Wide operands select the DSP58 INT8 core for per-channel dot products.
+case	dw_int8	{DEPTHWISE {1} PE {2} SIMD {2} WSIMD {4} SEGMENTLEN {1} ACCU_WIDTH {16}
+		C {4} E {4} FM_SIZE {1} DIMS {'{1}} COEFS {'{0}} LAST_MASK {0}}	-from segment_simd18	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {32} m_axis_output_tdata {32}}
+# A dense reorder replays the output nest, with one PE-result element per beat.
+case	fc_reorder	{REORDER {1} R_FM_SIZE {3} R_D {1} R_DIMS {'{3}} R_COEFS {'{1}}}	-from fc	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+case	fc_behavioral	{FORCE_BEHAVIORAL {1}}	-from fc	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
 
 # The lane-sliced core's additions on compressor trees, from the cache it names
 case	compressor	{COMPRESSOR {1} CACHE {"@gen@/add_multi.idx"}}	-from fc	\
 	-options {compressor}	-generate {@python@ @src@/dotprod_cache.py}	\
 	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
-case	compressor_literals	{VERSION {32'h1} COMPRESSOR {1'b1}}	-from compressor
+case	compressor_literals	{VERSION {32'h1} COMPRESSOR {1'b1}}	-from compressor	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
 case	compressor_withheld	{}	-from compressor	-options {}	-lacks {add_multi_comp}
+case	compressor_dsp48e2	{VERSION {2}}	-from compressor	-part xczu7ev-ffvc1156-2-e	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+case	compressor_dsp58	{VERSION {3}}	-from compressor	-part xcvc1902-vsva2197-2MP-e-S	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+case	compressor_behavioral	{COMPRESSOR_BEHAVIORAL {1}}	-from compressor	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+case	compressor_dw	{COMPRESSOR {1} CACHE {"@gen@/add_multi.idx"}}	-from dw_simd	\
+	-options {compressor}	-generate {@python@ @src@/dotprod_cache.py}	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {24} m_axis_output_tdata {32}}
 
 # The fabric dot products in place of the DSP slices, from the cache they name
 case	fabric	{FABRIC {1} FABRIC_FAMILY {2} FABRIC_DEPTH {4} FABRIC_COMB_DEPTH {1}
@@ -239,11 +278,17 @@ case	fabric	{FABRIC {1} FABRIC_FAMILY {2} FABRIC_DEPTH {4} FABRIC_COMB_DEPTH {1}
 		FABRIC_CACHE {"@gen@/dotp.idx"}}	-from fc_su_dsp	\
 	-options {fabric}	-generate {@python@ @src@/dotprod_cache.py}	\
 	-widths {s_axis_weights_tdata {24} s_axis_input_tdata {16} m_axis_output_tdata {16}}
-case	fabric_behavioral	{COMPRESSOR_BEHAVIORAL {1}}	-from fabric	-views {simulation}
+case	fabric_behavioral	{COMPRESSOR_BEHAVIORAL {1}}	-from fabric	\
+	-widths {s_axis_weights_tdata {24} s_axis_input_tdata {16} m_axis_output_tdata {16}}
+case	fabric_dw	{FABRIC {1} FABRIC_FAMILY {0} FABRIC_DEPTH {16} FABRIC_COMB_DEPTH {1}
+		FABRIC_CACHE {"@gen@/dotp.idx"}}	-from dw_simd	\
+	-options {fabric}	-generate {@python@ @src@/dotprod_cache.py}	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {24} m_axis_output_tdata {32}}
 case	fabric_withheld	{}	-from fabric	-options {}	-lacks {compress_dotp}
 # The bipolar mode's signed-activation guard is enforced by the RTL. The
 # generator separately excludes Booth from an XNOR schedule.
-case	fabric_bipolar	{FABRIC_BIPOLAR {1} WEIGHT_WIDTH {1} ACTIVATION_WIDTH {1}}	-from fabric
+case	fabric_bipolar	{FABRIC_BIPOLAR {1} WEIGHT_WIDTH {1} ACTIVATION_WIDTH {1}}	-from fabric	\
+	-widths {s_axis_weights_tdata {8} s_axis_input_tdata {8} m_axis_output_tdata {16}}
 case	fabric_bipolar_signed	{SIGNED_ACTIVATIONS {1}}	-from fabric_bipolar	-refused	-mentions FABRIC_BIPOLAR
 case	fabric_bipolar_booth	{FABRIC_BOOTH {1 generator}}	-from fabric_bipolar	-refused
 
