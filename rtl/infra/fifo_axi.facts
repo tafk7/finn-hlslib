@@ -24,13 +24,24 @@ stream	m_axis_output	transmitter
 pin	count	out
 pin	maxcount	out
 
-case	shift	{DEPTH {16} DATA_WIDTH {8}}	-widths {s_axis_input_tdata {8} count {32} maxcount {32}}
-case	distributed	{DEPTH {100} DATA_WIDTH {16} RAM_STYLE {"distributed"}}
-case	block	{DEPTH {600} DATA_WIDTH {13} RAM_STYLE {"block"}}
-case	ultra	{DEPTH {5000} DATA_WIDTH {72} RAM_STYLE {"ultra"}}
-case	narrow	{DEPTH {600} DATA_WIDTH {13} COUNT_WIDTH {10}}	-widths {count {10} maxcount {10}}
-case	gauge	{DEPTH {37} DATA_WIDTH {8} GAUGE {1}}	-views {simulation}
-case	gauge_log	{DATA_LOGFILE {"fifo_axi_gauge.log"} LOG_VERBOSE {1} LOG_FLUSH_CYCLES {100}}	-from gauge
+case	shift	{DEPTH {16} DATA_WIDTH {8}} \
+	-widths {s_axis_input_tdata {8} count {32} maxcount {32} m_axis_output_tdata {8}}
+case	distributed	{DEPTH {100} DATA_WIDTH {16} RAM_STYLE {"distributed"}} \
+	-widths {s_axis_input_tdata {16} m_axis_output_tdata {16} count {32} maxcount {32}}
+case	block	{DEPTH {600} DATA_WIDTH {13} RAM_STYLE {"block"}} \
+	-widths {s_axis_input_tdata {13} m_axis_output_tdata {13} count {32} maxcount {32}}
+case	ultra	{DEPTH {5000} DATA_WIDTH {72} RAM_STYLE {"ultra"}} \
+	-widths {s_axis_input_tdata {72} m_axis_output_tdata {72} count {32} maxcount {32}}
+case	narrow	{DEPTH {600} DATA_WIDTH {13} COUNT_WIDTH {10}} \
+	-widths {count {10} maxcount {10} s_axis_input_tdata {13} m_axis_output_tdata {13}}
+case	gauge	{DEPTH {37} DATA_WIDTH {8} GAUGE {1}}	-views {simulation} \
+	-widths {s_axis_input_tdata {8} m_axis_output_tdata {8} count {32} maxcount {32}}
+case	gauge_log	{DATA_LOGFILE {"fifo_axi_gauge.log"} LOG_VERBOSE {1} LOG_FLUSH_CYCLES {100}}	-from gauge \
+	-widths {s_axis_input_tdata {8} m_axis_output_tdata {8} count {32} maxcount {32}}
 
-# Guards the format cannot state, each with the lines that enforce it
-unstated	relation	{DEPTH RAM_STYLE}	{fifo.sv:174}	{the occupancy counter holds the capacity RAM_STYLE gives DEPTH}
+# The capacity guard at fifo.sv:174 never binds at legal DEPTH >= 2;
+# DATA_WIDTH and RAM_STYLE select geometry that the counter can hold.
+case	auto_block	{DEPTH {600} DATA_WIDTH {13} RAM_STYLE {"auto"}} \
+	-widths {s_axis_input_tdata {13} m_axis_output_tdata {13} count {32} maxcount {32}}
+case	auto_ultra	{DEPTH {5000} DATA_WIDTH {72} RAM_STYLE {"auto"}} \
+	-widths {s_axis_input_tdata {72} m_axis_output_tdata {72} count {32} maxcount {32}}

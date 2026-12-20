@@ -28,18 +28,22 @@ param	ADDRESS_OFFSET	bit	-packed {{ADDR_BITS}}	-default
 param	IWSIMD	{int unsigned}
 param	OWSIMD	{int unsigned}
 
-tie	IWSIMD	{3}	-with {MH {6}}	-from base
-tie	IWSIMD	{3}	-with {MH {6} SIMD {3}}	-from tiled
-tie	IWSIMD	{1}	-with {TH {8}}	-from tiled
-unstated	relation	{MH MW IWSIMD}	{fetch_weights.sv:180}	{MH*MW is divisible by IWSIMD; the tie witnesses one tuple, not the divisibility predicate}
-unstated	relation	{TH PE SIMD IWSIMD}	{fetch_weights.sv:172 fetch_weights.sv:176}	{when TH > 1, IWSIMD divides PE*SIMD and PE*SIMD/IWSIMD <= TH; the ties witness tuples, not the conditional predicates}
+unstated	relation	{MH MW IWSIMD}	{fetch_weights.sv:180}	{MH*MW is divisible by IWSIMD; accepted and refused cases witness tuples, not the divisibility predicate}
+unstated	relation	{TH PE SIMD IWSIMD}	{fetch_weights.sv:172 fetch_weights.sv:176}	{when TH > 1, IWSIMD divides PE*SIMD and PE*SIMD/IWSIMD <= TH; accepted and refused cases witness tuples, not the conditional predicates}
 unstated	relation	{EN_OREG N_DCPL_STGS}	{fetch_weights.sv:392 skid.sv:33}	{when EN_OREG != 0, N_DCPL_STGS <= 7; the refusal-only case witnesses the enabled context}
 # Byte-addressed AXI needs DATA_BITS >= 8; the RTL only checks positive
 # powers of two. The case preparation enforces this lower bound.
 # The byte-rounded axis_dwc bus drops upper zero padding at
-# local_weight_buffer.idat (fetch_weights.sv:381) when IWSIMD*WEIGHT_WIDTH
-# is not a byte multiple. The mismatch form cannot limit by case or width;
-# positive cases here keep that product byte-aligned.
+# local_weight_buffer.idat (fetch_weights.sv:381) for non-byte groups.
+# The mismatch statement accounts for any width mismatch at this site;
+# its site carries no width or binding scope.
+# DMA_LEN is truncated to LEN_BITS without a guard (fetch_weights.sv:228).
+# The AXI write channel is constant: this engine only reads memory.
+# At TH = 1, IWSIMD must equal SIMD and OWSIMD must equal PE*SIMD
+# (fetch_weights.sv:381-382). At TH > 1, OWSIMD must equal IWSIMD
+# (fetch_weights.sv:388). No RTL guard enforces these datapath relations;
+# a mismatched IWSIMD or OWSIMD elaborates and streams zero-padded weights.
+# The read-channel inputs are required responses, never unused ties.
 clock	aclk
 reset	aresetn	-clock aclk
 pin	m_done	out	-clock aclk
@@ -51,7 +55,7 @@ pin	m_axi_ddr_arlen	out	-clock aclk
 pin	m_axi_ddr_arlock	out	-clock aclk
 pin	m_axi_ddr_arprot	out	-clock aclk
 pin	m_axi_ddr_arsize	out	-clock aclk
-pin	m_axi_ddr_arready	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_arready	in	-clock aclk
 pin	m_axi_ddr_arvalid	out	-clock aclk
 pin	m_axi_ddr_awaddr	out	-clock aclk
 pin	m_axi_ddr_awburst	out	-clock aclk
@@ -63,12 +67,12 @@ pin	m_axi_ddr_awprot	out	-clock aclk
 pin	m_axi_ddr_awsize	out	-clock aclk
 pin	m_axi_ddr_awready	in	-clock aclk	-tie {0}
 pin	m_axi_ddr_awvalid	out	-clock aclk
-pin	m_axi_ddr_rdata	in	-clock aclk	-tie {0}
-pin	m_axi_ddr_rid	in	-clock aclk	-tie {0}
-pin	m_axi_ddr_rlast	in	-clock aclk	-tie {0}
-pin	m_axi_ddr_rresp	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_rdata	in	-clock aclk
+pin	m_axi_ddr_rid	in	-clock aclk
+pin	m_axi_ddr_rlast	in	-clock aclk
+pin	m_axi_ddr_rresp	in	-clock aclk
 pin	m_axi_ddr_rready	out	-clock aclk
-pin	m_axi_ddr_rvalid	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_rvalid	in	-clock aclk
 pin	m_axi_ddr_wdata	out	-clock aclk
 pin	m_axi_ddr_wlast	out	-clock aclk
 pin	m_axi_ddr_wstrb	out	-clock aclk
@@ -89,35 +93,70 @@ stream	m_axis	transmitter	-pins {tdata m_axis_tdata tvalid m_axis_tvalid tready 
 pin	base_address	in	-clock aclk	-tie {0}
 
 case	base	{PE {2} SIMD {4} TH {1} MH {4} MW {8} N_REPS {1} WEIGHT_WIDTH {8} DATA_BITS {64} N_LAYERS {2} IWSIMD {4} OWSIMD {8}} \
-	-widths {m_axi_ddr_araddr {64} m_axi_ddr_rdata {64} s_idx_tdata {16} axis_dwc_tdata {32} m_axis_tdata {64}} \
-	-generate {@python@ @src@/fetch_weights_facts.py}
-case	tiled	{TH {4} OWSIMD {4}}	-from base
-case	mh	{MH {8}}	-from base
-case	mw	{MW {16}}	-from base
-case	reps	{N_REPS {2}}	-from base
-case	ww	{WEIGHT_WIDTH {4}}	-from base
-case	addr	{ADDR_BITS {32}}	-from base
-case	data	{DATA_BITS {128}}	-from base
-case	len	{LEN_BITS {24}}	-from base
-case	idx	{IDX_BITS {8}}	-from base
-case	layers	{N_LAYERS {3}}	-from base
-case	burst	{BURST_LEN {8}}	-from base
-case	outstanding	{N_OUTSTANDING {32}}	-from base
-case	qdepth	{QDEPTH {16}}	-from base
-case	oreg	{EN_OREG {0}}	-from base
-case	dcpl	{N_DCPL_STGS {2}}	-from base
-case	dbg	{DBG {1}}	-from base
-case	offset	{ADDRESS_OFFSET {4096}}	-from base
-case	iw	{PE {1} SIMD {8} IWSIMD {8}}	-from base
-case	iw_tiled	{TH {2}}	-from iw
-case	ow	{PE {4} OWSIMD {16}}	-from base
-case	defaults	{}	-from base	-omit {TH WEIGHT_WIDTH}
-case	layers256	{N_LAYERS {256} IDX_BITS {8}}	-from base	-widths {s_idx_tdata {8}}
+	-generate {@python@ @src@/fetch_weights_facts.py} \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_rdata {64} s_idx_tdata {16} axis_dwc_tdata {32} m_axis_tdata {64} m_axi_ddr_awaddr {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} axis_dma_tdata {64}}
+case	tiled	{TH {4} OWSIMD {4}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {32}}
+case	mh	{MH {8}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	mw	{MW {16}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	reps	{N_REPS {2}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	ww	{WEIGHT_WIDTH {4}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {16} m_axis_tdata {32}}
+case	addr	{ADDR_BITS {32}}	-from base \
+	-widths {m_axi_ddr_araddr {32} m_axi_ddr_awaddr {32} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {32} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	data	{DATA_BITS {128}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {128} m_axi_ddr_wdata {128} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {128} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	len	{LEN_BITS {24}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	idx	{IDX_BITS {8}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {8} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	layers	{N_LAYERS {3}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	burst	{BURST_LEN {8}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	outstanding	{N_OUTSTANDING {32}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	qdepth	{QDEPTH {16}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	oreg	{EN_OREG {0}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	dcpl	{N_DCPL_STGS {2}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	dbg	{DBG {1}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	offset	{ADDRESS_OFFSET {4096}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	iw	{PE {1} SIMD {8} IWSIMD {8}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {64} m_axis_tdata {64}}
+case	iw_tiled	{TH {2}}	-from iw \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {64} m_axis_tdata {64}}
+case	ow	{PE {4} OWSIMD {16}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {128}}
+case	defaults	{}	-from base	-omit {TH WEIGHT_WIDTH} \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
+case	layers256	{N_LAYERS {256} IDX_BITS {8}}	-from base \
+	-widths {s_idx_tdata {8} m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
 
 # Direct input and output parallelism move together in the iw and ow cases.
 mismatch	axi_dma_rd_u	m_axi_arid	{fetch_weights.sv:355}	{The two-bit ARID output zero-extends the DMA's one-bit zero ID.}
 mismatch	axi_dma_rd_u	m_axi_rid	{fetch_weights.sv:366}	{The DMA takes only the low bit of the two-bit RID input.}
-case	layers256_wide_idx	{IDX_BITS {16}}	-from layers256	-widths {s_idx_tdata {16}}
+case	layers256_wide_idx	{IDX_BITS {16}}	-from layers256 \
+	-widths {s_idx_tdata {16} m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} axis_dma_tdata {64} axis_dwc_tdata {32} m_axis_tdata {64}}
 
-case	data8	{DATA_BITS {8}}	-from base
+case	data8	{DATA_BITS {8}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {8} m_axi_ddr_wdata {8} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {8} axis_dwc_tdata {32} m_axis_tdata {64}}
 case	skid_capacity	{N_DCPL_STGS {8}}	-from base	-refused
+
+mismatch	local_weight_buffer	idat	{fetch_weights.sv:381}	{The byte-rounded input carries zero padding above the SIMD weights; the buffer takes only the weights.}
+case	odd	{SIMD {3} MW {6} WEIGHT_WIDTH {4} IWSIMD {3} OWSIMD {6}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_awaddr {64} m_axi_ddr_rdata {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} s_idx_tdata {16} axis_dma_tdata {64} axis_dwc_tdata {16} m_axis_tdata {24}}
+case	tiled3	{IWSIMD {3} OWSIMD {3} MH {6} SIMD {3}}	-from tiled \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_rdata {64} s_idx_tdata {16} axis_dwc_tdata {24} m_axis_tdata {24} m_axi_ddr_awaddr {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} axis_dma_tdata {64}}
+case	tiled1	{IWSIMD {1} OWSIMD {1} TH {8}}	-from tiled \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_rdata {64} s_idx_tdata {16} axis_dwc_tdata {8} m_axis_tdata {8} m_axi_ddr_awaddr {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} axis_dma_tdata {64}}
+case	tiled3_bad_simd	{SIMD {4}}	-from tiled3	-refused
+case	tiled3_bad_mh	{MH {4}}	-from tiled3	-refused
+case	tiled1_bad_window	{TH {4}}	-from tiled1	-refused

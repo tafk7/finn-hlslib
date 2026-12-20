@@ -8,14 +8,17 @@
 
 param	ADDR_WIDTH	{int unsigned}
 param	IP_DATA_WIDTH	{int unsigned}	-max 32
-param	IP_ADDR_WIDTH	{int unsigned}	-default
+param	IP_ADDR_WIDTH	{int unsigned}	-default	-min {1 simulation}
 
 tie	IP_ADDR_WIDTH	{11}	-with {ADDR_WIDTH {16}}	-from base
-unstated	relation	{IP_ADDR_WIDTH ADDR_WIDTH}	{axilite_stream.sv:79}	{IP_ADDR_WIDTH + 2 <= ADDR_WIDTH; the tie witnesses one tuple, not the predicate}
+unstated	relation	{IP_ADDR_WIDTH ADDR_WIDTH}	{axilite_stream.sv:79}	{the 32-bit unsigned sum IP_ADDR_WIDTH + 2 <= ADDR_WIDTH; the tie witnesses one tuple, not the predicate}
 # Unused inputs: s_axilite_AWADDR, AWPROT, AWVALID, WDATA, WVALID,
 # BREADY, ARADDR, ARPROT, ARVALID and RREADY = 0; s_axilite_WSTRB = 15;
 # m_axis_req_tready = 1; s_axis_rsp_tdata and s_axis_rsp_tvalid = 0.
 # Bus and stream lines have no per-input tie option.
+# IP_DATA_WIDTH 0 has no guard; axilite's fold count becomes 134217728.
+# Request fields are we, word address, value from the least significant bit,
+# zero-padded to whole bytes; responses carry the byte-padded value.
 clock	ap_clk
 reset	ap_rst_n
 axilite
@@ -23,7 +26,10 @@ stream	m_axis_req	transmitter
 stream	s_axis_rsp	receiver
 
 case	base	{ADDR_WIDTH {12} IP_DATA_WIDTH {32}} \
-	-widths {s_axilite_AWADDR {12} m_axis_req_tdata {48} s_axis_rsp_tdata {32}}
-case	addr	{ADDR_WIDTH {16} IP_ADDR_WIDTH {10}}	-from base
-case	data	{IP_DATA_WIDTH {8}}	-from base
-case	ip_addr	{IP_ADDR_WIDTH {4}}	-from base
+	-widths {s_axilite_AWADDR {12} m_axis_req_tdata {48} s_axis_rsp_tdata {32} s_axilite_ARADDR {12} s_axilite_WDATA {32} s_axilite_RDATA {32}}
+case	addr	{ADDR_WIDTH {16} IP_ADDR_WIDTH {10}}	-from base \
+	-widths {s_axilite_AWADDR {16} s_axilite_ARADDR {16} s_axilite_WDATA {32} s_axilite_RDATA {32} m_axis_req_tdata {48} s_axis_rsp_tdata {32}}
+case	data	{IP_DATA_WIDTH {8}}	-from base \
+	-widths {s_axilite_AWADDR {12} s_axilite_ARADDR {12} s_axilite_WDATA {32} s_axilite_RDATA {32} m_axis_req_tdata {24} s_axis_rsp_tdata {8}}
+case	ip_addr	{IP_ADDR_WIDTH {4}}	-from base \
+	-widths {s_axilite_AWADDR {12} s_axilite_ARADDR {12} s_axilite_WDATA {32} s_axilite_RDATA {32} m_axis_req_tdata {40} s_axis_rsp_tdata {32}}

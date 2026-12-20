@@ -21,11 +21,17 @@ clock	ap_clk
 # A consumer connects ap_rst_n to its reset net and never ties it; the
 # inactive tie below is only for an unused pin in standalone checking.
 pin	ap_rst_n	in	-clock ap_clk	-tie {1}
+# s_axis_tlast is never read at any binding. At DIRECTION_OUT = 0,
+# m_axis_tlast is driven unknown; otherwise it marks every NUM_ITERS beat.
+# Both data buses are rounded up to whole bytes.
 stream	s_axis	receiver	-with {tlast}
 stream	m_axis	transmitter	-with {tlast}
 
 case	base	{DIRECTION_OUT {1} NUM_ITERS {4} DATA_WIDTH {8}} \
 	-widths {s_axis_tdata {8} m_axis_tdata {8}}
-case	in	{DIRECTION_OUT {0}}	-from base
-case	iters	{}	-from base	-omit {NUM_ITERS}
-case	width	{DATA_WIDTH {12}}	-from base
+case	in	{DIRECTION_OUT {0}}	-from base \
+	-widths {s_axis_tdata {8} m_axis_tdata {8}}
+case	iters	{}	-from base	-omit {NUM_ITERS} \
+	-widths {s_axis_tdata {8} m_axis_tdata {8}}
+case	width	{DATA_WIDTH {12}}	-from base \
+	-widths {s_axis_tdata {16} m_axis_tdata {16}}
