@@ -28,6 +28,7 @@ param	B_REP_COEFS	bit	-packed {{B_REP_D ? B_REP_D : 1} {32}}	-default
 # scope it by A_FLOAT and B_FLOAT; integer bindings also accept 1.
 # Integer SUB and SBR produce W+1 bits in two's complement, including with
 # unsigned inputs. Lane 0 occupies the least significant bits of each beat.
+# PE 0 has no guard and instantiates no arithmetic lanes.
 # B_REP_DIMS and B_REP_COEFS list the outermost level first; a zero
 # coefficient holds each word at the innermost level.
 tie	A_WIDTH	{12}	-with {B_WIDTH {12}}	-from int

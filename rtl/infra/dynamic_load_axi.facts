@@ -6,8 +6,8 @@
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
-param	PE	{int unsigned}
-param	SIMD	{int unsigned}
+param	PE	{int unsigned}	-min 1
+param	SIMD	{int unsigned}	-min 1
 param	WEIGHT_WIDTH	{int unsigned}
 param	MH	{int unsigned}
 param	MW	{int unsigned}
@@ -22,6 +22,8 @@ param	WSIMD	{int unsigned}	-default	-min 1
 # Lane 0 occupies the least significant weight bits in each beat.
 # WSIMD need not divide PE*SIMD for elaboration. A non-divisor packs
 # weights across tile boundaries rather than splitting each tile separately.
+# Unlike the core, this wrapper rejects PE or SIMD 0 through its width
+# converter (vpc.sv:57-60). N_REPS 0 still has no guard.
 # The public streams carry unpadded PE and WSIMD weight elements.
 clock	ap_clk
 reset	ap_rst_n
