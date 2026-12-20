@@ -12,7 +12,7 @@ param	SIMD	{int unsigned}	-min 1
 param	NR_ITERS	{int unsigned}	-default	-min 1	-max 4
 param	TI_WIDTH	{int unsigned}	-default	-values {32}
 
-tie N {6} -with {SIMD {2}}
+tie N {6} -with {SIMD {2}} -from base
 unstated relation {N SIMD} {softmaxf.sv:60} {SIMD must divide N}
 
 # Synthesis requires a device with DSPFP32, as in the Versal case parts.
