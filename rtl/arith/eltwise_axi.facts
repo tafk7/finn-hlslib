@@ -35,7 +35,7 @@ param	B_REP_COEFS	bit	-packed {{B_REP_D ? B_REP_D : 1} {32}}	-default
 # PE 0 has no guard and instantiates no arithmetic lanes.
 # B_REP_DIMS and B_REP_COEFS list the outermost level first; a zero
 # coefficient holds each word at the innermost level.
-unstated	relation	{FORCE_BEHAVIORAL A_FLOAT B_FLOAT}	{binopf.sv:114}	{when either input is floating point, FORCE_BEHAVIORAL 1 selects a simulation-only model; synthesis fails in real-number conversion, not a named guard}
+unstated	relation	{FORCE_BEHAVIORAL A_FLOAT B_FLOAT PE}	{binopf.sv:114}	{when PE > 0 and either input is floating point, FORCE_BEHAVIORAL 1 selects a simulation-only model; synthesis fails in real-number conversion, not a named guard}
 tie	A_WIDTH	{12}	-with {B_WIDTH {12}}	-from int
 tie	A_SIGNED	{1}	-with {B_SIGNED {1}}	-from int
 unstated	relation	{A_FLOAT B_FLOAT A_WIDTH B_WIDTH A_SIGNED B_SIGNED B_SCALE}	{eltwise.sv:75 eltwise.sv:79 eltwise.sv:83}	{when both inputs are integer, B_SCALE = 1.0, A_SIGNED = B_SIGNED and A_WIDTH = B_WIDTH; ties and refusal-only cases witness tuples, not the conditional predicates}

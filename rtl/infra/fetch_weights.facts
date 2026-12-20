@@ -172,3 +172,6 @@ case	tiled1_bad_window	{TH {4}}	-from tiled1	-refused
 
 case	two_bursts	{N_OUTSTANDING {2}}	-from burst64 \
 	-widths {m_axi_ddr_araddr {64} m_axi_ddr_rdata {64} s_idx_tdata {16} axis_dwc_tdata {32} m_axis_tdata {64} m_axi_ddr_awaddr {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} axis_dma_tdata {64}}
+
+case	default_burst_min	{N_OUTSTANDING {5}}	-from base \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_rdata {64} s_idx_tdata {16} axis_dwc_tdata {32} m_axis_tdata {64} m_axi_ddr_awaddr {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} axis_dma_tdata {64}}
