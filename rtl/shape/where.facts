@@ -1,0 +1,49 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	where: parameters, pins and elaboration cases, held to the tools
+#	by ./run_tests.sh facts shape/where.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	DATA_WIDTH	{int unsigned}	-min 1
+param	PE	{int unsigned}	-default	-min 1
+param	NDIMS	{int unsigned}	-min 1
+param	OUT_SHAPE	{int unsigned}	-dims {NDIMS}	-default
+param	COND_SHAPE	{int unsigned}	-dims {NDIMS}	-default
+param	X_SHAPE	{int unsigned}	-dims {NDIMS}	-default
+param	Y_SHAPE	{int unsigned}	-dims {NDIMS}	-default
+param	RAM_STYLE	untyped	-default
+
+tie PE {3} -with {OUT_SHAPE {'{2, 6}} COND_SHAPE {'{2, 6}} X_SHAPE {'{2, 6}} Y_SHAPE {'{2, 6}}}
+tie OUT_SHAPE {'{4, 4}} -with {COND_SHAPE {'{4, 4}} X_SHAPE {'{4, 4}} Y_SHAPE {'{4, 4}}}
+unstated element {OUT_SHAPE COND_SHAPE X_SHAPE Y_SHAPE} {where.sv:94} {every shape entry must be positive}
+unstated relation {PE NDIMS OUT_SHAPE COND_SHAPE X_SHAPE Y_SHAPE} {where.sv:88 where.sv:121 where.sv:125 where.sv:129} {PE must divide the output innermost dimension and every input innermost dimension that is not 1}
+unstated relation {NDIMS OUT_SHAPE COND_SHAPE X_SHAPE Y_SHAPE} {where.sv:98 where.sv:105 where.sv:112 where.sv:116} {at each dimension the input entries must be 1 or a common non-1 value and the output entry must be their maximum}
+
+# Shape arrays list the outermost dimension first. Lane 0 occupies the
+# least significant bits of each data word; lanes advance along the
+# innermost dimension. A broadcast input of innermost size 1 has one lane.
+
+clock	clk
+reset	rst	-clock clk	-active high
+stream	c	receiver	-pins {tdata cdat tvalid cvld tready crdy}	-clock clk
+stream	x	receiver	-pins {tdata xdat tvalid xvld tready xrdy}	-clock clk
+stream	y	receiver	-pins {tdata ydat tvalid yvld tready yrdy}	-clock clk
+stream	o	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
+
+# Unused inputs: cdat = 0, cvld = 0, xdat = 0, xvld = 0, ydat = 0,
+# yvld = 0, ordy = 1.
+
+case	base	{DATA_WIDTH {8} PE {2} NDIMS {2} OUT_SHAPE {'{2, 4}} COND_SHAPE {'{2, 4}} X_SHAPE {'{2, 4}} Y_SHAPE {'{2, 4}}}	-widths {cdat {2} xdat {16} ydat {16} odat {16}}
+case	width	{DATA_WIDTH {12}}	-from base	-widths {cdat {2} xdat {24} ydat {24} odat {24}}
+case	pe	{PE {4}}	-from base	-widths {cdat {4} xdat {32} ydat {32} odat {32}}
+case	ndims	{NDIMS {3} OUT_SHAPE {'{1, 2, 4}} COND_SHAPE {'{1, 2, 4}} X_SHAPE {'{1, 2, 4}} Y_SHAPE {'{1, 2, 4}}}	-from base	-widths {cdat {2} xdat {16} ydat {16} odat {16}}
+case	out	{OUT_SHAPE {'{4, 4}} COND_SHAPE {'{4, 4}} X_SHAPE {'{4, 4}} Y_SHAPE {'{4, 4}}}	-from base	-widths {cdat {2} xdat {16} ydat {16} odat {16}}
+case	out_only	{OUT_SHAPE {'{2, 4}} X_SHAPE {'{1, 4}}}	-from base	-widths {cdat {2} xdat {16} ydat {16} odat {16}}
+case	cond	{COND_SHAPE {'{2, 1}}}	-from base	-widths {cdat {1} xdat {16} ydat {16} odat {16}}
+case	x	{X_SHAPE {'{2, 1}}}	-from base	-widths {cdat {2} xdat {8} ydat {16} odat {16}}
+case	y	{Y_SHAPE {'{2, 1}}}	-from base	-widths {cdat {2} xdat {16} ydat {8} odat {16}}
+case	ram	{RAM_STYLE {"block"}}	-from base	-widths {cdat {2} xdat {16} ydat {16} odat {16}}
+case	defaults	{}	-from base	-omit {PE OUT_SHAPE COND_SHAPE X_SHAPE Y_SHAPE}	-widths {cdat {1} xdat {8} ydat {8} odat {8}}

@@ -1,0 +1,37 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	softmaxf: parameters, pins and elaboration cases, held to the tools
+#	by ./run_tests.sh facts nonlin/softmaxf.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	N	{int unsigned}	-min 1	-max 4294967294
+param	SIMD	{int unsigned}	-min 1
+param	NR_ITERS	{int unsigned}	-default	-min 1	-max 4
+param	TI_WIDTH	{int unsigned}	-default	-values {32}
+
+tie N {6} -with {SIMD {2}} -from base
+unstated relation {N SIMD} {softmaxf.sv:60} {SIMD must divide N}
+
+# Synthesis requires a device with DSPFP32, as in the Versal case parts.
+
+# Data lane 0 occupies the least significant bits of each stream word.
+
+clock	clk
+reset	rst	-clock clk	-active high
+stream	i	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock clk
+stream	o	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
+
+# Unused inputs: idat = 0, ivld = 0, ordy = 1.
+
+# The checker anchors automatic maximum probes on its first-case fallback
+# when the endpoint has no XSim inventory. One lane keeps them divisible
+# by SIMD; this ordering does not state a requirement of the module.
+case n_min {N {1} SIMD {1}} -part xcvc1902-vsva2197-2MP-e-S -widths {idat {32} odat {32}}
+
+case	base	{N {8} SIMD {4}}	-part xcvc1902-vsva2197-2MP-e-S	-widths {idat {128} odat {128}}
+case	n	{N {16}}	-from base	-widths {idat {128} odat {128}}
+case	simd	{SIMD {2}}	-from base	-widths {idat {64} odat {64}}
+case	iters	{NR_ITERS {1}}	-from base	-widths {idat {128} odat {128}}

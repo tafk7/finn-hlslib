@@ -1,0 +1,45 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	requant_axi: parameters, pins and elaboration cases, held to the tools
+#	by ./run_tests.sh facts nonlin/requant_axi.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+# requant derives multiplier widths only for these DSP versions.
+param	VERSION	{int unsigned}	-default	-values {1 2 3}
+param	K	{int unsigned}
+param	N	{int unsigned}	-min 1
+param	C	{int unsigned}
+param	PE	{int unsigned}	-default	-min 1
+param	SCALES	shortreal	-dims {PE C/PE}
+param	BIASES	shortreal	-dims {PE C/PE}
+param	SIGNED_OUT	bit	-default
+param	SIGNED_IN	bit	-default
+
+tie C {5} -with {PE {5}}
+tie PE {3} -with {C {6}}
+unstated relation {C PE} {requant_axi.sv:49 requant.sv:62} {CF = C/PE must satisfy CF*PE == C}
+unstated element {SCALES BIASES K N VERSION SIGNED_IN} {requant.sv:139 requant.sv:142 requant.sv:154 requant.sv:181 requant.sv:183 requant.sv:185} {for multiplier widths s and x derived from VERSION and KC = SIGNED_IN ? K : K+1, each scale exponent se requires shift = s-2-se >= 0 and shift+N <= s+x+1; each bias exponent be must be <= x-N}
+
+# Data lane 0 occupies the least significant bits of each stream word.
+# SCALES and BIASES are indexed by lane, then the channel fold C/PE.
+
+clock	ap_clk
+reset	ap_rst_n
+stream	s_axis	receiver
+stream	m_axis	transmitter
+
+case	base	{K {8} N {4} C {4} PE {2} SCALES {'{'{0.5, 0.375}, '{0.25, 1.0}}} BIASES {'{'{0.0, 0.5}, '{1.0, 2.0}}}}	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+case	pe1	{SCALES {'{'{0.5, 0.375, 0.25, 1.0}}} BIASES {'{'{0.0, 0.5, 1.0, 2.0}}}}	-from base	-omit {PE}	-widths {s_axis_tdata {8} m_axis_tdata {8}}
+case	k	{K {12}}	-from base	-widths {s_axis_tdata {24} m_axis_tdata {8}}
+case	n	{N {5}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {16}}
+case	c	{C {8} SCALES {'{'{0.5, 0.375, 0.25, 1.0}, '{0.5, 0.375, 0.25, 1.0}}} BIASES {'{'{0.0, 0.5, 1.0, 2.0}, '{0.0, 0.5, 1.0, 2.0}}}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+case	version	{VERSION {2}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+case	scales	{SCALES {'{'{1.5, 0.375}, '{0.25, 1.0}}}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+case	biases	{BIASES {'{'{0.0, 0.5}, '{1.0, 3.0}}}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+case	signed_out	{SIGNED_OUT {1}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+case	signed_in	{SIGNED_IN {0}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+
+case n_min {N {1}} -from base -widths {s_axis_tdata {16} m_axis_tdata {8}}

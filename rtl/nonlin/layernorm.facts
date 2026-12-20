@@ -7,23 +7,29 @@
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
-param	N	{int unsigned}
-param	SIMD	{int unsigned}
-param	NUM_RSQRT_REFINEMENTS	{int unsigned}	-default
+param	N	{int unsigned}	-min 1
+param	SIMD	{int unsigned}	-min 1
+param	NUM_RSQRT_REFINEMENTS	{int unsigned}	-default	-min 1	-max 2
 param	FORCE_BEHAVIORAL	bit	-default	-synthesis {0}
 
-clock	clk
-# rst is synchronous and active high.
-pin	rst	in	-clock clk
-pin	xdat	in	-clock clk
-pin	xvld	in	-clock clk
-pin	xrdy	out	-clock clk
-pin	ydat	out	-clock clk
-pin	yvld	out	-clock clk
-pin	yrdy	in	-clock clk
+tie N {6} -with {SIMD {2}}
+unstated relation {N SIMD} {layernorm.sv:55} {SIMD must divide N}
+unstated relation {N SIMD} {layernorm.sv:53 layernorm.sv:116 fifo.sv:71 rsqrtf.sv:333} {the statistics queue size divides by NN = N/SIMD, and rsqrtf requires this sustainable interval to be positive}
 
-case	base	{N {8} SIMD {4}}	-part xcvc1902-vsva2197-2MP-e-S	-widths {rst {1} xvld {1} xrdy {1} yvld {1} yrdy {1} xdat {128} ydat {128}}
-case	n	{N {16}}	-from base	-widths {rst {1} xvld {1} xrdy {1} yvld {1} yrdy {1}}
-case	simd	{SIMD {2}}	-from base	-widths {rst {1} xvld {1} xrdy {1} yvld {1} yrdy {1}}
-case	refine	{NUM_RSQRT_REFINEMENTS {2}}	-from base	-widths {rst {1} xvld {1} xrdy {1} yvld {1} yrdy {1}}
-case	behavioral	{FORCE_BEHAVIORAL {1}}	-from base	-views {simulation}	-widths {rst {1} xvld {1} xrdy {1} yvld {1} yrdy {1}}
+# Synthesis requires a device with DSPFP32, as in the Versal case parts.
+
+# Data lane 0 occupies the least significant bits of each stream word.
+
+clock	clk
+reset	rst	-clock clk	-active high
+stream	x	receiver	-pins {tdata xdat tvalid xvld tready xrdy}	-clock clk
+stream	y	transmitter	-pins {tdata ydat tvalid yvld tready yrdy}	-clock clk
+
+case	base	{N {8} SIMD {4}}	-part xcvc1902-vsva2197-2MP-e-S	-widths {xdat {128} ydat {128}}
+case	n	{N {16}}	-from base	-widths {xdat {128} ydat {128}}
+case	simd	{SIMD {2}}	-from base	-widths {xdat {64} ydat {64}}
+case	refine	{NUM_RSQRT_REFINEMENTS {2}}	-from base	-widths {xdat {128} ydat {128}}
+case	behavioral	{FORCE_BEHAVIORAL {1}}	-from base	-views {simulation}	-widths {xdat {128} ydat {128}}
+
+case one_beat {N {4}} -from base -widths {xdat {128} ydat {128}}
+case n_min {N {1} SIMD {1}} -from base -widths {xdat {32} ydat {32}}
