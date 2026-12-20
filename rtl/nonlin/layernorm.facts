@@ -32,3 +32,4 @@ case	refine	{NUM_RSQRT_REFINEMENTS {2}}	-from base	-widths {xdat {128} ydat {128
 case	behavioral	{FORCE_BEHAVIORAL {1}}	-from base	-views {simulation}	-widths {xdat {128} ydat {128}}
 
 case one_beat {N {4}} -from base -widths {xdat {128} ydat {128}}
+case n_min {N {1} SIMD {1}} -from base -widths {xdat {32} ydat {32}}
