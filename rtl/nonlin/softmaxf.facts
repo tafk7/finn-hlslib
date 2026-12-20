@@ -26,8 +26,9 @@ stream	o	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
 
 # Unused inputs: idat = 0, ivld = 0, ordy = 1.
 
-# The first binding uses one lane so every N domain endpoint is divisible
-# by SIMD, including endpoints whose unsigned value a tool cannot read.
+# The checker anchors automatic maximum probes on its first-case fallback
+# when the endpoint has no XSim inventory. One lane keeps them divisible
+# by SIMD; this ordering does not state a requirement of the module.
 case n_min {N {1} SIMD {1}} -part xcvc1902-vsva2197-2MP-e-S -widths {idat {32} odat {32}}
 
 case	base	{N {8} SIMD {4}}	-part xcvc1902-vsva2197-2MP-e-S	-widths {idat {128} odat {128}}
