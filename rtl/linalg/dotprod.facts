@@ -11,17 +11,17 @@
 # fabric cases take theirs and stage the schedule cache they name
 # (dotprod_cache.py), and each withheld case is the same binding without its
 # option, refused for want of the option's unit beside its accepted parent.
-# Each probe uses an anchor in the mode its statement needs and generates the
-# cache for its exact binding; the options supply units and the caches are data.
 #############################################################################
 
 # dot products
+# VERSION: 1 DSP48E1 (7-series), 2 DSP48E2 (UltraScale), 3 DSP58 (Versal).
+# Select the corresponding device part; the format cannot scope a part.
 param	VERSION	{int unsigned}	-default	-values {1 2 3}
 param	DEPTHWISE	bit	-default
 param	PE	{int unsigned}
 param	SIMD	{int unsigned}
-# pixel lanes serve the per-channel dot products: the input generator's taps
-# (NB) and the output reorder's results per beat (R_I) follow them
+# Pixel lanes serve the per-channel dot products: the input generator takes
+# LANES taps, NB counts their banks, and R_I counts the results per reorder beat.
 param	LANES	{int unsigned}	-default	-min 1
 param	TH	{int unsigned}	-default	-min 1
 param	WSIMD	{int unsigned}	-default
@@ -33,10 +33,15 @@ param	NARROW_WEIGHTS	bit	-default
 param	SIGNED_ACTIVATIONS	bit	-default
 param	PUMPED_COMPUTE	bit	-default
 param	COMPRESSOR	bit	-default
+# CACHE is opened only with COMPRESSOR on the lane-sliced core. Stage the index
+# and every schedule file it names in the same directory. An empty CACHE lets
+# that core compute schedules; a binding-recorded index requires every key.
 param	CACHE	string	-default	-opens file	-missing refused
-# a plain sum in place of the compressor trees, for simulation
+# A synthesizable plain sum in place of the compressor trees.
 param	COMPRESSOR_BEHAVIORAL	bit	-default
 param	FABRIC	bit	-default
+# FABRIC_FAMILY: 0 7-series, 1 Versal, 2 UltraScale; match the device part.
+# RTL maps codes above 2 to UltraScale; the cache generator accepts only 0..2.
 param	FABRIC_FAMILY	{int unsigned}	-default
 param	FABRIC_DEPTH	{int unsigned}	-default
 param	FABRIC_COMB_DEPTH	{int unsigned}	-default
@@ -45,12 +50,19 @@ param	FABRIC_BOOTH	bit	-default
 # an XNOR popcount takes 1-bit bipolar operands on the fabric
 param	FABRIC_BIPOLAR	bit	-default
 param	FABRIC_PRELOAD	{int unsigned}	-default
+# FABRIC_CACHE is opened only with FABRIC. Stage the index and the schedule
+# files it names beside it. Unlike CACHE, an empty index name is not usable.
 param	FABRIC_CACHE	string	-default	-opens file	-missing refused
-# behavioural models in place of the DSP slices and the trees, for simulation
+# Behavioral models in place of the DSP slices and the trees; the cases below
+# state their acceptance in each view rather than a global synthesis domain.
 param	FORCE_BEHAVIORAL	bit	-default
 
 # input frame, crop and pad
 param	C	{int unsigned}
+# E channels per input element. The dot-product beat must contain SIMD
+# elements when dense, PE*SIMD when per-channel: E without WINDOW, or
+# WIN_G*KH*E/WIN_R with WINDOW. The RTL has no guard for this relation;
+# both tools accept a mismatch and drop or zero-fill activation elements.
 param	E	{int unsigned}
 param	IH	{int unsigned}
 param	IW	{int unsigned}
@@ -65,6 +77,11 @@ param	PAD_S	{int unsigned}	-default
 param	PAD_W	{int unsigned}	-default
 
 # read nest; its tlast selects levels of the D the nest has
+# FM_SIZE counts input elements in the padded frame: the cropped and padded
+# height times width times C/E. DIMS/COEFS list nest levels innermost first.
+# NB, K, SKEW, Q, G, PHASE, ROW_OR, CAP and LANE_COEF must give a conflict-free
+# bank mapping with sufficient capacity for that nest and its LANES taps.
+# Runtime simulation assertions check the mapping, not elaboration guards.
 param	FM_SIZE	{int unsigned}	-default
 param	D	{int unsigned}	-default
 param	DIMS	{int unsigned}	-dims {D}	-default
@@ -97,6 +114,8 @@ param	WIN_COLBUF	bit	-default
 param	WIN_D	{int unsigned}	-default
 
 # output reorder
+# R_DIMS/R_COEFS list levels innermost first. The R_* bank mapping must likewise
+# be conflict-free with enough capacity; it is checked only in simulation.
 param	REORDER	bit	-default
 param	R_FM_SIZE	{int unsigned}	-default
 param	R_D	{int unsigned}	-default
@@ -124,8 +143,20 @@ param	OCROP_W	{int unsigned}	-default
 
 clock	ap_clk
 # the pumped dot products' clock (PUMPED_COMPUTE): twice ap_clk's rate, in phase
+# With PUMPED_COMPUTE 0, ap_clk2x drives nothing and may be tied to 0.
 clock	ap_clk2x
+# Hold reset for at least dotp_depth(SIMD) = 5 + clog2(SIMD) + (SIMD == 1)
+# core-clock cycles with the core's en high (7 for fc). When pumped, count
+# ap_clk2x cycles and use its effective SIMD, ceil(SIMD/2), for dotp_depth.
+# Compressor registers have no reset; enabled cycles under reset flush them.
 reset	ap_rst_n
+# All tdata widths round up to a byte: weights use
+# (TH > 1 ? WSIMD : PE*SIMD)*WEIGHT_WIDTH, input E*ACTIVATION_WIDTH, output
+# PE*ACCU_WIDTH. Input padding is ignored; output padding is zero even for
+# negative results (the internal dotp_axi output instead sign-extends).
+# Elements occupy increasing bit positions, lowest index first: weights are
+# PE-major with SIMD within each channel, input has E channel elements, and
+# output has PE results. A per-channel core uses the same weight order.
 stream	s_axis_weights	receiver
 stream	s_axis_input	receiver
 stream	m_axis_output	transmitter
@@ -243,7 +274,9 @@ case	accu_zero_int8	{ACCU_WIDTH {0}}	-from segment_simd18	-refused	-mentions ACC
 tie	FABRIC_BIPOLAR	{1 generator}	-with {WEIGHT_WIDTH {1} ACTIVATION_WIDTH {1}}	-from fabric
 # the fabric schedule fits FABRIC_DEPTH, which sizes dotp_axi's output queue: the
 # cache's generator refuses a deeper schedule before any tool runs (the fabric
-# case's schedule has 4 pipeline stages)
+# case's schedule has 4 pipeline stages). RTL accepts a shallower depth and
+# sizes its output queue from it; backpressure can overflow that queue, caught
+# only by a run-time simulation assertion (dotp_axi.sv:557-559).
 case	fabric_shallow	{FABRIC_DEPTH {3 generator}}	-from fabric	-refused
 # the fabric dot product neither tiles nor pumps (dotp_axi.sv:168)
 tie	TH	{2}	-with {FABRIC {0}}	-from fabric
@@ -264,15 +297,16 @@ case	dw_lanes_unordered	{REORDER {0}}	-from dw_lanes	-refused	-mentions LANES
 case	dw_lanes_r_i	{R_I {1}}	-from dw_lanes	-refused	-mentions R_I
 # the window: WIN_G divides KW; folding and the column buffer serve dense windows
 # without dilation; the column buffer needs DH 1; WIN_R splits the window's beat
-# (dotprod.sv:179, :183, :187, :191). WIN_G's refusal names the window's own G, so
-# it claims no mention.
+# (dotprod.sv:179, :183, :187, :191).
+# XSim reports window.sv:113's message naming G; Vivado reports the top's
+# dotprod.sv:180 message naming WIN_G. A mention must hold in both tools.
 case	conv_win_g	{WIN_G {2}}	-from conv_dil21	-refused
 tie	DW	{2}	-with {WIN_FOLD {0}}	-from conv_dil21
 tie	DH	{2}	-with {WIN_COLBUF {0}}	-from conv_colbuf
 case	conv_win_r	{WIN_R {5}}	-from conv_dil21	-refused	-mentions WIN_R
 
 # Guards the format cannot state, each with the lines that enforce it
-unstated	relation	{SEGMENTLEN SIMD VERSION WEIGHT_WIDTH ACTIVATION_WIDTH}	{dotp_axi.sv:143}	{on the INT8 core, SEGMENTLEN is at most its chain length}
+unstated	relation	{SEGMENTLEN SIMD VERSION WEIGHT_WIDTH ACTIVATION_WIDTH PUMPED_COMPUTE SIGNED_ACTIVATIONS NARROW_WEIGHTS DEPTHWISE LANES FABRIC}	{dotp_axi.sv:143}	{on the INT8 core, SEGMENTLEN is at most its chain length}
 unstated	relation	{DEPTHWISE LANES}	{dotp_axi.sv:148}	{dense dot products take one pixel lane}
 unstated	relation	{PUMPED_COMPUTE SIMD}	{dotp_axi.sv:156}	{pumping needs SIMD above 1}
 unstated	relation	{FABRIC_BIPOLAR FABRIC WEIGHT_WIDTH ACTIVATION_WIDTH SIGNED_ACTIVATIONS}	{dotp_axi.sv:164}	{an XNOR popcount takes unsigned 1-bit operands on the fabric}
@@ -280,9 +314,9 @@ unstated	relation	{FABRIC TH PUMPED_COMPUTE}	{dotp_axi.sv:168}	{the fabric dot p
 unstated	relation	{TH DEPTHWISE PUMPED_COMPUTE}	{dotp_axi.sv:173 dotp_axi.sv:177}	{tiling needs dense dot products and no pumping}
 unstated	relation	{WSIMD PE SIMD TH}	{dotp_axi.sv:181 dotp_axi.sv:185 dotp_weights_tile.sv:39}	{at TH above 1, WSIMD divides PE*SIMD and PE*SIMD/WSIMD is at most TH}
 unstated	relation	{ACTIVATION_WIDTH WEIGHT_WIDTH SIGNED_ACTIVATIONS NARROW_WEIGHTS VERSION SIMD DEPTHWISE LANES PE PUMPED_COMPUTE FABRIC}	{dotp.sv:128 dotp.sv:132 dotp.sv:136 dotp.sv:140 dotp.sv:144 dotp.sv:148 dotp.sv:188}	{when the lane-sliced core is selected, its lanes and effective SIMD are positive, both operands have at least two bits and fit the DSP datapaths, with nonnegative slack for the packed lanes}
-unstated	relation	{FABRIC WEIGHT_WIDTH ACTIVATION_WIDTH SIMD PUMPED_COMPUTE DEPTHWISE FABRIC_FAMILY FABRIC_COMB_DEPTH FABRIC_ACC_KIND FABRIC_BOOTH}	{compress_dotp_core.sv:100 mul_comp_map.sv:126}	{when the fabric core is selected, the schedule input width equals effective SIMD times the heap bits per product, and the multiplier takes its wider operand first}
+unstated	relation	{FABRIC WEIGHT_WIDTH ACTIVATION_WIDTH SIMD PUMPED_COMPUTE DEPTHWISE FABRIC_FAMILY FABRIC_COMB_DEPTH FABRIC_ACC_KIND FABRIC_BOOTH}	{compress_dotp_core.sv:100}	{when the fabric core is selected, the schedule input width equals effective SIMD times the heap bits per product}
 unstated	relation	{FABRIC_DEPTH FABRIC_FAMILY SIMD PUMPED_COMPUTE WEIGHT_WIDTH ACTIVATION_WIDTH SIGNED_ACTIVATIONS DEPTHWISE ACCU_WIDTH FABRIC_COMB_DEPTH FABRIC_ACC_KIND FABRIC_BOOTH FABRIC_PRELOAD FABRIC_BIPOLAR}	{dotprod_cache.py:140}	{the fabric schedule the binding gives has at most FABRIC_DEPTH pipeline stages}
-unstated	relation	{FABRIC FABRIC_BIPOLAR FABRIC_BOOTH}	{dotprod_cache.py:123}	{the fabric cache generator refuses an XNOR schedule with Booth enabled}
+unstated	relation	{FABRIC FABRIC_BIPOLAR FABRIC_BOOTH}	{compressor_dotp.py:206 dotprod_cache.py:135}	{the fabric cache generator refuses an XNOR schedule with Booth enabled}
 unstated	relation	{LAST_MASK D}	{dotprod.sv:195}	{LAST_MASK selects levels below D}
 unstated	relation	{LANES REORDER R_I DEPTHWISE}	{dotprod.sv:199 dotprod.sv:203}	{pixel lanes need the output reorder, which takes LANES results per beat per channel}
 unstated	relation	{WINDOW KW WIN_G}	{dotprod.sv:179 window.sv:113 colbuf_window.sv:91}	{when WINDOW is enabled, WIN_G is positive and divides KW}
@@ -293,6 +327,14 @@ unstated	relation	{WINDOW WIN_COLBUF WIN_FOLD WIN_G KH KW SH SW DH DW WIN_NF IH 
 unstated	relation	{WINDOW D LANES NB CAP}	{input_gen.sv:104 input_gen.sv:119 input_gen.sv:127}	{when WINDOW is disabled, D is positive; if LANES or NB exceeds 1, NB covers LANES taps and CAP is positive}
 unstated	relation	{REORDER R_D R_FM_SIZE R_I R_NB R_K R_CAP}	{input_gen.sv:104 input_gen.sv:119 input_gen.sv:123 input_gen.sv:127}	{when REORDER is enabled, R_D is positive; if R_I or R_NB exceeds 1, R_NB covers R_I input atoms and R_CAP is positive; R_I above 1 additionally requires R_K 1 and R_I dividing R_NB and R_FM_SIZE}
 unstated	element	{DIMS R_DIMS WINDOW REORDER}	{input_gen.sv:109}	{every DIMS element is positive when WINDOW is disabled; every R_DIMS element is positive when REORDER is enabled}
-unstated	relation	{IH IW CROP_N CROP_S CROP_W CROP_E C E ACTIVATION_WIDTH}	{crop.sv:45 crop.sv:49 crop.sv:53 crop.sv:57 crop.sv:61 crop.sv:65}	{when any input crop is nonzero, IH, IW, C/E and E*ACTIVATION_WIDTH are positive, CROP_N+CROP_S is less than IH and CROP_W+CROP_E is less than IW}
-unstated	relation	{OH OW OCF OCROP_N OCROP_S OCROP_W OCROP_E PE ACCU_WIDTH}	{crop.sv:45 crop.sv:49 crop.sv:53 crop.sv:57 crop.sv:61 crop.sv:65}	{when any output crop is nonzero, OH, OW, OCF and PE*ACCU_WIDTH are positive, OCROP_N+OCROP_S is less than OH and OCROP_W+OCROP_E is less than OW}
+unstated	relation	{IH IW CROP_N CROP_S CROP_W CROP_E C E ACTIVATION_WIDTH}	{crop.sv:45 crop.sv:49 crop.sv:53 crop.sv:57 crop.sv:61 crop.sv:65}	{when any input crop is nonzero, IH, IW, C/E and E*ACTIVATION_WIDTH are positive, the 32-bit unsigned sums CROP_N+CROP_S and CROP_W+CROP_E are less than IH and IW respectively}
+unstated	relation	{OH OW OCF OCROP_N OCROP_S OCROP_W OCROP_E PE ACCU_WIDTH}	{crop.sv:45 crop.sv:49 crop.sv:53 crop.sv:57 crop.sv:61 crop.sv:65}	{when any output crop is nonzero, OH, OW, OCF and PE*ACCU_WIDTH are positive, the 32-bit unsigned sums OCROP_N+OCROP_S and OCROP_W+OCROP_E are less than OH and OW respectively}
 unstated	relation	{C E IH IW ACTIVATION_WIDTH CROP_N CROP_S CROP_W CROP_E PAD_N PAD_S PAD_W PAD_E}	{pad.sv:59 pad.sv:63 pad.sv:67}	{when any padding is nonzero, ACTIVATION_WIDTH, C and E are positive, E divides C, IH-CROP_N-CROP_S and IW-CROP_W-CROP_E are positive}
+
+# Requirements with no elaboration guard, or only a simulation/tool check
+unstated	relation	{FABRIC FABRIC_CACHE}	{schedule_core.vhdl:1566 schedule_core.vhdl:1647}	{with FABRIC, FABRIC_CACHE names an index holding the binding's key; both tools fail on a missing or empty file rather than refuse the binding, and a missing key is a function assertion they may not report}
+unstated	relation	{WINDOW D FM_SIZE DIMS COEFS LANES LANE_COEF NB K SKEW Q G PHASE ROW_OR CAP}	{input_gen.sv:705 input_gen.sv:908 input_gen.sv:916}	{when WINDOW is disabled, the read nest and its taps require a conflict-free bank mapping and sufficient capacity; checked only in simulation, at run time}
+unstated	relation	{REORDER R_D R_FM_SIZE R_DIMS R_COEFS R_I R_NB R_K R_SKEW R_Q R_G R_PHASE R_ROW_OR R_CAP}	{input_gen.sv:705 input_gen.sv:908 input_gen.sv:916}	{when REORDER is enabled, its nest requires a conflict-free bank mapping and sufficient capacity; checked only in simulation, at run time}
+unstated	relation	{FABRIC FABRIC_CACHE FABRIC_FAMILY SIMD PUMPED_COMPUTE WEIGHT_WIDTH ACTIVATION_WIDTH SIGNED_ACTIVATIONS DEPTHWISE ACCU_WIDTH FABRIC_COMB_DEPTH FABRIC_ACC_KIND FABRIC_BOOTH FABRIC_PRELOAD FABRIC_BIPOLAR}	{compress_dotp.vhdl:150}	{the fabric schedule has at most 6 chunks of 31250 words; checked only in simulation by a concurrent assertion, not reported by Vivado}
+unstated	relation	{COMPRESSOR CACHE VERSION SIMD PUMPED_COMPUTE WEIGHT_WIDTH ACTIVATION_WIDTH SIGNED_ACTIVATIONS NARROW_WEIGHTS DEPTHWISE LANES FABRIC}	{add_multi_comp.vhdl:137 add_multi_comp.vhdl:146}	{on the lane-sliced core with COMPRESSOR, every key used is present in a strict index and every schedule has at most 6 chunks of 31250 words; checked only in simulation by concurrent assertions, not reported by Vivado}
+unstated	relation	{ACCU_WIDTH VERSION SIMD PUMPED_COMPUTE WEIGHT_WIDTH ACTIVATION_WIDTH SIGNED_ACTIVATIONS NARROW_WEIGHTS DEPTHWISE LANES FABRIC}	{dotp_8sx9_dsp58.sv:202}	{on the INT8 core, ACCU_WIDTH is at most 58; Vivado alone refuses the out-of-range part-select, with no RTL guard and no simulation refusal}
