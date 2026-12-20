@@ -10,7 +10,7 @@
 # requant derives multiplier widths only for these DSP versions.
 param	VERSION	{int unsigned}	-default	-values {1 2 3}
 param	K	{int unsigned}
-param	N	{int unsigned}
+param	N	{int unsigned}	-min 1
 param	C	{int unsigned}
 param	PE	{int unsigned}	-default	-min 1
 param	SCALES	shortreal	-dims {PE C/PE}
@@ -41,3 +41,5 @@ case	scales	{SCALES {'{'{1.5, 0.375}, '{0.25, 1.0}}}}	-from base	-widths {s_axis
 case	biases	{BIASES {'{'{0.0, 0.5}, '{1.0, 3.0}}}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8}}
 case	signed_out	{SIGNED_OUT {1}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8}}
 case	signed_in	{SIGNED_IN {0}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+
+case n_min {N {1}} -from base -widths {s_axis_tdata {16} m_axis_tdata {8}}

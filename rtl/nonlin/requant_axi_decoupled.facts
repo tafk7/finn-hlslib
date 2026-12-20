@@ -10,7 +10,7 @@
 # requant_decoupled has no VERSION domain check.
 param	VERSION	{int unsigned}	-default
 param	K	{int unsigned}
-param	N	{int unsigned}
+param	N	{int unsigned}	-min 1
 param	C	{int unsigned}
 # PE must divide C.
 param	PE	{int unsigned}	-default	-min 1
@@ -58,3 +58,5 @@ case	k10_min_max	{K {10} SHIFT_MIN {10} SHIFT_MAX {20}}	-from base	-widths {s_ax
 
 case equal_shift {SHIFT_MIN {20} SHIFT_MAX {20}} -from base -widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {120}}
 case equal_shift_signed {SIGNED_OUT {1}} -from equal_shift -widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {120}}
+
+case n_min {N {1}} -from base -widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {128}}

@@ -32,3 +32,7 @@ case	simd	{SIMD {2}}	-from base	-widths {idat {64} odat {64}}
 case	iters	{NR_ITERS {1}}	-from base	-widths {idat {128} odat {128}}
 
 case n_min {N {1} SIMD {1}} -from base	-widths {idat {32} odat {32}}
+
+# Pair the upper endpoint with a SIMD that divides it; a tool may be unable
+# to elaborate the resulting very large queues.
+case n_max {N {4294967294} SIMD {2}} -from base -widths {idat {64} odat {64}}
