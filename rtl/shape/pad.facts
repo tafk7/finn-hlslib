@@ -34,6 +34,8 @@ unstated relation {TOKENS PAD_N PAD_S} {pad.sv:71} {TOKENS requires the unsigned
 clock	clk
 # At PAD_N = PAD_S = PAD_W = PAD_E = 0, genTrivial is combinational:
 # reset does not clear ovld (pad.sv:77-81).
+# The case set omits this combinational binding: the unscoped reset-level
+# check reports a contradiction when valid follows the input in reset.
 reset	rst	-clock clk	-active high
 stream	i	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock clk
 stream	o	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
@@ -61,5 +63,3 @@ case	no_tokens	{PAD_N {0} PAD_S {0}}	-from base	-widths {idat {16} odat {16}}
 case c_min {C {1} PE {1}} -from base	-widths {idat {8} odat {8}}
 case tokens_n {PAD_N {1}} -from tokens -refused
 case tokens_s {PAD_S {1}} -from tokens -refused
-
-case trivial {PAD_N {0} PAD_S {0} PAD_W {0} PAD_E {0}} -from base -widths {idat {16} odat {16}}

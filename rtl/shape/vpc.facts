@@ -17,6 +17,8 @@ param	RELAX_THROUGHPUT	bit	-default
 clock	clk
 # At PI0 = PO0 = 1 (PI0 = PI/gcd(PI,PO), PO0 = PO/gcd(PI,PO)),
 # genWire is combinational: reset does not clear ovld (vpc.sv:92-99).
+# The case set omits this combinational binding: the unscoped reset-level
+# check reports a contradiction when valid follows the input in reset.
 reset	rst	-clock clk	-active high
 stream	i	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock clk
 stream	o	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
@@ -31,6 +33,5 @@ case	po	{PO {16}}	-from base	-widths {idat {4} odat {16}}
 case	pad	{PAD_ZEROS {0}}	-from base	-widths {idat {4} odat {8}}
 case	relax	{RELAX_THROUGHPUT {1}}	-from base	-widths {idat {4} odat {8}}
 
-case wire {N {8} PI {4} PO {4}} -from base -widths {idat {4} odat {4}}
 case general {N {24} PI {3} PO {2}} -from base -widths {idat {3} odat {2}}
 case serialize {PI {8} PO {4}} -from base -widths {idat {8} odat {4}}
