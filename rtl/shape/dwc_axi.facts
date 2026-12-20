@@ -19,5 +19,5 @@ stream	s_axis	receiver
 stream	m_axis	transmitter
 
 case	base	{IBITS {8} OBITS {16}}	-widths {s_axis_tdata {8} m_axis_tdata {16}}
-case	ibits	{IBITS {16}}	-from base
-case	obits	{OBITS {32}}	-from base
+case	ibits	{IBITS {16}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {16}}
+case	obits	{OBITS {32}}	-from base	-widths {s_axis_tdata {8} m_axis_tdata {32}}

@@ -25,25 +25,33 @@ tie SHIFT_MAX {19} -with {SHIFT_MIN {18}}
 unstated relation {C PE} {requant_axi_decoupled.sv:74 requant_decoupled.sv:69} {CF = C/PE must satisfy CF*PE == C}
 unstated relation {SHIFT_MAX SHIFT_MIN} {requant_decoupled.sv:73} {SHIFT_MAX must be at least SHIFT_MIN}
 
+# s_params packs PE lanes from least to most significant bits. Each lane
+# contains signed SCALE[S_WIDTH], unsigned T[SHIFT_WIDTH] = shift-SHIFT_MIN,
+# then signed BIAS[BIAS_WIDTH], with the rounding constant folded in.
+# S_WIDTH and X_WIDTH follow VERSION and K (or K+1 for unsigned inputs);
+# BIAS_WIDTH = S_WIDTH+X_WIDTH and SHIFT_WIDTH = max(1, clog2(SHIFT_RANGE)).
+# The word is zero-padded to a byte boundary.
+unstated relation {SHIFT_MIN SHIFT_MAX N K VERSION SIGNED_IN} {requant_decoupled.sv:147 requant_decoupled.sv:163} {SHIFT_MAX+N-1 must be at most S_WIDTH+X_WIDTH for the product window; only Vivado refuses a window beyond the product, while XSim elaborates it with an out-of-bounds warning}
+
 clock	ap_clk
 reset	ap_rst_n
 stream	s_axis	receiver
 stream	m_axis	transmitter
 stream	s_params	receiver
 
-case	base	{K {8} N {4} C {4} PE {2} SHIFT_MIN {20} SHIFT_MAX {26}}	-widths {s_axis_tdata {16} m_axis_tdata {8}}
-case	pe	{PE {4}}	-from base
-case	k	{K {24}}	-from base
-case	n	{N {6}}	-from base
-case	c	{C {8}}	-from base
-case	version	{VERSION {3} K {20}}	-from base
-case	version_k	{K {20}}	-from base
-case	shift_min	{SHIFT_MIN {10}}	-from base
-case	shift_max	{SHIFT_MAX {28}}	-from base
-case	signed_out	{SIGNED_OUT {1}}	-from base
-case	signed_in	{SIGNED_IN {0} K {18}}	-from base
-case	signed_in_k	{K {18}}	-from base
-case	defaults	{}	-from base	-omit {PE}
-case	k10	{K {10}}	-from base
-case	k10_min	{K {10} SHIFT_MIN {10}}	-from base
-case	k10_min_max	{K {10} SHIFT_MIN {10} SHIFT_MAX {20}}	-from base
+case	base	{K {8} N {4} C {4} PE {2} SHIFT_MIN {20} SHIFT_MAX {26}}	-widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {128}}
+case	pe	{PE {4}}	-from base	-widths {s_axis_tdata {32} m_axis_tdata {16} s_params_tdata {248}}
+case	k	{K {24}}	-from base	-widths {s_axis_tdata {48} m_axis_tdata {8} s_params_tdata {128}}
+case	n	{N {6}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {16} s_params_tdata {128}}
+case	c	{C {8}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {128}}
+case	version	{VERSION {3} K {20}}	-from base	-widths {s_axis_tdata {40} m_axis_tdata {8} s_params_tdata {152}}
+case	version_k	{K {20}}	-from base	-widths {s_axis_tdata {40} m_axis_tdata {8} s_params_tdata {120}}
+case	shift_min	{SHIFT_MIN {10}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {128}}
+case	shift_max	{SHIFT_MAX {28}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {128}}
+case	signed_out	{SIGNED_OUT {1}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {128}}
+case	signed_in	{SIGNED_IN {0} K {18}}	-from base	-widths {s_axis_tdata {40} m_axis_tdata {8} s_params_tdata {120}}
+case	signed_in_k	{K {18}}	-from base	-widths {s_axis_tdata {40} m_axis_tdata {8} s_params_tdata {144}}
+case	defaults	{}	-from base	-omit {PE}	-widths {s_axis_tdata {8} m_axis_tdata {8} s_params_tdata {64}}
+case	k10	{K {10}}	-from base	-widths {s_axis_tdata {24} m_axis_tdata {8} s_params_tdata {128}}
+case	k10_min	{K {10} SHIFT_MIN {10}}	-from base	-widths {s_axis_tdata {24} m_axis_tdata {8} s_params_tdata {136}}
+case	k10_min_max	{K {10} SHIFT_MIN {10} SHIFT_MAX {20}}	-from base	-widths {s_axis_tdata {24} m_axis_tdata {8} s_params_tdata {128}}

@@ -19,10 +19,12 @@ reset	rst	-clock clk	-active high
 stream	i	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock clk
 stream	o	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
 
-case	base	{W {1} N {32} PI {4} PO {8}}	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1} idat {4} odat {8}}
-case	w	{W {2}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
-case	n	{N {64}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
-case	pi	{PI {2}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
-case	po	{PO {16}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
-case	pad	{PAD_ZEROS {0}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
-case	relax	{RELAX_THROUGHPUT {1}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
+# Unused inputs: idat = 0, ivld = 0, ordy = 1.
+
+case	base	{W {1} N {32} PI {4} PO {8}}	-widths {idat {4} odat {8}}
+case	w	{W {2}}	-from base	-widths {idat {8} odat {16}}
+case	n	{N {64}}	-from base	-widths {idat {4} odat {8}}
+case	pi	{PI {2}}	-from base	-widths {idat {2} odat {8}}
+case	po	{PO {16}}	-from base	-widths {idat {4} odat {16}}
+case	pad	{PAD_ZEROS {0}}	-from base	-widths {idat {4} odat {8}}
+case	relax	{RELAX_THROUGHPUT {1}}	-from base	-widths {idat {4} odat {8}}

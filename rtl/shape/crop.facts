@@ -11,7 +11,9 @@ param	H	{int unsigned}	-min 1
 param	W	{int unsigned}	-min 1
 param	CF	{int unsigned}	-min 1
 param	DATA_WIDTH	{int unsigned}	-min 1
-# CROP_N + CROP_S < H and CROP_W + CROP_E < W leave a nonempty image.
+# The 32-bit unsigned sums CROP_N + CROP_S and CROP_W + CROP_E
+# must be less than H and W, respectively.
+# CROP_E and CROP_S default to CROP_N; CROP_W defaults to CROP_E.
 param	CROP_N	{int unsigned}
 param	CROP_E	{int unsigned}	-default
 param	CROP_S	{int unsigned}	-default
@@ -19,23 +21,25 @@ param	CROP_W	{int unsigned}	-default
 
 tie CROP_N {3} -with {H {5}}
 tie CROP_W {3} -with {W {5}}
-unstated relation {CROP_N CROP_S H} {crop.sv:61} {the unsigned sum CROP_N + CROP_S must be less than H}
-unstated relation {CROP_W CROP_E W} {crop.sv:65} {the unsigned sum CROP_W + CROP_E must be less than W}
+unstated relation {CROP_N CROP_S H} {crop.sv:61} {the 32-bit unsigned sum CROP_N + CROP_S must be less than H}
+unstated relation {CROP_W CROP_E W} {crop.sv:65} {the 32-bit unsigned sum CROP_W + CROP_E must be less than W}
 
 clock	clk
 reset	rst	-clock clk	-active high
 stream	i	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock clk
 stream	o	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
 
-case	base	{H {4} W {4} CF {1} DATA_WIDTH {8} CROP_N {1}}	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1} idat {8} odat {8}}
-case	h	{H {6}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
-case	w	{W {6}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
-case	cf	{CF {2}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
-case	width	{DATA_WIDTH {12}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
-case	n	{CROP_N {0} CROP_E {1} CROP_S {1} CROP_W {1}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
-case	e	{CROP_E {0}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
-case	s	{CROP_S {0}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
-case	w_crop	{CROP_W {0}}	-from base	-widths {rst {1} ivld {1} irdy {1} ovld {1} ordy {1}}
+# Unused inputs: idat = 0, ivld = 0, ordy = 1.
 
-case h_min {H {1} CROP_N {0} CROP_S {0} CROP_E {0} CROP_W {0}} -from base
-case w_min {W {1} CROP_N {0} CROP_S {0} CROP_E {0} CROP_W {0}} -from base
+case	base	{H {4} W {4} CF {1} DATA_WIDTH {8} CROP_N {1}}	-widths {idat {8} odat {8}}
+case	h	{H {6}}	-from base	-widths {idat {8} odat {8}}
+case	w	{W {6}}	-from base	-widths {idat {8} odat {8}}
+case	cf	{CF {2}}	-from base	-widths {idat {8} odat {8}}
+case	width	{DATA_WIDTH {12}}	-from base	-widths {idat {12} odat {12}}
+case	n	{CROP_N {0} CROP_E {1} CROP_S {1} CROP_W {1}}	-from base	-widths {idat {8} odat {8}}
+case	e	{CROP_E {0}}	-from base	-widths {idat {8} odat {8}}
+case	s	{CROP_S {0}}	-from base	-widths {idat {8} odat {8}}
+case	w_crop	{CROP_W {0}}	-from base	-widths {idat {8} odat {8}}
+
+case h_min {H {1} CROP_N {0} CROP_S {0} CROP_E {0} CROP_W {0}} -from base	-widths {idat {8} odat {8}}
+case w_min {W {1} CROP_N {0} CROP_S {0} CROP_E {0} CROP_W {0}} -from base	-widths {idat {8} odat {8}}

@@ -16,6 +16,16 @@ param	FORCE_BEHAVIORAL	bit	-default	-synthesis {0}
 tie PE {3} -with {C {6}}
 unstated relation {C PE} {requantf_axi_decoupled.sv:55 requantf_decoupled.sv:53} {CF = C/PE must satisfy CF*PE == C}
 
+# Synthesis requires a device with DSPFP32, as in the Versal case parts.
+
+# The floating-point clip is exact only for N <= 24; larger widths have
+# no guard and exceed the single-precision significand.
+
+# s_params packs PE lanes from least to most significant bits. Each lane
+# contains FP32 scale in its low 32 bits and FP32 bias in its high 32 bits.
+# The feeder pre-adjusts bias by +0.5 when unsigned, or +2^(N-1)+0.5
+# when SIGNED_OUT is 1, matching requantf_decoupled.sv:14-21.
+
 clock	ap_clk
 reset	ap_rst_n
 stream	s_axis	receiver
@@ -23,9 +33,9 @@ stream	m_axis	transmitter
 stream	s_params	receiver
 
 case	base	{N {8} C {4} PE {2}}	-part xcvc1902-vsva2197-2MP-e-S	-widths {s_axis_tdata {64} s_params_tdata {128} m_axis_tdata {16}}
-case	pe	{PE {4}}	-from base
-case	n	{N {12}}	-from base
-case	c	{C {8}}	-from base
-case	signed_out	{SIGNED_OUT {1}}	-from base
-case	behavioral	{FORCE_BEHAVIORAL {1}}	-from base	-views {simulation}
-case	defaults	{}	-from base	-omit {PE}
+case	pe	{PE {4}}	-from base	-widths {s_axis_tdata {128} s_params_tdata {256} m_axis_tdata {32}}
+case	n	{N {12}}	-from base	-widths {s_axis_tdata {64} s_params_tdata {128} m_axis_tdata {24}}
+case	c	{C {8}}	-from base	-widths {s_axis_tdata {64} s_params_tdata {128} m_axis_tdata {16}}
+case	signed_out	{SIGNED_OUT {1}}	-from base	-widths {s_axis_tdata {64} s_params_tdata {128} m_axis_tdata {16}}
+case	behavioral	{FORCE_BEHAVIORAL {1}}	-from base	-views {simulation}	-widths {s_axis_tdata {64} s_params_tdata {128} m_axis_tdata {16}}
+case	defaults	{}	-from base	-omit {PE}	-widths {s_axis_tdata {32} s_params_tdata {64} m_axis_tdata {8}}
