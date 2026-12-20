@@ -35,6 +35,8 @@ param TOKENS_E logic -packed {{PAD_E > 0 ? PAD_E : 1} C W} -default
 # a useful frame. Token-row refusal tests the unsigned PAD_N+PAD_S sum.
 # At PAD_N = PAD_S = PAD_W = PAD_E = 0, genTrivial passes data and valid
 # combinationally; ap_rst_n does not clear m_axis_output_tvalid there.
+# That binding is omitted from the cases: the unscoped reset attestation
+# contradicts it, and the format cannot state reset's effect by binding.
 # Unused inputs: s_axis_input_tdata = 0, s_axis_input_tvalid = 0;
 # an unused output may be drained with m_axis_output_tready = 1.
 
@@ -57,6 +59,5 @@ case tokens_lazy {EAGER {0}} -from tokens -widths {s_axis_input_tdata {14} m_axi
 case west_only {PAD_E {0}} -from tokens -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
 case east_only {PAD_W {0}} -from tokens -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
 case rows_only {PAD_W {0} PAD_E {0}} -from base -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
-case trivial {PAD_N {0} PAD_S {0} PAD_W {0} PAD_E {0}} -from base -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
 case bad_folding {PE {3}} -from base -refused
 case token_rows {PAD_N {1}} -from tokens -refused
