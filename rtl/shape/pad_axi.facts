@@ -57,7 +57,7 @@ case minimums {C {1} PE {1} W {1} IH {1} IW {1}} -from base -widths {s_axis_inpu
 case tokens {TOKENS {1} PAD_N {0} PAD_S {0} PAD_W {2} TOKENS_W {56'h123456789abcde} TOKENS_E {28'h1234567}} -from base -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
 case tokens_lazy {EAGER {0}} -from tokens -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
 case west_only {PAD_E {0}} -from tokens -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
-case east_only {PAD_W {0}} -from tokens -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case east_only {PAD_W {0} TOKENS_W {28'h0}} -from tokens -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
 case rows_only {PAD_W {0} PAD_E {0}} -from base -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
 case bad_folding {PE {3}} -from base -refused
 case token_rows {PAD_N {1}} -from tokens -refused

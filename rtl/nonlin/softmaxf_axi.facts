@@ -55,6 +55,8 @@ case integer_word {WIDTH {32}} -from integer_signed -widths {s_axis_input_tdata 
 case passthrough_unsigned {SIGNED {0}} -from base -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
 # Elaboration accepts this wrong lane mapping; the relation above discloses it.
 case unguarded_width {WIDTH {8}} -from two_lanes -widths {s_axis_input_tdata {16} m_axis_output_tdata {64}}
-# Pair the upper endpoint with a divisor; the huge queues may be incomplete.
-case maximum_length {N {4294967294} SIMD {2}} -from base -widths {s_axis_input_tdata {64} m_axis_output_tdata {64}}
+# One lane divides the upper endpoint, and the unsigned queue-depth sums
+# wrap to small positive values. Elaboration does not establish useful
+# runtime behavior at that length.
+case maximum_length {N {4294967294} SIMD {1}} -from base -widths {s_axis_input_tdata {32} m_axis_output_tdata {32}}
 case not_divisible {N {7}} -from base -refused
