@@ -18,9 +18,9 @@ param AXIL_DATA_BITS {int unsigned} -default
 # has an explicit guard (address_config.sv:10-11, axilite.sv:13-17).
 # No finite upper width is guarded; tool capacity can limit elaboration.
 # Bus addresses select successive low-to-high words of the base register.
-# AWPROT, ARPROT and WSTRB are ignored by axilite. Writes replace the whole
-# register after all folded words are collected; reads sample the whole
-# register at word zero. Reset synchronously clears it to zero.
+# AWPROT, ARPROT and WSTRB are ignored by axilite. Writing the last folded
+# word commits the whole register; earlier words must already be written.
+# Reads sample the whole register at word zero. Reset clears it to zero.
 # Unused bus inputs may be tied to zero; base_address is an output.
 
 clock ap_clk
