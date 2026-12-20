@@ -9,6 +9,10 @@
 
 param	DEPTH	{int unsigned}	-min 2
 param	DATA_WIDTH	{int unsigned}
+# Incomplete check of the shift member: Vivado builds the design but
+# reports Netlist 29-72 when this module passes its own RAM_STYLE value
+# shift to the RAM attribute. The cell then lists no RAM_STYLE property.
+# The value remains part of the module's parameter domain.
 param	RAM_STYLE	untyped	-default	-values {"auto" "shift" "distributed" "block" "ultra"}
 # GAUGE = 1 instantiates fifo_gauge, a simulation model
 param	GAUGE	bit	-default	-synthesis {0}

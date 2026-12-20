@@ -44,6 +44,12 @@ unstated	relation	{EN_OREG N_DCPL_STGS}	{fetch_weights.sv:392 skid.sv:33}	{when 
 # (fetch_weights.sv:388). No RTL guard enforces these datapath relations;
 # a mismatched IWSIMD or OWSIMD elaborates and streams zero-padded weights.
 # The read-channel inputs are required responses, never unused ties.
+# Accepted tuples require (N_OUTSTANDING-1)*BURST_LEN >= 64: the
+# paced credit value at axi_dma_rd_u.sv:229 must have at least 8 bits
+# for take[7:0] at :234. No RTL guard enforces the product. Vivado
+# fails smaller products in that part-select; no refusal is claimed here.
+# The first case uses BURST_LEN 64 so the N_OUTSTANDING minimum 2 and
+# its next value down are checked in a tuple with enough credit bits.
 clock	aclk
 reset	aresetn	-clock aclk
 pin	m_done	out	-clock aclk
@@ -92,6 +98,9 @@ stream	m_axis	transmitter	-pins {tdata m_axis_tdata tvalid m_axis_tvalid tready 
 # Unused inputs: m_axis_tready = 1.
 pin	base_address	in	-clock aclk	-tie {0}
 
+case	burst64	{PE {2} SIMD {4} TH {1} MH {4} MW {8} N_REPS {1} WEIGHT_WIDTH {8} DATA_BITS {64} N_LAYERS {2} IWSIMD {4} OWSIMD {8} BURST_LEN {64}} \
+	-generate {@python@ @src@/fetch_weights_facts.py} \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_rdata {64} s_idx_tdata {16} axis_dwc_tdata {32} m_axis_tdata {64} m_axi_ddr_awaddr {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} axis_dma_tdata {64}}
 case	base	{PE {2} SIMD {4} TH {1} MH {4} MW {8} N_REPS {1} WEIGHT_WIDTH {8} DATA_BITS {64} N_LAYERS {2} IWSIMD {4} OWSIMD {8}} \
 	-generate {@python@ @src@/fetch_weights_facts.py} \
 	-widths {m_axi_ddr_araddr {64} m_axi_ddr_rdata {64} s_idx_tdata {16} axis_dwc_tdata {32} m_axis_tdata {64} m_axi_ddr_awaddr {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} axis_dma_tdata {64}}
@@ -160,3 +169,6 @@ case	tiled1	{IWSIMD {1} OWSIMD {1} TH {8}}	-from tiled \
 case	tiled3_bad_simd	{SIMD {4}}	-from tiled3	-refused
 case	tiled3_bad_mh	{MH {4}}	-from tiled3	-refused
 case	tiled1_bad_window	{TH {4}}	-from tiled1	-refused
+
+case	two_bursts	{N_OUTSTANDING {2}}	-from burst64 \
+	-widths {m_axi_ddr_araddr {64} m_axi_ddr_rdata {64} s_idx_tdata {16} axis_dwc_tdata {32} m_axis_tdata {64} m_axi_ddr_awaddr {64} m_axi_ddr_wdata {64} m_axi_ddr_arid {2} m_axi_ddr_awid {2} m_axi_ddr_rid {2} m_axi_ddr_bid {2} base_address {64} axis_dma_tdata {64}}

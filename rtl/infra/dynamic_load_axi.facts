@@ -13,6 +13,9 @@ param	MH	{int unsigned}
 param	MW	{int unsigned}
 param	N_REPS	{int unsigned}
 param	RAM_STYLE	untyped	-default
+# Incomplete check below WSIMD 1: zero-width XSim elaboration exceeds
+# memory and is killed before a reading, in both views. WSIMD 0 is not
+# checked by XSim; Vivado refuses it at the converter's zero-width range.
 param	WSIMD	{int unsigned}	-default	-min 1
 
 # PE, SIMD and N_REPS must be positive for useful operation, but the

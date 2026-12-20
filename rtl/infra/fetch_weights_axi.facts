@@ -12,7 +12,13 @@ param	TH	{int unsigned}	-default	-min 1
 param	MH	{int unsigned}	-min 1
 param	MW	{int unsigned}	-min 1
 param	N_REPS	{int unsigned}	-min 1
-param	WEIGHT_WIDTH	{int unsigned}	-min 1
+# WEIGHT_WIDTH 1 builds in both tools. At 0, XSim fails in the converter
+# range before a named guard (VRFC 10-1301 or VRFC 10-10077 at
+# fetch_weights_axi.sv:133); Vivado refuses the converter's nonzero guard.
+# The smallest jointly built value is 1, shown by minimum_weight. A
+# checker that requires a named design error cannot attribute the raw
+# XSim zero-range failure, so no formal lower-refusal claim is stated.
+param	WEIGHT_WIDTH	{int unsigned}
 param	ADDR_BITS	{int unsigned}	-default
 param	DATA_BITS	{int unsigned}	-min {8 generator}	-pow2
 param	LEN_BITS	{int unsigned}	-default
@@ -103,3 +109,6 @@ case	odd	{SIMD {3} MW {6} WEIGHT_WIDTH {4}}	-from base \
 case	simd3	{PE {1} SIMD {3} MH {3} MW {4}}	-from base \
 	-widths {m_axi_weights_ARADDR {64} m_axi_weights_AWADDR {64} m_axi_weights_RDATA {64} m_axi_weights_WDATA {64} m_axi_weights_ARID {2} m_axi_weights_AWID {2} m_axi_weights_RID {2} m_axi_weights_BID {2} base_address {64} s_axis_idx_tdata {16} m_axis_output_tdata {24}}
 case	simd3_bad	{MH {2}}	-from simd3	-refused
+
+case	minimum_weight	{WEIGHT_WIDTH {1}}	-from base \
+	-widths {m_axi_weights_ARADDR {64} m_axi_weights_RDATA {64} s_axis_idx_tdata {16} m_axis_output_tdata {8} m_axi_weights_AWADDR {64} m_axi_weights_WDATA {64} m_axi_weights_ARID {2} m_axi_weights_AWID {2} m_axi_weights_RID {2} m_axi_weights_BID {2} base_address {64}}
