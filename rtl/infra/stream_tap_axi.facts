@@ -14,10 +14,10 @@ param TAP_WIDTH {int unsigned} -default
 # forwarded once and repeated TAP_REP times on the tap. Both outputs hold
 # their own valid and data through backpressure. Tap high bits are zero.
 # All three tdata widths are exact bit counts, without byte rounding.
-# Useful DATA_WIDTH and TAP_REP are positive, but neither has an RTL guard.
-# Zero DATA_WIDTH creates descending negative ranges; zero TAP_REP never
-# starts a tap repetition (stream_tap.sv:15-16,33,77). No upper bound is
-# guarded. A very large repetition counter is limited by tool capacity.
+# unguarded: DATA_WIDTH > 0 (stream_tap.sv:18,22,26,35,40); zero creates descending negative data ranges; enforced by nothing
+# unguarded: TAP_REP > 0 (stream_tap.sv:31,42,63,77); zero never starts a tap repetition; enforced by nothing
+# No upper bound is guarded. DATA_WIDTH can reach tool resource limits;
+# the repetition counter is at most 33 bits (stream_tap.sv:31).
 # The wrapper explicitly refuses TAP_WIDTH < DATA_WIDTH.
 # Unused inputs: s_axis_input_tdata = 0, s_axis_input_tvalid = 0;
 # an unused output may be drained with its tready = 1.

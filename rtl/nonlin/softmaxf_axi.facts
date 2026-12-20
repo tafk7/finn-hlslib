@@ -17,11 +17,11 @@ param SIGNED bit -default
 # Each input word carries SIMD lanes of WIDTH bits, without byte rounding;
 # each output word carries SIMD FP32 lanes. Lane zero is in the low bits.
 # A vector is N/SIMD beats. FP32_PASSTHROUGH 0 converts each integer lane
-# to FP32, using SIGNED; at 1, SIGNED is ignored and WIDTH must be 32 for
-# the intended FP32 mapping. The assignment has no WIDTH guard: at other
-# widths it truncates or zero-extends the packed word instead of converting
-# individual lanes. WIDTH has no guarded range in the wrapper or converter;
-# useful integer WIDTH is positive, and very wide integers can overflow
+# to FP32, using SIGNED; at 1, SIGNED is ignored.
+# unguarded: FP32_PASSTHROUGH 1 requires WIDTH 32 (softmaxf_axi.sv:43); other widths truncate or zero-extend the packed word instead of mapping individual FP32 lanes; enforced by nothing
+# unguarded: WIDTH > 0 (softmaxf_axi.sv:29, int_to_fp32.sv:14,19-20); zero produces descending negative input ranges rather than useful lanes; enforced by nothing
+# WIDTH has no guarded range in the wrapper or converter; very wide integers
+# can overflow
 # int_to_fp32's eight-bit exponent (int_to_fp32.sv:29,36). No formal WIDTH
 # bound or refusal is claimed. The upper N guard comes from the wrapping
 # 32-bit N+1 sum and SUM_W < 24; huge accepted lengths can exceed tool
@@ -33,7 +33,6 @@ param SIGNED bit -default
 # an unused output may be drained with m_axis_output_tready = 1.
 
 unstated relation {N SIMD} {softmaxf.sv:60} {SIMD divides N}
-unstated relation {FP32_PASSTHROUGH WIDTH} {softmaxf_axi.sv:43} {FP32_PASSTHROUGH 1 requires WIDTH 32 for lane-wise FP32 input; no RTL guard refuses other widths, which truncate or zero-extend the packed word}
 tie N {6} -with {SIMD {2}} -from base
 
 clock ap_clk
@@ -57,7 +56,7 @@ case integer_unsigned {SIGNED {0} WIDTH {4}} -from integer_signed -widths {s_axi
 case integer_one_bit {WIDTH {1}} -from integer_unsigned -widths {s_axis_input_tdata {4} m_axis_output_tdata {128}}
 case integer_word {WIDTH {32}} -from integer_signed -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
 case passthrough_unsigned {SIGNED {0}} -from base -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
-# Elaboration accepts this wrong lane mapping; the relation above discloses it.
+# Elaboration accepts this wrong lane mapping; the unguarded comment discloses it.
 case unguarded_width {WIDTH {8}} -from two_lanes -widths {s_axis_input_tdata {16} m_axis_output_tdata {64}}
 # One lane divides the upper endpoint, and the unsigned queue-depth sums
 # wrap to small positive values. Elaboration does not establish useful

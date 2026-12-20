@@ -22,21 +22,26 @@ param HAS_BASE_ADDRESS bit -default
 # Defaults: IDX_BITS 16, ADDR_BITS 64, LEN_BITS 32, ADDRESS_OFFSET 0,
 # HAS_BASE_ADDRESS 0. The six streams have exact widths, no byte padding.
 # Input and output words pack low-to-high ELEM_BITS elements. Layer indices
-# start at zero; N_LAYERS-1 selects the final global output. IDX_BITS must
-# represent those indices, without a static guard (demux.sv:129).
+# start at zero; N_LAYERS-1 selects the final global output.
+# Each FM_ELEMS-element frame has one index beat on each fw_idx stream;
+# the body returns that index unchanged and in order. The loop increments
+# it (mux.sv:191-239, demux.sv:107-139, intermediate_frames.sv:298).
 # HAS_BASE_ADDRESS 0 ignores base_address; it may be tied to zero. At 1,
 # memory starts at base_address + ADDRESS_OFFSET, modulo ADDR_BITS.
 # A slot is ceil(FM_ELEMS/floor(DATA_BITS/ELEM_BITS))*(DATA_BITS/8) bytes.
 # There are N_OUTSTANDING_DMAS slots; transfers advance around the slots.
 # Residual high DMA bits are unused; ELEM_BITS need not divide DATA_BITS.
-# DATA_BITS should be a byte-sized power of two for AXI sizes. The closure
-# has no power-of-two guard. ADDR_BITS must cover addresses (the DMA reads
-# bit 12); LEN_BITS must hold the slot byte count. No static fit guard
-# protects either, and small widths can fail through a raw part-select.
-# No finite upper size is guarded. Avoid arithmetic overflow in frame
-# and slot sizes. With burst length 2048/(DATA_BITS/8), the read credit
-# needs (N_OUTSTANDING_DMAS-1)*burst length >= 64 for its eight-bit debit
-# slice (axi_dma_rd_u.sv:225-234); there is no product guard.
+# No finite upper size is guarded. Bursts span 2 KiB, with burst length
+# 2048/(DATA_BITS/8) (intermediate_frames.sv:151).
+# unguarded: IDX_BITS represents N_LAYERS-1 (demux.sv:129); final-layer routing is wrong if the index truncates; enforced by nothing
+# unguarded: DATA_BITS is a byte-sized power of two (axi_dma_rd_u.sv:113-125); AXI size encoding does not match other widths; enforced by nothing
+# unguarded: DATA_BITS >= 64 (intermediate_frames.sv:151, axi_dma_rd_u.sv:361, axi_dma_wr_u.sv:307,323); 2 KiB bursts below 64 bits truncate ARLEN/AWLEN to eight bits, hanging reads and violating the write protocol; enforced by nothing
+# unguarded: ADDR_BITS covers addresses and is at least 13 (axi_dma_rd_u.sv:342); addresses truncate or the bit-12 selection is invalid; enforced by nothing
+# unguarded: LEN_BITS holds the slot byte count (intermediate_frames.sv:472,478); a truncated descriptor transfers the wrong frame length; enforced by nothing
+# unguarded: frame and slot arithmetic fits its fixed integer widths (intermediate_frames.sv:141-157); overflow corrupts lengths and slot offsets; enforced by nothing
+# unguarded: (N_OUTSTANDING_DMAS-1)*2048/(DATA_BITS/8) >= 64 (axi_dma_rd_u.sv:225-234); Vivado refuses the eight-bit debit slice with Synth 8-524 while XSim accepts with VRFC 10-3705; enforced by Vivado synthesis alone
+# No refused case claims the credit relation: the format cannot attribute
+# this tool-only refusal and the checker does not classify Synth 8-524.
 # The index queue must not overflow and a read needs a queued index;
 # intermediate_frames.sv:243-246 checks these only at simulation run time.
 # Unused receiver data/valid may be tied to zero; unused transmitters may
@@ -64,6 +69,7 @@ case minimums {FM_ELEMS {1} N_LAYERS {1} ELEM_BITS {1} ILEN_BITS {1} OLEN_BITS {
 case asymmetric {ILEN_BITS {32} OLEN_BITS {8}} -from base -widths {m_axis_core_in_tdata {32} m_axis_core_in_fw_idx_tdata {16} s_axis_core_out_tdata {8} s_axis_core_out_fw_idx_tdata {16} s_axis_input_tdata {32} m_axis_output_tdata {8} base_address {64} m_axi_intermediate_frame_ARADDR {64} m_axi_intermediate_frame_AWADDR {64} m_axi_intermediate_frame_RDATA {256} m_axi_intermediate_frame_WDATA {256}}
 case widths {IDX_BITS {8} ADDR_BITS {32} LEN_BITS {16} DATA_BITS {128} N_OUTSTANDING_DMAS {3}} -from base -widths {m_axis_core_in_tdata {16} m_axis_core_in_fw_idx_tdata {8} s_axis_core_out_tdata {16} s_axis_core_out_fw_idx_tdata {8} s_axis_input_tdata {16} m_axis_output_tdata {16} base_address {32} m_axi_intermediate_frame_ARADDR {32} m_axi_intermediate_frame_AWADDR {32} m_axi_intermediate_frame_RDATA {128} m_axi_intermediate_frame_WDATA {128}}
 case residual_bits {ELEM_BITS {3} ILEN_BITS {6} OLEN_BITS {6}} -from base -widths {m_axis_core_in_tdata {6} m_axis_core_in_fw_idx_tdata {16} s_axis_core_out_tdata {6} s_axis_core_out_fw_idx_tdata {16} s_axis_input_tdata {6} m_axis_output_tdata {6} base_address {64} m_axi_intermediate_frame_ARADDR {64} m_axi_intermediate_frame_AWADDR {64} m_axi_intermediate_frame_RDATA {256} m_axi_intermediate_frame_WDATA {256}}
+case multibeat {FM_ELEMS {40}} -from base -widths {m_axis_core_in_tdata {16} m_axis_core_in_fw_idx_tdata {16} s_axis_core_out_tdata {16} s_axis_core_out_fw_idx_tdata {16} s_axis_input_tdata {16} m_axis_output_tdata {16} base_address {64} m_axi_intermediate_frame_ARADDR {64} m_axi_intermediate_frame_AWADDR {64} m_axi_intermediate_frame_RDATA {256} m_axi_intermediate_frame_WDATA {256}}
 case frame_not_divisible {FM_ELEMS {7}} -from base -refused
 case input_not_divisible {ILEN_BITS {15}} -from base -refused
 case output_not_divisible {OLEN_BITS {15}} -from base -refused

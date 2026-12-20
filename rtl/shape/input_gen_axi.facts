@@ -40,13 +40,11 @@ param READ_AHEAD_DEPTH {int unsigned} -default
 # atom capacity of the banked memory. Banks and rows follow K/NB/SKEW/Q/G;
 # PHASE bits 0/1/2/3 select r/ml/qr/hs digits for the row-offset table.
 # Bits above 3 are ignored. ROW_OR substitutes OR for adding row offsets
-# and needs a carry-free mapping; ADDR_REG registers the bank addresses.
+# with its carry check in simulation; ADDR_REG registers the bank addresses.
 # READ_AHEAD is selected when BANK_DEPTH exceeds READ_AHEAD_DEPTH.
-# DATA_WIDTH, FM_SIZE, I, P, K and Q have no unconditional positive guard;
-# useful atom/frame and bank geometry must be positive. Zero values can
-# produce empty arrays, division by zero or an unusable mapping. No finite
-# upper size is guarded. All nest, tap and capacity arithmetic must fit
-# the source's fixed integer widths for the intended frame. RAM_STYLE is
+# unguarded: DATA_WIDTH, FM_SIZE, I, P, K and Q are positive for useful atom/frame and bank geometry (input_gen.sv:54-68,81,86,150-190,298-316); zeros can produce empty arrays, division by zero or unusable mapping; enforced by nothing
+# unguarded: nest, tap and capacity arithmetic fits the source's fixed integer widths (input_gen.sv:141-211,298-316); overflow corrupts the intended frame mapping; enforced by nothing
+# No finite upper size is guarded. RAM_STYLE is
 # an attribute hint with no RTL guard over its strings.
 # Unused inputs: s_axis_input_tdata = 0, s_axis_input_tvalid = 0;
 # an unused output may be drained with m_axis_output_tready = 1.
@@ -56,9 +54,13 @@ unstated relation {B PDIMS} {input_gen.sv:114} {B equals the 32-bit unsigned pro
 unstated relation {B I NB} {input_gen.sv:119} {in banked mode NB is at least B and I}
 unstated relation {I K NB FM_SIZE} {input_gen.sv:123} {in banked mode with I > 1, K is 1 and I divides NB and FM_SIZE}
 unstated relation {B I NB CAP} {input_gen.sv:127} {banked mode requires CAP nonzero}
-unstated relation {NB K SKEW Q G PHASE ROW_OR CAP B I D DIMS COEFS P PDIMS PCOEFS} {input_gen.sv:700 input_gen.sv:905 input_gen.sv:914} {the bank and row mapping must be conflict-free for the nest and CAP must cover live atoms; checked only in simulation at run time}
+unstated relation {NB K SKEW Q G PHASE ROW_OR CAP B I D DIMS COEFS P PDIMS PCOEFS} {input_gen.sv:704 input_gen.sv:706 input_gen.sv:708 input_gen.sv:905 input_gen.sv:906 input_gen.sv:907 input_gen.sv:915 input_gen.sv:916} {the bank and row mapping must be conflict-free for the nest and CAP must cover live atoms; checked only in simulation at run time}
 tie B {2} -with {PDIMS {'{2}}} -from banked
+tie PDIMS {'{2}} -with {B {2}} -from banked
+tie NB {1} -with {B {1} PDIMS {'{1}}} -from taps
+tie NB {1} -with {I {1}} -from input_row
 tie CAP {0} -with {NB {1}} -from banked
+tie I {3} -with {NB {3} FM_SIZE {9}} -from input_row
 tie K {2} -with {I {1}} -from input_row
 
 clock ap_clk
