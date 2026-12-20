@@ -7,16 +7,18 @@
 # @author	Thomas Keller <github@tafk.dev>
 #############################################################################
 
-param	N	{int unsigned}
-param	SIMD	{int unsigned}
+param	N	{int unsigned}	-min 1
+param	SIMD	{int unsigned}	-min 1
 param	NUM_RSQRT_REFINEMENTS	{int unsigned}	-default	-min 1	-max 2
 param	FORCE_BEHAVIORAL	bit	-default	-synthesis {0}
 
 tie N {6} -with {SIMD {2}}
 unstated relation {N SIMD} {layernorm.sv:55} {SIMD must divide N}
-unstated relation {N SIMD} {layernorm.sv:53 layernorm.sv:116 rsqrtf.sv:333} {the statistics queue size divides by NN = N/SIMD, and rsqrtf requires this sustainable interval to be positive}
+unstated relation {N SIMD} {layernorm.sv:53 layernorm.sv:116 fifo.sv:71 rsqrtf.sv:333} {the statistics queue size divides by NN = N/SIMD, and rsqrtf requires this sustainable interval to be positive}
 
 # Synthesis requires a device with DSPFP32, as in the Versal case parts.
+
+# Data lane 0 occupies the least significant bits of each stream word.
 
 clock	clk
 reset	rst	-clock clk	-active high
@@ -28,3 +30,5 @@ case	n	{N {16}}	-from base	-widths {xdat {128} ydat {128}}
 case	simd	{SIMD {2}}	-from base	-widths {xdat {64} ydat {64}}
 case	refine	{NUM_RSQRT_REFINEMENTS {2}}	-from base	-widths {xdat {128} ydat {128}}
 case	behavioral	{FORCE_BEHAVIORAL {1}}	-from base	-views {simulation}	-widths {xdat {128} ydat {128}}
+
+case one_beat {N {4}} -from base -widths {xdat {128} ydat {128}}

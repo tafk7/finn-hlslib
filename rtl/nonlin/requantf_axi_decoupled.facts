@@ -9,7 +9,7 @@
 
 param	N	{int unsigned}	-min 1
 param	C	{int unsigned}
-param	PE	{int unsigned}	-default
+param	PE	{int unsigned}	-default	-min 1
 param	SIGNED_OUT	bit	-default
 param	FORCE_BEHAVIORAL	bit	-default	-synthesis {0}
 
