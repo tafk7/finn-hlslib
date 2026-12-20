@@ -1,0 +1,37 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	vpc: parameters, pins and elaboration cases, held to the tools
+#	by ./run_tests.sh facts shape/vpc.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	W	{int unsigned}	-min 1
+param	N	{int unsigned}	-min 1
+param	PI	{int unsigned}	-min 1
+param	PO	{int unsigned}	-min 1
+param	PAD_ZEROS	bit	-default
+param	RELAX_THROUGHPUT	bit	-default
+
+clock	clk
+# At PI0 = PO0 = 1 (PI0 = PI/gcd(PI,PO), PO0 = PO/gcd(PI,PO)),
+# genWire is combinational: reset does not clear ovld (vpc.sv:92-99).
+# The case set omits this combinational binding: the unscoped reset-level
+# check reports a contradiction when valid follows the input in reset.
+reset	rst	-clock clk	-active high
+stream	i	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock clk
+stream	o	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
+
+# Unused inputs: idat = 0, ivld = 0, ordy = 1.
+
+case	base	{W {1} N {32} PI {4} PO {8}}	-widths {idat {4} odat {8}}
+case	w	{W {2}}	-from base	-widths {idat {8} odat {16}}
+case	n	{N {64}}	-from base	-widths {idat {4} odat {8}}
+case	pi	{PI {2}}	-from base	-widths {idat {2} odat {8}}
+case	po	{PO {16}}	-from base	-widths {idat {4} odat {16}}
+case	pad	{PAD_ZEROS {0}}	-from base	-widths {idat {4} odat {8}}
+case	relax	{RELAX_THROUGHPUT {1}}	-from base	-widths {idat {4} odat {8}}
+
+case general {N {24} PI {3} PO {2}} -from base -widths {idat {3} odat {2}}
+case serialize {PI {8} PO {4}} -from base -widths {idat {8} odat {4}}

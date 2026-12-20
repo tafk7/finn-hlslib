@@ -186,10 +186,9 @@ module dotp import dotp_pkg::*; #(
 		automatic int  bit_slack = A_WIDTH;
 		bit_slack -= TOP_GUARD + X_WIDTH + (NUM_LANES - 1) * MIN_LANE_WIDTH;
 		if(bit_slack < 0) begin
-			localparam  dsp_version_e  VER = dsp_version_e'(VERSION);
 			$error(
-				"%m: Cannot accommodate a %0d-bit %s packed operand on %s.",
-				X_WIDTH, !X_SIGNED? "unsigned" : X_NARROW? "narrow" : "non-narrow", VER.name
+				"%m: Cannot accommodate a %0d-bit %s packed operand on the DSP slice of VERSION=%0d.",
+				X_WIDTH, !X_SIGNED? "unsigned" : X_NARROW? "narrow" : "non-narrow", VERSION
 			);
 			$finish;
 		end

@@ -46,6 +46,9 @@ separated by single spaces (no tabs, CR-1290738):
     line 2          K, the number of schedules
     lines 3..K+2    one line per schedule:
                     family n arg_width signed words pool stages lines len name
+    line K+3        optional: "record <binding>", the binding the index was
+                    generated for, which makes the index strict: add_multi_comp
+                    fails on a key it lacks instead of computing it
 
 ``signed`` is 0 or 1, ``words`` the schedule length, ``pool`` its
 sig_pool_size, ``stages`` its stage-boundary entries, ``lines`` the line
@@ -75,6 +78,7 @@ __all__ = [
     "write_cache",
     "read_cache",
     "cache_files",
+    "cache_record",
 ]
 
 # Targets (compressor TARGET), selecting the carry-chain primitives
@@ -575,13 +579,20 @@ def cache_file_name(family: str, n: int, arg_width: int, signed: bool) -> str:
     return f"{family}_{n}_{arg_width}_{int(signed)}.w128.hex"
 
 
-def write_cache(path: str | Path, schedules: Iterable[Schedule]) -> list[Path]:
+def write_cache(
+    path: str | Path, schedules: Iterable[Schedule], record: str | None = None
+) -> list[Path]:
     """Writes ``schedules`` as the index ``path`` and one schedule file per key
-    beside it; the first of equal keys wins.
+    beside it; the first of equal keys wins. With ``record``, the binding the index
+    was generated for (one line), a last line ``record <binding>`` follows the
+    entries: the index is strict, and add_multi_comp fails on a key it lacks instead
+    of computing the schedule.
 
     Returns:
         The written files, the index first.
     """
+    if record is not None and "\n" in record:
+        raise ValueError("write_cache: a record is one line")
     path = Path(path)
     unique: dict[_KeyT, Schedule] = {}
     for s in schedules:
@@ -597,8 +608,19 @@ def write_cache(path: str | Path, schedules: Iterable[Schedule]) -> list[Path]:
         files.append(path.parent / name)
         key = f"{s.family} {s.n} {s.arg_width} {int(s.signed)}"
         index.append(f"{key} {s.len} {s.sig_pool_size} {s.stages} {len(lines)} {len(name)} {name}")
+    if record is not None:
+        index.append(f"record {record}")
     path.write_text("\n".join(index) + "\n")
     return files
+
+
+def cache_record(path: str | Path) -> str | None:
+    """The binding the index ``path`` records, None where it records none."""
+    lines = Path(path).read_text().split("\n")
+    if lines[0] != _MAGIC:
+        raise ValueError(f"{path}: not a schedule cache index ('{lines[0]}')")
+    after = lines[2 + int(lines[1])]
+    return after[len("record ") :] if after.startswith("record ") else None
 
 
 def read_cache(path: str | Path) -> dict[_KeyT, Schedule]:

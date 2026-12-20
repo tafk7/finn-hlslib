@@ -1,0 +1,48 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	crop_axi: crop a height/width/channel-fold ordered stream.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param H {int unsigned} -min 1
+param W {int unsigned} -min 1
+param CF {int unsigned} -min 1
+param DATA_WIDTH {int unsigned} -min 1
+param CROP_N {int unsigned}
+param CROP_E {int unsigned} -default
+param CROP_S {int unsigned} -default
+param CROP_W {int unsigned} -default
+
+# CROP_E and CROP_S default to CROP_N; CROP_W defaults to CROP_E.
+# The guards compare the wrapping 32-bit unsigned cropping sums, rather
+# than unbounded arithmetic.
+# unguarded: cropping sums do not overflow 32 bits (crop.sv:61,65); wrapped sums can accept a crop that leaves no useful rectangle; enforced by nothing
+# Frames arrive by height, width, channel fold (innermost); each fold is
+# one DATA_WIDTH-bit word. Both tdata widths are exact, without byte
+# rounding. Border folds are consumed and discarded, retained folds pass
+# through a two-entry forwarding path. No finite upper size is guarded.
+# Unused inputs: s_axis_input_tdata = 0, s_axis_input_tvalid = 0;
+# an unused output may be drained with m_axis_output_tready = 1.
+
+unstated relation {H CROP_N CROP_S} {crop.sv:61} {the 32-bit unsigned sum CROP_N + CROP_S must be less than H}
+unstated relation {W CROP_W CROP_E} {crop.sv:65} {the 32-bit unsigned sum CROP_W + CROP_E must be less than W}
+tie CROP_N {3} -with {H {5}}
+tie CROP_W {3} -with {W {5}} -from square
+
+clock ap_clk
+reset ap_rst_n
+stream s_axis_input receiver
+stream m_axis_output transmitter
+
+case base {H {4} W {6} CF {2} DATA_WIDTH {9} CROP_N {1}} -widths {s_axis_input_tdata {9} m_axis_output_tdata {9}}
+case no_crop {CROP_N {0} CROP_E {0} CROP_S {0} CROP_W {0}} -from base -widths {s_axis_input_tdata {9} m_axis_output_tdata {9}}
+case minimums {H {1} W {1} CF {1} DATA_WIDTH {1}} -from no_crop -widths {s_axis_input_tdata {1} m_axis_output_tdata {1}}
+case single_row {H {1}} -from no_crop -widths {s_axis_input_tdata {9} m_axis_output_tdata {9}}
+case single_column {W {1}} -from no_crop -widths {s_axis_input_tdata {9} m_axis_output_tdata {9}}
+case asymmetric {CROP_N {0} CROP_E {2} CROP_S {1} CROP_W {0}} -from base -widths {s_axis_input_tdata {9} m_axis_output_tdata {9}}
+case width {DATA_WIDTH {16}} -from base -widths {s_axis_input_tdata {16} m_axis_output_tdata {16}}
+case square {W {4}} -from base -widths {s_axis_input_tdata {9} m_axis_output_tdata {9}}
+case empty_rows {CROP_N {3}} -from base -refused
+case empty_columns {CROP_W {5}} -from base -refused

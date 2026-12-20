@@ -60,6 +60,13 @@ module layernorm #(
 			$error("%m: NUM_RSQRT_REFINEMENTS(%0d) must be 1 or 2.", NUM_RSQRT_REFINEMENTS);
 			$finish;
 		end
+`ifdef SYNTHESIS
+		// Vivado's synthesis defines SYNTHESIS: the behavioral models are for simulation only
+		if(FORCE_BEHAVIORAL) begin
+			$error("%m: FORCE_BEHAVIORAL=1 selects behavioral models, which synthesis cannot build.");
+			$finish;
+		end
+`endif
 	end
 
 	// Latency allowance for rsqrtf by the structure it selects for interval NN:

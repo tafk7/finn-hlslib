@@ -1,0 +1,47 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	fifo: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	DEPTH	{int unsigned}	-min 2
+param	DATA_WIDTH	{int unsigned}
+# Incomplete check of the shift member: Vivado builds the design but
+# reports Netlist 29-72 when this module passes its own RAM_STYLE value
+# shift to the RAM attribute. The cell then lists no RAM_STYLE property.
+# The value remains part of the module's parameter domain.
+param	RAM_STYLE	untyped	-default	-values {"auto" "shift" "distributed" "block" "ultra"}
+
+clock	clk
+reset	rst	-clock clk	-active high
+stream	input	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock clk
+# Unused inputs: idat = 0, ivld = 0.
+stream	output	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
+# Unused inputs: ordy = 1.
+pin	count	out	-clock clk
+pin	maxcount	out	-clock clk
+
+case	base	{DEPTH {16} DATA_WIDTH {8}} \
+	-widths {idat {8} odat {8} count {6} maxcount {6}}
+case	depth	{DEPTH {64}}	-from base \
+	-widths {idat {8} odat {8} count {8} maxcount {8}}
+case	width	{DATA_WIDTH {12}}	-from base \
+	-widths {idat {12} odat {12} count {6} maxcount {6}}
+# A block request at shallow depth still uses the shift implementation.
+case	shallow_block	{RAM_STYLE {"block"}}	-from base \
+	-widths {idat {8} odat {8} count {6} maxcount {6}}
+case	distributed	{DEPTH {100} DATA_WIDTH {16} RAM_STYLE {"distributed"}}	-from base \
+	-widths {idat {16} odat {16} count {8} maxcount {8}}
+case	ram	{DEPTH {600} DATA_WIDTH {13} RAM_STYLE {"block"}}	-from base \
+	-widths {idat {13} odat {13} count {11} maxcount {11}}
+case	ultra	{DEPTH {5000} DATA_WIDTH {72} RAM_STYLE {"ultra"}}	-from base \
+	-widths {idat {72} odat {72} count {14} maxcount {14}}
+
+# The capacity guard at fifo.sv:174 never binds at legal DEPTH >= 2;
+# DATA_WIDTH and RAM_STYLE select geometry that the counter can hold.
+case	auto_block	{DEPTH {600} DATA_WIDTH {13} RAM_STYLE {"auto"}} \
+	-widths {idat {13} odat {13} count {11} maxcount {11}}
+case	auto_ultra	{DEPTH {5000} DATA_WIDTH {72} RAM_STYLE {"auto"}} \
+	-widths {idat {72} odat {72} count {14} maxcount {14}}

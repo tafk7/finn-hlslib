@@ -1,0 +1,65 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	softmaxf_axi: FP32 softmax with optional integer input conversion.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param N {int unsigned} -min 1 -max 4294967294
+param SIMD {int unsigned} -min 1
+param NR_ITERS {int unsigned} -default -min 1 -max 4
+param FP32_PASSTHROUGH bit -default
+param WIDTH {int unsigned} -default
+param SIGNED bit -default
+
+# Defaults: NR_ITERS 2, FP32_PASSTHROUGH 1, WIDTH 32, SIGNED 1.
+# Each input word carries SIMD lanes of WIDTH bits, without byte rounding;
+# each output word carries SIMD FP32 lanes. Lane zero is in the low bits.
+# A vector is N/SIMD beats. FP32_PASSTHROUGH 0 converts each integer lane
+# to FP32, using SIGNED; at 1, SIGNED is ignored.
+# unguarded: FP32_PASSTHROUGH 1 requires WIDTH 32 (softmaxf_axi.sv:43); other widths truncate or zero-extend the packed word instead of mapping individual FP32 lanes; enforced by nothing
+# unguarded: WIDTH > 0 (softmaxf_axi.sv:29, int_to_fp32.sv:14,19-20); zero produces descending negative input ranges rather than useful lanes; enforced by nothing
+# WIDTH has no guarded range in the wrapper or converter; very wide integers
+# can overflow
+# int_to_fp32's eight-bit exponent (int_to_fp32.sv:29,36). No formal WIDTH
+# bound or refusal is claimed. The upper N guard comes from the wrapping
+# 32-bit N+1 sum and SUM_W < 24; huge accepted lengths can exceed tool
+# resources. No finite upper SIMD is guarded. Synthesis requires DSPFP32
+# (Versal), as used by the case parts. The checked-in softmax polynomial
+# package is a source of the closure; no external data file is opened.
+# Reset is synchronous active low and inverted for the softmax core.
+# Unused inputs: s_axis_input_tdata = 0, s_axis_input_tvalid = 0;
+# an unused output may be drained with m_axis_output_tready = 1.
+
+unstated relation {N SIMD} {softmaxf.sv:60} {SIMD divides N}
+tie N {6} -with {SIMD {2}} -from base
+
+clock ap_clk
+reset ap_rst_n
+stream s_axis_input receiver
+stream m_axis_output transmitter
+
+# Automatic maximum probes use the first accepted case when the endpoint
+# has no readable XSim inventory. One lane keeps that fallback divisible
+# by SIMD; this ordering does not state a requirement of the module.
+case minimums {N {1} SIMD {1}} -part xcvc1902-vsva2197-2MP-e-S -widths {s_axis_input_tdata {32} m_axis_output_tdata {32}}
+
+case base {N {8} SIMD {4}} -part xcvc1902-vsva2197-2MP-e-S -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case two_lanes {SIMD {2}} -from base -widths {s_axis_input_tdata {64} m_axis_output_tdata {64}}
+case one_lane {SIMD {1}} -from base -widths {s_axis_input_tdata {32} m_axis_output_tdata {32}}
+case three_lanes {N {12} SIMD {3}} -from base -widths {s_axis_input_tdata {96} m_axis_output_tdata {96}}
+case one_iteration {NR_ITERS {1}} -from base -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case four_iterations {NR_ITERS {4}} -from base -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case integer_signed {FP32_PASSTHROUGH {0} WIDTH {9}} -from base -widths {s_axis_input_tdata {36} m_axis_output_tdata {128}}
+case integer_unsigned {SIGNED {0} WIDTH {4}} -from integer_signed -widths {s_axis_input_tdata {16} m_axis_output_tdata {128}}
+case integer_one_bit {WIDTH {1}} -from integer_unsigned -widths {s_axis_input_tdata {4} m_axis_output_tdata {128}}
+case integer_word {WIDTH {32}} -from integer_signed -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case passthrough_unsigned {SIGNED {0}} -from base -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+# Elaboration accepts this wrong lane mapping; the unguarded comment discloses it.
+case unguarded_width {WIDTH {8}} -from two_lanes -widths {s_axis_input_tdata {16} m_axis_output_tdata {64}}
+# One lane divides the upper endpoint, and the unsigned queue-depth sums
+# wrap to small positive values. Elaboration does not establish useful
+# runtime behavior at that length.
+case maximum_length {N {4294967294} SIMD {1}} -from base -widths {s_axis_input_tdata {32} m_axis_output_tdata {32}}
+case not_divisible {N {7}} -from base -refused

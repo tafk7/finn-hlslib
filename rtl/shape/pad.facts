@@ -1,0 +1,65 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	pad: parameters, pins and elaboration cases, held to the tools
+#	by ./run_tests.sh facts shape/pad.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+# PE must divide C.
+param	C	{int unsigned}	-min 1
+param	PE	{int unsigned}	-default	-min 1
+param	W	{int unsigned}	-min 1
+param	IH	{int unsigned}	-default	-min 1
+param	IW	{int unsigned}	-min 1
+param	PAD_N	{int unsigned}	-default
+param	PAD_S	{int unsigned}	-default
+param	PAD_W	{int unsigned}	-default
+param	PAD_E	{int unsigned}	-default
+param	PAD_VALUE	logic	-packed {W}	-default
+param	EAGER	bit	-default
+param	TOKENS	bit	-default
+param	TOKENS_W	logic	-packed {{PAD_W > 0 ? PAD_W : 1} C W}	-default
+param	TOKENS_E	logic	-packed {{PAD_E > 0 ? PAD_E : 1} C W}	-default
+
+tie C {5} -with {PE {5}}
+tie PE {3} -with {C {6}}
+tie TOKENS {1} -with {PAD_N {0} PAD_S {0}}
+unstated relation {C PE} {pad.sv:63} {PE must divide positive C}
+unstated relation {TOKENS PAD_N PAD_S} {pad.sv:71} {TOKENS requires the unsigned sum PAD_N + PAD_S to be zero}
+
+# Data lane 0 occupies the least significant bits of each stream word.
+
+clock	clk
+# At PAD_N = PAD_S = PAD_W = PAD_E = 0, genTrivial is combinational:
+# reset does not clear ovld (pad.sv:77-81).
+# The case set omits this combinational binding: the unscoped reset-level
+# check reports a contradiction when valid follows the input in reset.
+reset	rst	-clock clk	-active high
+stream	i	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock clk
+stream	o	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
+
+# Unused inputs: idat = 0, ivld = 0, ordy = 1.
+
+case	base	{C {4} PE {2} W {8} IH {4} IW {4} PAD_N {1} PAD_S {1} PAD_W {1} PAD_E {1}}	-widths {idat {16} odat {16}}
+case	c	{C {8}}	-from base	-widths {idat {16} odat {16}}
+case	pe	{PE {4}}	-from base	-widths {idat {32} odat {32}}
+case	w	{W {4}}	-from base	-widths {idat {8} odat {8}}
+case	ih	{}	-from base	-omit {IH}	-widths {idat {16} odat {16}}
+case	iw	{IW {6}}	-from base	-widths {idat {16} odat {16}}
+case	n	{}	-from base	-omit {PAD_N}	-widths {idat {16} odat {16}}
+case	s	{}	-from base	-omit {PAD_S}	-widths {idat {16} odat {16}}
+case	pad_w	{PAD_W {2}}	-from base	-widths {idat {16} odat {16}}
+case	pad_e	{PAD_E {2}}	-from base	-widths {idat {16} odat {16}}
+case	value	{PAD_VALUE {7}}	-from base	-widths {idat {16} odat {16}}
+case	eager	{EAGER {0}}	-from base	-widths {idat {16} odat {16}}
+case	tokens	{TOKENS {1} PAD_N {0} PAD_S {0}}	-from base	-widths {idat {16} odat {16}}
+case	tokens_w	{TOKENS_W {5}}	-from base	-widths {idat {16} odat {16}}
+case	tokens_e	{TOKENS_E {5}}	-from base	-widths {idat {16} odat {16}}
+case	defaults	{}	-from base	-omit {PE PAD_W PAD_E}	-widths {idat {8} odat {8}}
+case	no_tokens	{PAD_N {0} PAD_S {0}}	-from base	-widths {idat {16} odat {16}}
+
+case c_min {C {1} PE {1}} -from base	-widths {idat {8} odat {8}}
+case tokens_n {PAD_N {1}} -from tokens -refused
+case tokens_s {PAD_S {1}} -from tokens -refused

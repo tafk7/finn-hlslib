@@ -1,0 +1,70 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	pad_axi: image padding and optional west/east token tables.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param C {int unsigned} -min 1
+param PE {int unsigned} -default -min 1
+param W {int unsigned} -min 1
+param IH {int unsigned} -default -min 1
+param IW {int unsigned} -min 1
+param PAD_N {int unsigned} -default
+param PAD_S {int unsigned} -default
+param PAD_W {int unsigned} -default
+param PAD_E {int unsigned} -default
+param PAD_VALUE logic -packed {W} -default
+param EAGER bit -default
+param TOKENS bit -default
+param TOKENS_W logic -packed {{PAD_W > 0 ? PAD_W : 1} C W} -default
+param TOKENS_E logic -packed {{PAD_E > 0 ? PAD_E : 1} C W} -default
+
+# Defaults: PE 1, IH 1, every padding count 0, PAD_VALUE and token tables
+# all zero, EAGER 1, TOKENS 0. Each word packs PE elements of W bits,
+# lane zero at the low bits; tdata is PE*W bits without byte rounding.
+# Frames arrive by row, column, channel fold (innermost), with C/PE folds
+# per position. EAGER emits leading padding without input; at 0 the
+# leading pad waits until the first input of each frame is available.
+# TOKENS_W/E pack tokens first, channels next, element bits innermost.
+# Token index zero (the low bits) is leftmost in the emitted edge;
+# within a token the low PE channels are the first fold. Otherwise every
+# padding element is PAD_VALUE. No finite upper geometry is guarded;
+# geometry sums wrap as 32-bit unsigned values.
+# unguarded: frame geometry sums do not overflow 32 bits (pad.sv:84-91); wrapped coordinates do not describe the intended padded frame; enforced by nothing
+# Token-row refusal tests the unsigned PAD_N+PAD_S sum.
+# When the 32-bit wrapped sum PAD_N+PAD_S+PAD_W+PAD_E equals zero
+# (pad.sv:77), genTrivial passes data and valid
+# combinationally; ap_rst_n does not clear m_axis_output_tvalid there.
+# Those bindings are not covered by this file: the unscoped reset claim
+# would be false for them; the format cannot state reset's effect by binding.
+# Unused inputs: s_axis_input_tdata = 0, s_axis_input_tvalid = 0;
+# an unused output may be drained with m_axis_output_tready = 1.
+
+unstated relation {C PE} {pad.sv:63} {PE must divide C}
+unstated relation {TOKENS PAD_N PAD_S} {pad.sv:71} {with TOKENS 1 the 32-bit unsigned sum PAD_N + PAD_S must be zero}
+tie C {5} -with {PE {5}}
+tie PE {3} -with {C {6}}
+tie TOKENS {1} -with {PAD_N {0} PAD_S {0}}
+
+clock ap_clk
+reset ap_rst_n
+stream s_axis_input receiver
+stream m_axis_output transmitter
+
+case base {C {4} PE {2} W {7} IH {2} IW {3} PAD_N {1} PAD_S {1} PAD_W {1} PAD_E {1}} -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case lazy {EAGER {0}} -from base -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case value {PAD_VALUE {7'h55}} -from base -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case width {W {9}} -from base -widths {s_axis_input_tdata {18} m_axis_output_tdata {18}}
+case parallel {PE {4}} -from base -widths {s_axis_input_tdata {28} m_axis_output_tdata {28}}
+case three_lanes {C {6} PE {3}} -from base -widths {s_axis_input_tdata {21} m_axis_output_tdata {21}}
+case minimums {C {1} PE {1} W {1} IH {1} IW {1}} -from base -widths {s_axis_input_tdata {1} m_axis_output_tdata {1}}
+case tokens {TOKENS {1} PAD_N {0} PAD_S {0} PAD_W {2} TOKENS_W {56'h123456789abcde} TOKENS_E {28'h1234567}} -from base -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case tokens_lazy {EAGER {0}} -from tokens -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case tokens_1d {IH {1}} -from tokens -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case west_only {PAD_E {0}} -from tokens -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case east_only {PAD_W {0} TOKENS_W {28'h0}} -from tokens -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case rows_only {PAD_W {0} PAD_E {0}} -from base -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case bad_folding {PE {3}} -from base -refused
+case token_rows {PAD_N {1}} -from tokens -refused

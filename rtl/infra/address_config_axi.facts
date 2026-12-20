@@ -1,0 +1,37 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	address_config_axi: base-address register and AXI-Lite interface.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param BASE_ADDR_BITS {int unsigned} -default
+param AXIL_DATA_BITS {int unsigned} -default
+
+# Defaults: BASE_ADDR_BITS 64, AXIL_DATA_BITS 32. AXIL_ADDR_BITS is local:
+# clog2(ceil(BASE_ADDR_BITS/AXIL_DATA_BITS)*(AXIL_DATA_BITS/8)). Arithmetic
+# in that expression is 32-bit unsigned. The bus is not byte-rounded.
+# unguarded: AXIL_DATA_BITS is 32 or 64 (axilite.sv:10); other widths do not implement an AXI-Lite data bus; enforced by nothing
+# unguarded: BASE_ADDR_BITS > 0 (address_config.sv:10, axilite.sv:13-17); zero underflows the fold expression and cannot hold a base address; enforced by nothing
+# unguarded: AXIL_DATA_BITS > 0 (axilite.sv:13-17); zero divides by zero in the fold expression; enforced by nothing
+# No finite upper width is guarded; tool capacity can limit elaboration.
+# Bus addresses select successive low-to-high words of the base register.
+# Word i is at byte offset i*(AXIL_DATA_BITS/8); the low address bits are
+# ignored (axilite.sv:84,92). Read/write responses are always OKAY (:116,134).
+# AWPROT, ARPROT and WSTRB are ignored by axilite. Writing the last folded
+# word commits the whole register; earlier words must already be written.
+# Reads sample the whole register at word zero. Reset clears it to zero.
+# Unused bus inputs may be tied to zero; base_address is an output.
+
+clock ap_clk
+reset ap_rst_n
+axilite
+pin base_address out
+
+case base {} -widths {s_axilite_AWADDR {3} s_axilite_ARADDR {3} s_axilite_WDATA {32} s_axilite_RDATA {32} base_address {64}}
+case no_fold {BASE_ADDR_BITS {32}} -from base -widths {s_axilite_AWADDR {2} s_axilite_ARADDR {2} s_axilite_WDATA {32} s_axilite_RDATA {32} base_address {32}}
+case partial {BASE_ADDR_BITS {33}} -from base -widths {s_axilite_AWADDR {3} s_axilite_ARADDR {3} s_axilite_WDATA {32} s_axilite_RDATA {32} base_address {33}}
+case wide_bus {AXIL_DATA_BITS {64}} -from base -widths {s_axilite_AWADDR {3} s_axilite_ARADDR {3} s_axilite_WDATA {64} s_axilite_RDATA {64} base_address {64}}
+case wide_register {BASE_ADDR_BITS {128}} -from wide_bus -widths {s_axilite_AWADDR {4} s_axilite_ARADDR {4} s_axilite_WDATA {64} s_axilite_RDATA {64} base_address {128}}
+case one_bit {BASE_ADDR_BITS {1}} -from base -widths {s_axilite_AWADDR {2} s_axilite_ARADDR {2} s_axilite_WDATA {32} s_axilite_RDATA {32} base_address {1}}

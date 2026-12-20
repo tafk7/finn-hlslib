@@ -1,0 +1,20 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	int_to_fp32: the parameters an instantiator binds and every pin,
+#	held to the tools' elaboration by ./run_tests.sh facts arith/int_to_fp32.
+# @author	Thomas Keller <github@tafk.dev>
+#
+# Combinational: no clock, no reset.
+#############################################################################
+
+param	WIDTH	{int unsigned}
+param	SIGNED	bit
+
+pin	ival	in	-tie {0}
+pin	fval	out
+
+case	base	{WIDTH {8} SIGNED {1}}	-widths {ival {8} fval {32}}
+case	width	{WIDTH {12}}	-from base	-widths {ival {12} fval {32}}
+case	unsigned	{SIGNED {0}}	-from base

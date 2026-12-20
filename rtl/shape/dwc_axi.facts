@@ -1,0 +1,29 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dwc_axi: parameters, pins and elaboration cases, held to the tools
+#	by ./run_tests.sh facts shape/dwc_axi.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+# vpc checks PI=IBITS, PO=OBITS and N=IBITS*OBITS for nonzero values.
+param	IBITS	{int unsigned}	-min 1
+param	OBITS	{int unsigned}	-min 1
+
+unstated relation {IBITS OBITS} {dwc_axi.sv:30 vpc.sv:57} {vpc requires its N = IBITS*OBITS unsigned product to be nonzero}
+
+clock	ap_clk
+# At IBITS = OBITS, vpc is combinational and reset does not clear
+# m_axis_tvalid (dwc_axi.sv:30, vpc.sv:92-99).
+# The case set omits this combinational binding: the unscoped reset-level
+# check reports a contradiction when valid follows the input in reset.
+reset	ap_rst_n
+stream	s_axis	receiver
+stream	m_axis	transmitter
+
+case	base	{IBITS {8} OBITS {16}}	-widths {s_axis_tdata {8} m_axis_tdata {16}}
+case	obits	{OBITS {32}}	-from base	-widths {s_axis_tdata {8} m_axis_tdata {32}}
+
+case general {IBITS {24} OBITS {16}} -from base -widths {s_axis_tdata {24} m_axis_tdata {16}}
+case nonbyte {IBITS {3} OBITS {5}} -from base -widths {s_axis_tdata {8} m_axis_tdata {8}}

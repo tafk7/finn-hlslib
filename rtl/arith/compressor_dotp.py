@@ -662,6 +662,8 @@ def schedule_for(key: DotpKey) -> DotpSchedule:
 #     lines 3..K+2    family simd ww aw sw sa accu comb acc_kind products enable preload
 #                     words pool pipe rst_sig en_neg_sig input_width comp_width
 #                     lines len name
+#     line K+3        optional: "record <binding>", the binding the index was
+#                     generated for; compress_dotp reads the K entries alone
 #
 # All fields are non-negative integers below 2**31 (CR-1290740), separated by
 # single spaces (CR-1290738); `len` is the length of the file `name` (CR-1290712,
@@ -671,13 +673,19 @@ _DOTP_MAGIC = "CSDOTP 1"
 
 
 def write_dotp_cache(
-    path: str | Path, entries: Iterable[tuple[DotpKey, DotpSchedule]]
+    path: str | Path,
+    entries: Iterable[tuple[DotpKey, DotpSchedule]],
+    record: str | None = None,
 ) -> list[Path]:
-    """Writes the index ``path`` and one schedule file per key beside it.
+    """Writes the index ``path`` and one schedule file per key beside it. With
+    ``record``, the binding the index was generated for (one line), a last line
+    ``record <binding>`` follows the entries.
 
     Returns:
         The written files, the index first.
     """
+    if record is not None and "\n" in record:
+        raise ValueError("write_dotp_cache: a record is one line")
     path = Path(path)
     unique: dict[DotpKey, DotpSchedule] = {}
     for k, s in entries:
@@ -706,6 +714,8 @@ def write_dotp_cache(
             len(name),
         )
         index.append(" ".join([k.family, *map(str, k.fields()), *map(str, meta), name]))
+    if record is not None:
+        index.append(f"record {record}")
     path.write_text("\n".join(index) + "\n")
     return files
 

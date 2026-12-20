@@ -739,6 +739,13 @@ class Facts(unittest.TestCase):
         with Tree({**self.TOP, "g/top.facts": text}):
             return abc_reader.facts("g/top")
 
+    def assertReads(self, text: str) -> "abc_reader.Facts":
+        """The facts of `text`, which the reader must not refuse."""
+        try:
+            return self.read(text)
+        except abc_reader.Refusal as refusal:
+            self.fail(f"the reader refuses them: {refusal}")
+
     def assertRefused(self, text: str, message: str) -> None:
         """Reading a facts file of `text` raises a ValueError whose message starts with
         `message`, `{path}` replaced by the file's path."""
@@ -762,7 +769,7 @@ class Facts(unittest.TestCase):
             # a top
             param\tW\t{int unsigned}\t-min 1 -max 64
             param\tD\tlogic\t-packed {W} -dims {N {2 * N}} -default
-            param\tN\t{int unsigned}\t-default -tied {W} -alone {3}
+            param\tN\t{int unsigned}\t-default -pow2 -max 8
             param\tS\tuntyped\t-default -values {"a" {"b c"} "1" 1} -synthesis {"a"}
             param\tF\tstring\t-default -opens prefix -missing ignored
             clock\tap_clk
@@ -779,6 +786,8 @@ class Facts(unittest.TestCase):
             \t-generate {@python@ @src@/gen.py {a b}}
             case\tnarrow\t{W {4} S {"b c"}}\t-from base -omit {D} -views {simulation} -part xc7z020clg400-1
             mismatch\tm\tp\t{top.sv:10 top.sv:12}\t{truncated by design}
+            tie\tW\t{2}\t-with {N {2} S {"1"}}\t-from narrow
+            unstated\trelation\t{W N}\t{top.sv:3 top.sv:5}\t{W is a multiple of N}
             """
         )
         self.assertEqual(f.top, "top")
@@ -788,7 +797,7 @@ class Facts(unittest.TestCase):
             (w.type, w.minimum, w.maximum, w.default, w.line), ("int unsigned", 1, 64, False, 2)
         )
         self.assertEqual((d.packed, d.dims, d.default), (("W",), ("N", "2 * N"), True))
-        self.assertEqual((n.tied, n.alone), (("W",), 3))
+        self.assertEqual((n.pow2, n.maximum, n.minimum), (True, 8, None))
         self.assertEqual((s.type, s.values, s.synthesis), ("untyped", ("a", "b c", "1", 1), ("a",)))
         self.assertEqual((fp.opens, fp.missing), ("prefix", "ignored"))
         r = abc_reader
@@ -830,6 +839,17 @@ class Facts(unittest.TestCase):
         self.assertEqual(
             (m.module, m.port, m.sites, m.reason, m.line),
             ("m", "p", (("top.sv", 10), ("top.sv", 12)), "truncated by design", 20),
+        )
+        (tie,) = f.ties
+        self.assertEqual(
+            (tie.name, tie.value, tie.partners, tie.anchor, tie.line),
+            ("W", 2, (("N", 2), ("S", "1")), "narrow", 21),
+        )
+        self.assertEqual(tie.texts, {"W": "2", "N": "2", "S": '"1"'})
+        (u,) = f.unstated
+        self.assertEqual(
+            (u.kind, u.names, u.sites, u.text, u.line),
+            ("relation", ("W", "N"), (("top.sv", 3), ("top.sv", 5)), "W is a multiple of N", 22),
         )
 
     def test_values_verbatim(self):
@@ -916,6 +936,21 @@ class Facts(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 abc_reader.literal(text)
 
+    def test_binding_record(self):
+        # a binding's record: no strings, values decoded and sorted by name, so the
+        # spelling of a literal and the products' directory do not change it
+        for binding in (
+            [("W", "8"), ("C", "'{1, 2}"), ("CACHE", '"/a/x.idx"'), ("B", "1'b1")],
+            [("B", "1"), ("CACHE", '"/b/x.idx"'), ("W", "32'h8"), ("C", "'{1,2}")],
+        ):
+            with self.subTest(binding=binding):
+                self.assertEqual(abc_reader.binding_record(binding), "B=1 C='{1, 2} W=8")
+        self.assertEqual(abc_reader.binding_record([("N", '\'{"a", 1}')]), "")
+        self.assertEqual(
+            abc_reader.binding_record([("D", "'{default: 32'd2}"), ("E", "'{default:'{1,2}}")]),
+            "D='{default: 2} E='{default: '{1, 2}}",
+        )
+
     def test_no_facts_file(self):
         with Tree(self.TOP), self.assertRaises(FileNotFoundError):
             abc_reader.facts("g/top")
@@ -932,7 +967,22 @@ class Facts(unittest.TestCase):
                 "param W int -packed {4}\n",
                 "{path}:1: param W: -packed is for a bit or logic vector",
             ),
-            ("param W string -min 1\n", "{path}:1: param W: -min and -max bound an integral type"),
+            (
+                "param W string -min 1\n",
+                "{path}:1: param W: -min, -max and -pow2 bound an integral type",
+            ),
+            (
+                "param W string -pow2\n",
+                "{path}:1: param W: -min, -max and -pow2 bound an integral type",
+            ),
+            (
+                "param W int -dims {2} -min 1\n",
+                "{path}:1: param W: -min, -max and -pow2 bound a scalar",
+            ),
+            ("param W int -pow2 -values {1 2}\n", "{path}:1: param W: -pow2 or -values, not both"),
+            ("param W int -pow2 -min 3\n", "{path}:1: param W: -min 3 is no power of two"),
+            ("param W int -pow2 -max 0\n", "{path}:1: param W: -max 0 is no power of two"),
+            ("param W int -values {1 1}\n", "{path}:1: param W: -values names a value twice"),
             ("param W int -min abc -default\n", "{path}:1: param W: -min: abc: not a literal"),
             ("param W int -max 1.5\n", "{path}:1: param W: -max takes an integer"),
             ("param W int -min 10 -max 5\n", "{path}:1: param W: -min 10 lies above -max 5"),
@@ -946,12 +996,7 @@ class Facts(unittest.TestCase):
                 "param W int -values {1 2} -synthesis {3}\n",
                 "{path}:1: param W: -synthesis names values",
             ),
-            ("param W int -tied {V}\n", "{path}:1: param W: -tied and -alone go together"),
-            ("param W int -tied {V V} -alone {1}\n", "{path}:1: param W: -tied: a name given"),
-            (
-                'param W int\nparam S string -default -tied {W} -alone "bad"\n' + case,
-                '{path}:2: param S: -alone\'s value is braced, -alone {"bad"}',
-            ),
+            ("param W int -tied {V}\n", "{path}:1: unknown option -tied"),
             ("param W string -opens file\n", "{path}:1: param W: -opens and -missing go together"),
             (
                 "param W int -opens file -missing ignored\n",
@@ -967,7 +1012,10 @@ class Facts(unittest.TestCase):
             ("param W {int unsigned} {-default}\n", "{path}:1: -default is no option"),
             ("param W int\nparam W int\n", "{path}:2: param W stated twice"),
             ("param W bit -packed {V}\n" + case, "{path}:1: param W: extent V names no stated"),
-            ("param W int -tied {V} -alone {1}\n" + case, "{path}:1: param W: -tied names other"),
+            (
+                "param W int -pow2\ncase base {W {3}}\n",
+                "{path}:2: case base: W {3} lies outside its stated domain",
+            ),
             ("param W int\n", "{path}: no case"),
             (
                 "param W int\ncase base {W {8}} -from x\n",
@@ -1021,7 +1069,10 @@ class Facts(unittest.TestCase):
             ("clock\n", "{path}:1: clock takes a pin"),
             ("clock ap_clk -clock ap_clk\n", "{path}:1: clock takes a pin"),
             ("clock ap_clk\nclock ap_clk\n", "{path}:2: clock ap_clk declared twice"),
-            ("reset ap_rst_n\n" + case, "{path}:1: reset ap_rst_n: its clock ap_clk is declared"),
+            (
+                "clock clk\nreset ap_rst_n\n" + case,
+                "{path}:2: reset ap_rst_n: its clock ap_clk is declared by no clock line",
+            ),
             (
                 "clock ap_clk\nstream s_x receiver -clock no_such_clk\n",
                 "{path}:2: stream s_x: its clock no_such_clk is declared by no clock line",
@@ -1124,6 +1175,463 @@ class FactsOptions(unittest.TestCase):
             self.HEAD + "case\tbase\t{W {1}}\t-options {x x}\n",
             "{path}:2: case base: -options: a name given twice",
         )
+
+
+class FactsRefused(unittest.TestCase):
+    """A case the tools must refuse is one change from the accepted case `-from` names:
+    one parameter moved (`-refused`, with `-mentions <NAME>` where its error message
+    names a parameter), or an option withheld at the same values (`-lacks`); by each of
+    its tools in each of its views that tool elaborates."""
+
+    TOP: ClassVar[dict[str, str]] = {
+        "g/top.abc": "import -option x a\nread_sv top.sv\n",
+        "g/a.abc": "read_sv a.sv\n",
+    }
+    read = Facts.read
+    assertReads = Facts.assertReads
+    assertRefused = Facts.assertRefused
+    HEAD = (
+        "param\tW\t{int unsigned}\t-min 1\nparam\tV\tbit\t-default\n"
+        "case\tbase\t{W {8}}\t-options {x}\n"
+    )
+
+    def test_statements(self):
+        f = self.assertReads(
+            self.HEAD + "case\tzero\t{W {0}}\t-from base\t-refused\t-mentions W\n"
+            "case\tsim\t{V {1}}\t-from base\t-refused\t-tools {xsim}\n"
+            "case\tunit\t{}\t-from base\t-options {}\t-lacks {leaf other}\t-tools {vivado}\n"
+            "case\tafter\t{W {4}}\t-from zero\n"
+        )
+        base, zero, _sim, unit, after = f.cases
+        self.assertEqual(
+            [(c.refused, c.mentions, c.lacks, c.tools, c.parent, c.accepted) for c in f.cases],
+            [
+                (False, None, (), ("xsim", "vivado"), None, True),
+                (True, "W", (), ("xsim", "vivado"), "base", False),
+                (True, None, (), ("xsim",), "base", False),
+                (False, None, ("leaf", "other"), ("vivado",), "base", False),
+                (False, None, (), ("xsim", "vivado"), "zero", True),
+            ],
+        )
+        # W 0 lies below -min 1: a case the tools refuse may lie outside a domain
+        self.assertEqual(zero.parameters, {"W": 0})
+        self.assertEqual((unit.options, unit.parameters), ((), {"W": 8}))
+        self.assertEqual(
+            [c.elaborations for c in f.cases],
+            [
+                (("synthesis", "xsim"), ("synthesis", "vivado"), ("simulation", "xsim")),
+                (("synthesis", "xsim"), ("synthesis", "vivado"), ("simulation", "xsim")),
+                (("synthesis", "xsim"), ("simulation", "xsim")),
+                (("synthesis", "vivado"),),
+                (("synthesis", "xsim"), ("synthesis", "vivado"), ("simulation", "xsim")),
+            ],
+        )
+        self.assertEqual(f.accepted, (base, after))
+
+    def test_refusals(self):
+        for text, message in [
+            (
+                "case\tr\t{W {0}}\t-from base\t-refused\t-lacks {leaf}\n",
+                "{path}:4: case r: a case is refused for one reason, -refused or -lacks",
+            ),
+            ("case\tr\t{W {0}}\t-from base\t-refused W\n", "{path}:4: W is no option"),
+            (
+                "case\tr\t{W {0}}\t-from base\t-refused\t-mentions X\n",
+                "{path}:4: case r: -mentions X, which is no stated parameter",
+            ),
+            (
+                "case\tr\t{W {0}}\t-from base\t-mentions W\n",
+                "{path}:4: case r: -mentions names a parameter, with -refused",
+            ),
+            ("case\tr\t{}\t-from base\t-lacks {}\n", "{path}:4: case r: -lacks takes"),
+            (
+                "case\tr\t{}\t-from base\t-tools {xsim}\n",
+                "{path}:4: case r: -tools names the tools that refuse a case",
+            ),
+            (
+                "case\tr\t{W {0}}\t-from base\t-refused\t-tools {modelsim}\n",
+                "{path}:4: case r: -tools among xsim vivado",
+            ),
+            (
+                (
+                    "case\ts\t{W {2}}\t-from base\t-views {simulation}\n"
+                    "case\tr\t{W {0}}\t-from s\t-refused\t-tools {vivado}\n"
+                ),
+                "{path}:5: case r: -tools {vivado} elaborates the synthesis view alone",
+            ),
+            (
+                "case\tr\t{W {0}}\t-from base\t-refused\t-widths {count {4}}\n",
+                "{path}:4: case r: -widths: the tools read no pin of a case they refuse",
+            ),
+            (
+                "case\tr\t{W {0}}\t-refused\t-options {x}\n",
+                "{path}:4: case r: a refused case names the accepted case it changes, -from",
+            ),
+            (
+                ("case\tz\t{W {0}}\t-from base\t-refused\ncase\tr\t{V {1}}\t-from z\t-refused\n"),
+                "{path}:5: case r: a refused case names the accepted case it changes",
+            ),
+            (
+                "case\tr\t{W {0} V {1}}\t-from base\t-refused\n",
+                "{path}:4: case r: -refused moves one parameter of its parent, not V W",
+            ),
+            (
+                "case\tr\t{W {8}}\t-from base\t-refused\n",
+                "{path}:4: case r: -refused moves one parameter of its parent, not none",
+            ),
+            (
+                "case\tr\t{W {0}}\t-from base\t-refused\t-views {simulation}\n",
+                "{path}:4: case r: -views: a refused case keeps its parent's values",
+            ),
+            (
+                "case\tr\t{W {0}}\t-from base\t-refused\t-part xc7z020clg400-1\n",
+                "{path}:4: case r: -part: a refused case keeps",
+            ),
+            (
+                "case\tr\t{V {1}}\t-from base\t-refused\t-omit {W}\n",
+                "{path}:4: case r: -omit: a refused case keeps",
+            ),
+            (
+                "case\tr\t{W {0}}\t-from base\t-refused\t-options {}\n",
+                "{path}:4: case r: -options: a refused case keeps its parent's options",
+            ),
+            (
+                "case\tr\t{W {2}}\t-from base\t-options {}\t-lacks {leaf}\n",
+                "{path}:4: case r: -lacks withholds an option at its parent's values",
+            ),
+            (
+                "case\tr\t{}\t-from base\t-lacks {leaf}\n",
+                "{path}:4: case r: -lacks withholds an option its parent -from takes",
+            ),
+        ]:
+            with self.subTest(text=text):
+                self.assertRefused(self.HEAD + text, message)
+
+
+class FactsTies(unittest.TestCase):
+    """A tie: from its anchor case, the parameter moved with its partners, alone, and
+    with every partner but one."""
+
+    TOP = Facts.TOP
+    read = Facts.read
+    assertReads = Facts.assertReads
+    assertRefused = Facts.assertRefused
+    HEAD = (
+        "param\tC\t{int unsigned}\nparam\tPE\t{int unsigned}\t-default\n"
+        "param\tM\tstring\t-default\nparam\tA\tint\t-dims {2}\t-default\n"
+        "case\tbase\t{C {8} PE {4}}\ncase\tother\t{C {6} PE {2}}\n"
+    )
+
+    def test_statements(self):
+        f = self.assertReads(
+            self.HEAD + "tie\tC\t{6}\t-with {PE {3}}\n"
+            'tie\tPE\t{3}\t-with {C {9} M {"x"} A {\'{1, 2}}}\t-from other\n'
+            "tie\tC\t{12}\t-with {PE {3}}\n"
+        )
+        a, b, c = f.ties
+        self.assertEqual(
+            (a.name, a.value, a.partners, a.anchor, a.line), ("C", 6, (("PE", 3),), None, 7)
+        )
+        self.assertEqual(
+            (b.partners, b.anchor, b.texts),
+            (
+                (("C", 9), ("M", "x"), ("A", (1, 2))),
+                "other",
+                {"PE": "3", "C": "9", "M": '"x"', "A": "'{1, 2}"},
+            ),
+        )
+        self.assertEqual((c.name, c.value), ("C", 12))
+
+    def test_refusals(self):
+        for text, message in [
+            ("tie\tC\n", "{path}:7: tie takes a name, its braced value and -with"),
+            ("tie\tC\t6\t-with {PE {3}}\n", "{path}:7: tie takes a name, its braced value"),
+            ("tie\tC\t{6}\n", "{path}:7: tie C: -with {<NAME> {<v>} ...} names its partners"),
+            ("tie\tC\t{6}\t-with {}\n", "{path}:7: tie C: -with names one partner or more"),
+            ("tie\tC\t{6}\t-with {C {7}}\n", "{path}:7: tie C: -with names one partner or more"),
+            ("tie\tC\t{6}\t-with {PE 3}\n", "{path}:7: tie C: -with: PE's value is braced"),
+            ("tie\tX\t{6}\t-with {PE {3}}\n", "{path}:7: tie X: X is no stated parameter"),
+            ("tie\tC\t{6}\t-with {Q {3}}\n", "{path}:7: tie C: Q is no stated parameter"),
+            ("tie\tC\t{-6}\t-with {PE {3}}\n", "{path}:7: tie C: C {-6} is no value of int"),
+            ("tie\tC\t{6}\t-with {PE {3}}\t-from none\n", "{path}:7: tie C: -from none, which"),
+            (
+                "tie\tC\t{6}\t-with {PE {4}}\n",
+                "{path}:7: tie C: PE {4} is case base's own value: a tie moves each",
+            ),
+            (
+                "tie\tC\t{6}\t-with {PE {3}}\t-from other\n",
+                "{path}:7: tie C: C {6} is case other's own value",
+            ),
+            (
+                "case\tr\t{C {0}}\t-from base\t-refused\ntie\tC\t{6}\t-with {PE {3}}\t-from r\n",
+                "{path}:8: tie C: -from r, which is no case the tools accept",
+            ),
+            ("tie\tC\t{6}\t-with {PE {3}}\t-alone {1}\n", "{path}:7: unknown option -alone"),
+        ]:
+            with self.subTest(text=text):
+                self.assertRefused(self.HEAD + text, message)
+
+
+class FactsConsistent(unittest.TestCase):
+    """What the reader refuses so that the check never witnesses another value than the
+    file states, nor a contract the file contradicts: a literal keeps its width and
+    signedness, a bound its type cannot hold, an explicit empty list, a pin two lines
+    declare once expanded, a tie that moves a parameter outside its domain."""
+
+    TOP = Facts.TOP
+    read = Facts.read
+    assertReads = Facts.assertReads
+    assertRefused = Facts.assertRefused
+    PINS = "clock\tap_clk\npin\ty\tout\n"
+
+    def test_based_literals_keep_width_and_sign(self):
+        self.assertEqual(abc_reader.literal("4'shf"), -1)
+        self.assertEqual(abc_reader.literal("'shffffffff"), -1)
+        self.assertEqual(abc_reader.literal("4'sb0111"), 7)
+        self.assertEqual(abc_reader.literal("32'hBA7AD2CA"), 3128611530)
+        for text, message in [
+            ("2'd4", "2'd4: 4 does not fit its 2 bits"),
+            ("1'b2", "1'b2: 2 is no digit of base 'b"),
+            ("4'bx01z", "4'bx01z: x z is no digit of base 'b"),
+            ("0'd0", "0'd0: a literal of no bits"),
+            ("'h1_0000_0000", "'h1_0000_0000: 4294967296 does not fit 32 bits, unsized"),
+        ]:
+            with self.subTest(text=text), self.assertRaises(abc_reader.Refusal) as caught:
+                abc_reader.literal(text)
+            self.assertEqual(str(caught.exception), message)
+
+    def test_a_malformed_literal_names_file_and_line(self):
+        self.assertRefused(
+            self.PINS + "param\tW\t{int unsigned}\ncase\tok\t{W {1'b2}}\n",
+            "{path}:4: case ok: W: 1'b2: 2 is no digit of base 'b",
+        )
+
+    def test_bounds_and_values_its_type_holds(self):
+        for text, message in [
+            ("param\tW\t{int unsigned}\t-min -1", "{path}:3: param W: -min -1 is no value of int"),
+            ("param\tW\tint\t-max 2147483648", "{path}:3: param W: -max 2147483648 is no value"),
+            ("param\tW\tbit\t-max 2", "{path}:3: param W: -max 2 is no value of bit"),
+            ("param\tW\tbit\t-packed {2}\t-values {0 4}", "{path}:3: param W: 4 is no value"),
+            ("param\tW\t{int unsigned}\t-values {}", "{path}:3: param W: -values {} names no"),
+            ("param\tW\tbit\t-synthesis {}", "{path}:3: param W: -synthesis {} names no"),
+        ]:
+            with self.subTest(text=text):
+                self.assertRefused(self.PINS + text + "\ncase\tok\t{W {1}}\n", message)
+        f = self.assertReads(
+            self.PINS + "param\tW\tbit\t-packed {2}\t-values {0 1 2 3}\ncase\tok\t{W {1}}\n"
+        )
+        self.assertEqual(f.param("W").values, (0, 1, 2, 3))
+
+    def test_a_pin_two_lines_declare(self):
+        self.assertRefused(
+            self.PINS + "pin\tap_clk\tin\nparam\tW\tbit\ncase\tok\t{W {1}}\n",
+            "{path}:3: pin ap_clk: declares ap_clk, which clock ap_clk at line 1 declares",
+        )
+        self.assertRefused(
+            self.PINS + "pin\ts_axis_tdata\tin\nstream\ts_axis\treceiver\n"
+            "param\tW\tbit\ncase\tok\t{W {1}}\n",
+            "{path}:4: stream s_axis: declares s_axis_tdata, which pin s_axis_tdata at line 3",
+        )
+
+    def test_a_tie_beyond_its_partners_domain(self):
+        head = (
+            self.PINS + "param\tW\t{int unsigned}\nparam\tQ\t{int unsigned}\t-default -max 1\n"
+            "param\tS\tbit\t-default -synthesis {0}\ncase\tok\t{W {2}}\n"
+        )
+        self.assertRefused(
+            head + "tie\tW\t{4}\t-with {Q {3}}\n",
+            "{path}:7: tie W: Q {3} lies outside its stated domain",
+        )
+        self.assertRefused(
+            head + "tie\tW\t{4}\t-with {S {1}}\n",
+            "{path}:7: tie W: S {1} lies outside its stated domain",
+        )
+        self.assertReads(
+            head + "case\tsim\t{}\t-from ok\t-views {simulation}\n"
+            "tie\tW\t{4}\t-with {S {1}}\t-from sim\n"
+        )
+
+    def test_scoped_refused_sides(self):
+        f = self.assertReads(
+            self.PINS + "param\tW\t{int unsigned}\t-min {3 simulation} -max {8 generator}\n"
+            "param\tQ\t{int unsigned}\t-default\n"
+            "case\tok\t{W {4}}\n"
+            "case\tlow\t{W {1 generator}}\t-from ok\t-refused\n"
+            "tie\tW\t{6 generator}\t-with {Q {2}}\n"
+        )
+        w = f.param("W")
+        self.assertEqual(
+            (w.minimum, w.min_scope, w.maximum, w.max_scope), (3, "simulation", 8, "generator")
+        )
+        self.assertEqual((f.case("low").texts["W"], f.case("low").scope), ("1", "generator"))
+        (tie,) = f.ties
+        self.assertEqual((tie.value, tie.texts["W"], tie.scope), (6, "6", "generator"))
+        for text, message in [
+            (
+                "case\tx\t{W {5 simulation}}\t-from ok\n",
+                "{path}:6: case x: a scope follows the value",
+            ),
+            (
+                "case\tx\t{W {1} Q {2 simulation}}\t-from ok\t-refused\n",
+                "{path}:6: case x: -refused moves one parameter",
+            ),
+            (
+                "case\tx\t{W {1 generator}}\t-from ok\t-refused\t-mentions W\n",
+                "{path}:6: case x: -mentions: a generator's refusal prints no message",
+            ),
+            (
+                "case\tx\t{W {1 simulation}}\t-from ok\t-refused\t-tools {xsim}\n",
+                "{path}:6: case x: -tools or a scope names who refuses it, not both",
+            ),
+            ("tie\tW\t{6}\t-with {Q {2 generator}}\n", "{path}:6: tie W: -with: a scope follows"),
+        ]:
+            with self.subTest(text=text):
+                self.assertRefused(
+                    self.PINS + "param\tW\t{int unsigned}\nparam\tQ\t{int unsigned}\t-default\n"
+                    "case\tok\t{W {4}}\n" + text,
+                    message,
+                )
+
+
+class FactsWiring(unittest.TestCase):
+    """A reset's active level and a stream whose pins are not named after it."""
+
+    TOP = Facts.TOP
+    read = Facts.read
+    assertRefused = Facts.assertRefused
+    HEAD = "param\tW\t{int unsigned}\ncase\tbase\t{W {8}}\nclock\tclk\n"
+
+    def test_statements(self):
+        f = self.read(
+            self.HEAD + "reset\trst\t-clock clk\t-active high\nreset\tap_rst_n\t-clock clk\n"
+            "stream\tinput\treceiver\t-pins {tdata idat tvalid ivld tready irdy}\t-clock clk\n"
+            "stream\tm_axis\ttransmitter\t-with {tlast}\t-clock clk\n"
+        )
+        rst, rst_n, s, m = f.declarations[1:]
+        self.assertEqual((rst.active, rst_n.active), ("high", "low"))
+        self.assertEqual(s.signals, {"tdata": "idat", "tvalid": "ivld", "tready": "irdy"})
+        self.assertEqual(
+            m.signals,
+            {
+                "tdata": "m_axis_tdata",
+                "tvalid": "m_axis_tvalid",
+                "tready": "m_axis_tready",
+                "tlast": "m_axis_tlast",
+            },
+        )
+
+    def test_refusals(self):
+        for text, message in [
+            ("reset\trst\t-clock clk\t-active rising\n", "{path}:4: reset rst: -active low|high"),
+            (
+                "stream\tx\treceiver\t-pins {tdata idat tvalid ivld}\t-clock clk\n",
+                "{path}:4: stream x: -pins names the pin of each of its signals",
+            ),
+            (
+                (
+                    "stream\tx\treceiver\t-pins {tdata idat tvalid ivld tready irdy}"
+                    "\t-with {tlast}\t-clock clk\n"
+                ),
+                "{path}:4: stream x: -pins names the pin of each of its signals, {tdata <pin>",
+            ),
+            (
+                "stream\tx\treceiver\t-pins {tdata idat tvalid ivld tready}\t-clock clk\n",
+                "{path}:4: stream x: -pins names the pin of each",
+            ),
+        ]:
+            with self.subTest(text=text):
+                self.assertRefused(self.HEAD + text, message)
+
+
+class FactsUnstated(unittest.TestCase):
+    """A guard the format cannot state, listed with its parameters and source lines."""
+
+    TOP = Facts.TOP
+    read = Facts.read
+    assertRefused = Facts.assertRefused
+    HEAD = "param\tC\t{int unsigned}\nparam\tPE\t{int unsigned}\ncase\tbase\t{C {8} PE {4}}\n"
+
+    def test_statements(self):
+        f = self.read(
+            self.HEAD + "unstated\trelation\t{C PE}\t{top.sv:7}\t{C is a multiple of PE}\n"
+            "unstated\telement\t{C}\t{a/b.sv:9 top.sv:2}\t{each element is above zero}\n"
+        )
+        self.assertEqual(
+            [(u.kind, u.names, u.sites, u.text, u.line) for u in f.unstated],
+            [
+                ("relation", ("C", "PE"), (("top.sv", 7),), "C is a multiple of PE", 4),
+                (
+                    "element",
+                    ("C",),
+                    (("a/b.sv", 9), ("top.sv", 2)),
+                    "each element is above zero",
+                    5,
+                ),
+            ],
+        )
+
+    def test_refusals(self):
+        for text, message in [
+            ("unstated\tcondition\t{C}\t{top.sv:1}\t{x}\n", "{path}:4: unstated takes element"),
+            ("unstated\trelation\t{C}\t{top.sv:1}\n", "{path}:4: unstated takes element"),
+            ("unstated\trelation\t{}\t{top.sv:1}\t{x}\n", "{path}:4: unstated names the"),
+            ("unstated\trelation\t{C}\t{top.sv}\t{x}\n", "{path}:4: unstated: top.sv is no"),
+            ("unstated\trelation\t{C}\t{}\t{x}\n", "{path}:4: unstated names its sites"),
+            ("unstated\trelation\t{C}\t{top.sv:1}\t{ }\n", "{path}:4: unstated names its sites"),
+            ("unstated\trelation\t{X}\t{top.sv:1}\t{x}\n", "{path}:4: unstated: X is no stated"),
+        ]:
+            with self.subTest(text=text):
+                self.assertRefused(self.HEAD + text, message)
+
+
+class FactsClockless(unittest.TestCase):
+    """A top without a clock line is clockless: its streams and pins name no clock,
+    and it declares no reset, no bus and no -clock."""
+
+    TOP = Facts.TOP
+    read = Facts.read
+    assertReads = Facts.assertReads
+    assertRefused = Facts.assertRefused
+    CASE = "param\tW\t{int unsigned}\ncase\tbase\t{W {8}}\n"
+
+    def test_streams_and_pins(self):
+        f = self.assertReads(
+            self.CASE + "stream\ts_axis\treceiver\nstream\tm_axis\ttransmitter\n"
+            "pin\tival\tin\t-tie {0}\npin\tfval\tout\n"
+        )
+        r = abc_reader
+        self.assertEqual(
+            f.declarations,
+            (
+                r.Stream("s_axis", "receiver", 3, (), None),
+                r.Stream("m_axis", "transmitter", 4, (), None),
+                r.Pin("ival", "in", 5, None, 0),
+                r.Pin("fval", "out", 6, None),
+            ),
+        )
+        self.assertTrue(f.clockless)
+        self.assertFalse(self.read(self.CASE + "clock\tap_clk\n").clockless)
+
+    def test_a_clocked_top_defaults_its_lines_to_ap_clk(self):
+        f = self.read(self.CASE + "stream\ts_axis\treceiver\nclock\tap_clk\n")
+        self.assertEqual(f.declarations[0].clock, "ap_clk")
+
+    def test_registered_lines_refused(self):
+        for text, message in [
+            ("reset\tap_rst_n\n", "{path}:3: reset ap_rst_n: a reset, but no clock line"),
+            ("axilite\n", "{path}:3: axilite s_axilite: a registered bus, but no clock line"),
+            ("aximm\tddr\t-read\n", "{path}:3: aximm ddr: a registered bus, but no clock"),
+            (
+                "stream\ts_axis\treceiver\t-clock ap_clk\n",
+                "{path}:3: stream s_axis: registered to the clock ap_clk, but no clock line",
+            ),
+            (
+                "pin\tgo\tin\t-clock clk\n",
+                "{path}:3: pin go: registered to the clock clk, but no clock line",
+            ),
+        ]:
+            with self.subTest(text=text):
+                self.assertRefused(self.CASE + text, message)
 
 
 class FactsWithoutOptions(unittest.TestCase):

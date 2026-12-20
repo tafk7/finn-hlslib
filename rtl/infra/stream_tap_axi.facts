@@ -1,0 +1,40 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	stream_tap_axi: forwarded stream and repeating zero-extended tap.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param DATA_WIDTH {int unsigned}
+param TAP_REP {int unsigned} -default
+param TAP_WIDTH {int unsigned} -default
+
+# TAP_REP defaults to 1 and TAP_WIDTH to DATA_WIDTH. Each input beat is
+# forwarded once and repeated TAP_REP times on the tap. Both outputs hold
+# their own valid and data through backpressure. Tap high bits are zero.
+# All three tdata widths are exact bit counts, without byte rounding.
+# unguarded: DATA_WIDTH > 0 (stream_tap.sv:18,22,26,35,40); zero creates descending negative data ranges; enforced by nothing
+# unguarded: TAP_REP > 0 (stream_tap.sv:31,42,63,77); zero never starts a tap repetition; enforced by nothing
+# No upper bound is guarded. DATA_WIDTH can reach tool resource limits;
+# the repetition counter is at most 33 bits (stream_tap.sv:31).
+# The wrapper explicitly refuses TAP_WIDTH < DATA_WIDTH.
+# Unused inputs: s_axis_input_tdata = 0, s_axis_input_tvalid = 0;
+# an unused output may be drained with its tready = 1.
+
+unstated relation {TAP_WIDTH DATA_WIDTH} {stream_tap_axi.sv:42} {TAP_WIDTH must be at least DATA_WIDTH}
+tie DATA_WIDTH {12} -with {TAP_WIDTH {16}}
+
+clock ap_clk
+reset ap_rst_n
+stream s_axis_input receiver
+stream m_axis_output transmitter
+stream m_axis_tap transmitter
+
+case base {DATA_WIDTH {9}} -widths {s_axis_input_tdata {9} m_axis_output_tdata {9} m_axis_tap_tdata {9}}
+case wide_tap {TAP_WIDTH {16}} -from base -widths {s_axis_input_tdata {9} m_axis_output_tdata {9} m_axis_tap_tdata {16}}
+case width {DATA_WIDTH {12}} -from wide_tap -widths {s_axis_input_tdata {12} m_axis_output_tdata {12} m_axis_tap_tdata {16}}
+case repeat_two {TAP_REP {2}} -from base -widths {s_axis_input_tdata {9} m_axis_output_tdata {9} m_axis_tap_tdata {9}}
+case repeat_three {TAP_REP {3}} -from wide_tap -widths {s_axis_input_tdata {9} m_axis_output_tdata {9} m_axis_tap_tdata {16}}
+case one_bit {DATA_WIDTH {1} TAP_WIDTH {1}} -from base -widths {s_axis_input_tdata {1} m_axis_output_tdata {1} m_axis_tap_tdata {1}}
+case narrow_tap {TAP_WIDTH {8}} -from base -refused -mentions TAP_WIDTH

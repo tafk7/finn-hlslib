@@ -1,0 +1,83 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	input_gen: parameters, pins and elaboration cases, held to the tools
+#	by ./run_tests.sh facts shape/input_gen.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	DATA_WIDTH	{int unsigned}
+param	FM_SIZE	{int unsigned}
+param	D	{int unsigned}	-min 1
+param	DIMS	{int unsigned}	-dims {D}
+param	COEFS	{int unsigned}	-dims {D}
+param	I	{int unsigned}	-default
+param	P	{int unsigned}	-default
+# B is the unsigned product of PDIMS.
+param	PDIMS	{int unsigned}	-dims {P}	-default
+param	PCOEFS	{int unsigned}	-dims {P}	-default
+param	B	{int unsigned}	-default
+param	NB	{int unsigned}	-default
+param	K	{int unsigned}	-default
+param	SKEW	bit	-default
+param	Q	{int unsigned}	-default
+# G = 0 selects NB. DIMS and PDIMS list the outermost dimension first.
+# Output lane 0 occupies the least significant DATA_WIDTH bits; PDIMS
+# is flattened with its last dimension varying fastest.
+param	G	{int unsigned}	-default
+param	PHASE	{int unsigned}	-default
+param	ROW_OR	bit	-default
+param	ADDR_REG	bit	-default
+param	CAP	{int unsigned}	-default
+param	RAM_STYLE	untyped	-default
+param	READ_AHEAD_DEPTH	{int unsigned}	-default
+
+tie B {2} -with {PDIMS {'{2}}} -from nb
+tie PDIMS {'{2}} -with {B {2}} -from nb
+tie NB {1} -with {B {1} PDIMS {'{1}}} -from b
+tie NB {1} -with {I {1}} -from i
+tie CAP {0} -with {NB {1}} -from nb
+tie I {3} -with {NB {3} FM_SIZE {9}} -from i
+tie K {2} -with {I {1}} -from i
+unstated element {DIMS} {input_gen.sv:109} {every DIMS entry must be positive}
+unstated relation {B PDIMS} {input_gen.sv:114} {B must equal the unsigned product of PDIMS}
+unstated relation {B I NB} {input_gen.sv:119} {when B > 1 or I > 1 or NB > 1, NB must be at least B and I}
+unstated relation {I K NB FM_SIZE} {input_gen.sv:123} {when I > 1 in a banked buffer, K must be 1 and I must divide NB and FM_SIZE}
+unstated relation {B I NB CAP} {input_gen.sv:127} {when B > 1 or I > 1 or NB > 1, CAP must be nonzero}
+
+unstated relation {NB K SKEW Q G PHASE ROW_OR CAP B I D DIMS COEFS P PDIMS PCOEFS} {input_gen.sv:698 input_gen.sv:905 input_gen.sv:913} {the bank and row mapping must be conflict-free for the read nest and CAP must cover its live atoms; checked only in simulation, at run time}
+
+clock	clk
+reset	rst	-clock clk	-active high
+stream	i	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock clk
+stream	o	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
+pin	olst	out	-clock clk
+pin	odone	out	-clock clk
+
+# Unused inputs: idat = 0, ivld = 0, ordy = 1.
+
+case	base	{DATA_WIDTH {8} FM_SIZE {8} D {3} DIMS {'{2, 3, 4}} COEFS {'{4, 0, 1}}}	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	width	{DATA_WIDTH {12}}	-from base	-widths {idat {12} odat {12} olst {3} odone {3}}
+case	fm	{FM_SIZE {16}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	d	{D {2} DIMS {'{3, 4}} COEFS {'{0, 1}}}	-from base	-widths {idat {8} odat {8} olst {2} odone {2}}
+case	dims	{DIMS {'{2, 2, 4}}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	coefs	{COEFS {'{4, 1, 1}}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	i	{I {2} NB {2} CAP {64}}	-from base	-widths {idat {16} odat {8} olst {3} odone {3}}
+case	ram	{RAM_STYLE {"block"}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	ahead	{READ_AHEAD_DEPTH {4}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	cap	{CAP {16}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	nb	{NB {2} CAP {64}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	k	{K {2}}	-from nb	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	skew	{SKEW {1}}	-from k	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	phase	{PHASE {3}}	-from nb	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	row_or	{ROW_OR {1}}	-from nb	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	addr_reg	{ADDR_REG {1}}	-from nb	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	q	{Q {2}}	-from skew	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	g	{G {1}}	-from skew	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	b	{B {2} NB {2} CAP {64} P {1} PDIMS {'{2}} PCOEFS {'{1}}}	-from base	-widths {idat {8} odat {16} olst {3} odone {3}}
+case	p	{P {2} PDIMS {'{1, 1}} PCOEFS {'{0, 0}}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	pdims	{PDIMS {'{2}} B {2} NB {2} CAP {64}}	-from base	-widths {idat {8} odat {16} olst {3} odone {3}}
+case	pcoefs	{PCOEFS {'{1}}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
+
+case rotate {I {2} NB {4} CAP {64}} -from base -widths {idat {16} odat {8} olst {3} odone {3}}

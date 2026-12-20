@@ -61,11 +61,15 @@ function run_test {
 
 	if [ "$mode" = facts ]; then
 		# Each tool runs in a process of its own, its transcript in the check's work
-		# directory <group>/<top>.facts; only the facts the tools contradict reach
-		# this output
+		# directory <group>/<top>.facts, the whole report in its facts.log. The
+		# check's exit status is the test's (1 where a side is contradicted, the
+		# facts file is refused or a tool did not start; an incomplete side is
+		# listed, not failing), never a count of lines; its Error and Incomplete
+		# lines, anything it did not print as a side or a note, and its summary
+		# reach this output
 		(cd "$bld" && "$ABC_PYTHON" "$src/abc_facts.py" check "$1" "$1.facts") 2>&1 \
-			| exit "$(grep -icE '^(Error|Fatal): ')"
-		exit $((PIPESTATUS[0] + PIPESTATUS[1]))
+			| awk '!/^abc: facts / || /^abc: facts [^ ]+: (parts? |the check did not complete)/'
+		exit "${PIPESTATUS[0]}"
 	fi
 
 	# Use "^Error: " and "^Fatal: " lines to determine the error count if Vivado
