@@ -1,0 +1,69 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	memstream_axi: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	SETS	{int unsigned}
+param	DEPTH	{int unsigned}
+param	WIDTH	{int unsigned}
+param	INIT_FILE	untyped	-default	-opens file	-missing ignored
+param	RAM_STYLE	untyped	-default
+param	PUMPED_MEMORY	bit	-default
+param	HIGH_PERFORMANCE	bit	-default
+
+# PUMPED_MEMORY = 1 needs clk2x at twice clk, with coincident
+# rising edges. At PUMPED_MEMORY = 0, the second clock drives nothing and
+# may be tied low. The pumped INIT_FILE layout is SETS images, each with
+# 2*DEPTH words of ceil(WIDTH/2) bits (memstream_axi.sv:102-103,255-260).
+# At SETS = 1 the set-selector stream is ignored. Output data is padded
+# with zeros to whole bytes; only the low SET_BITS input bits are used.
+clock	clk
+clock	clk2x
+reset	rst	-clock clk	-active high
+# Unused AXI-Lite inputs: awvalid, awprot, awaddr, wvalid, wdata,
+# bready, arvalid, arprot, araddr and rready = 0; wstrb = 15.
+pin	awready	out	-clock clk
+pin	awvalid	in	-clock clk
+pin	awprot	in	-clock clk
+pin	awaddr	in	-clock clk
+pin	wready	out	-clock clk
+pin	wvalid	in	-clock clk
+pin	wdata	in	-clock clk
+pin	wstrb	in	-clock clk
+pin	bready	in	-clock clk
+pin	bvalid	out	-clock clk
+pin	bresp	out	-clock clk
+pin	arready	out	-clock clk
+pin	arvalid	in	-clock clk
+pin	arprot	in	-clock clk
+pin	araddr	in	-clock clk
+pin	rready	in	-clock clk
+pin	rvalid	out	-clock clk
+pin	rresp	out	-clock clk
+pin	rdata	out	-clock clk
+stream	s_axis_0	receiver	-pins {tdata s_axis_0_tdata tvalid s_axis_0_tvalid tready s_axis_0_tready}	-clock clk
+# Unused inputs: s_axis_0_tdata = 0, s_axis_0_tvalid = 0.
+stream	m_axis_0	transmitter	-pins {tdata m_axis_0_tdata tvalid m_axis_0_tvalid tready m_axis_0_tready}	-clock clk
+# Unused inputs: m_axis_0_tready = 1.
+
+case	base	{SETS {3} DEPTH {16} WIDTH {32}} \
+	-widths {m_axis_0_tdata {32} s_axis_0_tdata {8} awaddr {8} araddr {8} wdata {32} rdata {32}}
+case	sets	{SETS {1}}	-from base \
+	-widths {m_axis_0_tdata {32} s_axis_0_tdata {8} awaddr {6} araddr {6} wdata {32} rdata {32}}
+case	depth	{DEPTH {64}}	-from base \
+	-widths {m_axis_0_tdata {32} s_axis_0_tdata {8} awaddr {10} araddr {10} wdata {32} rdata {32}}
+case	width	{WIDTH {48}}	-from base \
+	-widths {m_axis_0_tdata {48} s_axis_0_tdata {8} awaddr {9} araddr {9} wdata {32} rdata {32}}
+case	init	{INIT_FILE {"m.dat"}}	-from base \
+	-widths {m_axis_0_tdata {32} s_axis_0_tdata {8} awaddr {8} araddr {8} wdata {32} rdata {32}}
+case	ram	{RAM_STYLE {"block"}}	-from base \
+	-widths {m_axis_0_tdata {32} s_axis_0_tdata {8} awaddr {8} araddr {8} wdata {32} rdata {32}}
+case	pumped	{PUMPED_MEMORY {1}}	-from base \
+	-widths {m_axis_0_tdata {32} s_axis_0_tdata {8} awaddr {8} araddr {8} wdata {32} rdata {32}}
+case	fast	{HIGH_PERFORMANCE {1}}	-from base \
+	-widths {m_axis_0_tdata {32} s_axis_0_tdata {8} awaddr {8} araddr {8} wdata {32} rdata {32}}
+
+mismatch	memstream	config_address	{memstream_axi.sv:142 memstream_axi.sv:265}	{The backend truncates the upper bits of the 32-bit address.}

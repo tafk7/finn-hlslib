@@ -1,0 +1,37 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	lastmarker_axi: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	DIRECTION_OUT	bit
+param	NUM_ITERS	{int unsigned}	-default
+param	DATA_WIDTH	{int unsigned}
+
+# Unused inputs: s_axis_tdata, s_axis_tvalid and s_axis_tlast = 0;
+# m_axis_tready = 1. Stream lines have no per-input tie option.
+clock	ap_clk
+# Interim pin form: active-low synchronous reset restores only the
+# TLAST counter when DIRECTION_OUT != 0 and NUM_ITERS > 1 (:41-46).
+# m_axis_tvalid follows s_axis_tvalid combinationally and is not cleared
+# by this reset (lastmarker_axi.sv:35). The reset form cannot scope a
+# reset to named state, so it cannot state this counter-only behavior.
+# A consumer connects ap_rst_n to its reset net and never ties it; the
+# inactive tie below is only for an unused pin in standalone checking.
+pin	ap_rst_n	in	-clock ap_clk	-tie {1}
+# s_axis_tlast is never read at any binding. At DIRECTION_OUT = 0,
+# m_axis_tlast is driven unknown; otherwise it marks every NUM_ITERS beat.
+# Both data buses are rounded up to whole bytes.
+stream	s_axis	receiver	-with {tlast}
+stream	m_axis	transmitter	-with {tlast}
+
+case	base	{DIRECTION_OUT {1} NUM_ITERS {4} DATA_WIDTH {8}} \
+	-widths {s_axis_tdata {8} m_axis_tdata {8}}
+case	in	{DIRECTION_OUT {0}}	-from base \
+	-widths {s_axis_tdata {8} m_axis_tdata {8}}
+case	iters	{}	-from base	-omit {NUM_ITERS} \
+	-widths {s_axis_tdata {8} m_axis_tdata {8}}
+case	width	{DATA_WIDTH {12}}	-from base \
+	-widths {s_axis_tdata {16} m_axis_tdata {16}}

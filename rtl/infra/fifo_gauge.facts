@@ -1,0 +1,29 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	fifo_gauge: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	WIDTH	{int unsigned}
+param	DATA_LOGFILE	untyped	-default
+param	LOG_VERBOSE	{int unsigned}	-default
+param	LOG_FLUSH_CYCLES	{int unsigned}	-default
+
+clock	clk
+reset	rst	-clock clk	-active high
+stream	input	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock clk
+# Unused inputs: idat = 0, ivld = 0.
+stream	output	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
+# Unused inputs: ordy = 1.
+pin	count	out	-clock clk
+pin	maxcount	out	-clock clk
+
+case	base	{WIDTH {8}}	-views {simulation} \
+	-widths {idat {8} odat {8} count {32}}
+case	width	{WIDTH {16}}	-from base	-views {simulation}
+case	logfile	{DATA_LOGFILE {"g.log"}}	-from base	-views {simulation}
+case	verbose	{LOG_VERBOSE {1}}	-from base	-views {simulation}
+case	flush	{LOG_FLUSH_CYCLES {100}}	-from base	-views {simulation}
+case	space	{DATA_LOGFILE {" "}}	-from base	-views {simulation}
