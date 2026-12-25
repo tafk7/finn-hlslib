@@ -951,6 +951,35 @@ class Facts(unittest.TestCase):
             "D='{default: 2} E='{default: '{1, 2}}",
         )
 
+    def test_unused_inputs(self):
+        # what each line states of an input nothing drives
+        text = textwrap.dedent(
+            """\
+            clock ap_clk
+            reset ap_rst_n
+            stream s_axis receiver -with {tlast tkeep}
+            stream m_axis transmitter
+            axilite -absent {AWPROT ARPROT}
+            aximm ddr -read
+            pin offset in -tie {5}
+            pin mode in
+            pin count out
+            case base {}
+            """
+        )
+        with Tree({**self.TOP, "g/top.facts": text}):
+            facts = abc_reader.facts("g/top")
+            got = abc_reader.unused(facts)
+            declared = abc_reader.declared_pins(facts)
+        self.assertEqual(
+            {n: v for n, v in got.items() if v != 0},
+            {"m_axis_tready": 1, "s_axilite_WSTRB": abc_reader.ONES, "offset": 5},
+        )
+        # every input but a clock, a reset and a pin whose line states none; no output
+        inputs = {n for n, e in declared.items() if e.direction == "in"}
+        self.assertEqual(inputs - set(got), {"ap_clk", "ap_rst_n", "mode"})
+        self.assertEqual(set(got) - inputs, set())
+
     def test_no_facts_file(self):
         with Tree(self.TOP), self.assertRaises(FileNotFoundError):
             abc_reader.facts("g/top")

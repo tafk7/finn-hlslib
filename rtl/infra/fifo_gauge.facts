@@ -22,7 +22,8 @@ pin	maxcount	out	-clock clk
 
 case	base	{WIDTH {8}}	-views {simulation} \
 	-widths {idat {8} odat {8} count {32}}
-case	width	{WIDTH {16}}	-from base	-views {simulation}
+case	width	{WIDTH {16}}	-from base	-views {simulation} \
+	-widths {idat {16} odat {16} count {32}}
 case	logfile	{DATA_LOGFILE {"g.log"}}	-from base	-views {simulation}
 case	verbose	{LOG_VERBOSE {1}}	-from base	-views {simulation}
 case	flush	{LOG_FLUSH_CYCLES {100}}	-from base	-views {simulation}

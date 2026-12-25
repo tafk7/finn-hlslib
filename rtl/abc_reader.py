@@ -49,7 +49,8 @@ may bind (`param`), the ties between them at named values (`tie`), every pin, by
 line per clock, reset, stream and bus and one per side-band pin (`clock`, `reset`,
 `stream`, `axilite`, `aximm`, `pin`), the cases at which the tools elaborate the top
 (`case`), the width mismatches inside it that are intended (`mismatch`) and the guards
-of the top the format cannot state (`unstated`). A braced word is taken verbatim; a
+of the top the format cannot state (`unstated`). `unused()` gives the value of each
+input nothing drives, as those lines state it. A braced word is taken verbatim; a
 case's values are name and braced-value pairs, each a SystemVerilog literal
 (`literal()`, `render()`). Where the top's closure declares options, each case states
 its selection, `-options {...}` or inherited by `-from`. A case with `-refused` (and
@@ -858,6 +859,35 @@ def declared_pins(facts: Facts) -> dict[str, Expected]:
             elif signal in BYTES_OF:
                 bytes_of = pin[: -len(signal)] + BYTES_OF[signal]
             out[pin] = Expected(direction, width, bytes_of, key, d.line)
+    return out
+
+
+#: what `unused()` gives a strobe: every bit one, whatever its width
+ONES = "ones"
+
+
+def unused(facts: Facts) -> dict[str, int | str]:
+    """What an instantiator gives each input nothing drives, by pin, as the pin's line
+    states it: a `pin` its `-tie`; an unused receiver's signals 0; an unused
+    transmitter's `tready` 1, so its data is dropped; and a bus no other end is
+    connected to no transfer, asked or answered: 0 on every input but a write strobe,
+    whose bits are all one (`ONES`). A clock, a reset and a `pin` line without `-tie`
+    give none: whoever instantiates the top drives them."""
+    declared = declared_pins(facts)
+    out: dict[str, int | str] = {}
+    for d in facts.declarations:
+        if isinstance(d, Pin):
+            if d.tie is not None:
+                out[d.name] = d.tie
+        elif isinstance(d, Stream):
+            if d.role == "transmitter":
+                out[d.signals["tready"]] = 1
+            else:
+                out.update({pin: 0 for s, pin in d.signals.items() if s != "tready"})
+        elif isinstance(d, (AxiLite, AxiMM)):
+            for pin, e in declared.items():
+                if e.key == (d.directive, d.named) and e.direction == "in":
+                    out[pin] = ONES if e.bytes_of else 0
     return out
 
 

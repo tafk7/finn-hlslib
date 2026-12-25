@@ -8,6 +8,7 @@
 #############################################################################
 
 param	N	{int unsigned}	-min 1
+# C is read by the check that PE divides it alone (requantf_decoupled.sv:53).
 param	C	{int unsigned}
 param	PE	{int unsigned}	-default	-min 1
 param	SIGNED_OUT	bit	-default

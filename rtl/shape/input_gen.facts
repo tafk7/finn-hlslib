@@ -81,3 +81,13 @@ case	pdims	{PDIMS {'{2}} B {2} NB {2} CAP {64}}	-from base	-widths {idat {8} oda
 case	pcoefs	{PCOEFS {'{1}}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
 
 case rotate {I {2} NB {4} CAP {64}} -from base -widths {idat {16} odat {8} olst {3} odone {3}}
+
+# A read-ahead depth above every buffer's, and the bank parameters where there is one bank
+case	ahead64	{READ_AHEAD_DEPTH {64}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	one_bank_k	{K {2}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	one_bank_skew	{SKEW {1}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	one_bank_q	{Q {2}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	one_bank_g	{G {1}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	one_bank_phase	{PHASE {3}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	one_bank_row_or	{ROW_OR {1}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}
+case	one_bank_addr_reg	{ADDR_REG {1}}	-from base	-widths {idat {8} odat {8} olst {3} odone {3}}

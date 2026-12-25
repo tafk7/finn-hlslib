@@ -276,10 +276,15 @@ parameter's `"1"` and `1` differ, and a value or extent with blanks is braced wh
 | `mismatch <module> <port> {<file>:<line> ...} <reason>` | A connection inside the top to `<module>`'s `<port>` whose ends differ in width, at those sites, intended for the reason given |
 | `unstated element\|relation {<NAME> ...} {<file>:<line> ...} <text>` | A guard of the top's closure the format cannot state (over an array's elements, or a relation between parameters, such as divisibility or order), the parameters it bears on, the lines that enforce it and what it requires |
 
-Every pin of the top belongs to one line. A `-clock` (`ap_clk` where a line names none) names a
-pin a `clock` line declares. A top without a `clock` line is declared clockless, as a
-combinational one is: its `stream` and `pin` lines name no clock, and it has no `reset`,
-`axilite` or `aximm` line and no `-clock`.
+Every pin of the top belongs to one line. The lines also state what an instantiator gives an input
+nothing drives, which `abc_reader.unused(facts)` returns by pin: a `pin` its `-tie`; an unused
+receiver's `tdata`, `tvalid`, `tlast` and `tkeep` 0, an unused transmitter's `tready` 1; and every
+input of an unconnected bus 0, but its write strobe all ones. A clock, a reset and a `pin` without
+`-tie` have none.
+
+A `-clock` (`ap_clk` where a line names none) names a pin a `clock` line declares. A top without
+a `clock` line is declared clockless, as a combinational one is: its `stream` and `pin` lines name
+no clock, and it has no `reset`, `axilite` or `aximm` line and no `-clock`.
 
 A case's `-generate {<command>}` runs before each elaboration of the case's binding, as an
 `.abc`'s `generate` runs: `@python@` stands for the caller's Python, `@src@` for the top's

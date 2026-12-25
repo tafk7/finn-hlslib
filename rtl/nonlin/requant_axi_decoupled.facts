@@ -11,6 +11,7 @@
 param	VERSION	{int unsigned}	-default
 param	K	{int unsigned}
 param	N	{int unsigned}	-min 1
+# C is read by the check that PE divides it alone (requant_decoupled.sv:69).
 param	C	{int unsigned}
 # PE must divide C.
 param	PE	{int unsigned}	-default	-min 1

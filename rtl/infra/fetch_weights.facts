@@ -23,6 +23,7 @@ param	N_OUTSTANDING	{int unsigned}	-default	-min 2
 param	QDEPTH	{int unsigned}	-default	-min 2
 param	EN_OREG	{int unsigned}	-default
 param	N_DCPL_STGS	{int unsigned}	-default
+# DBG reaches local_weight_buffer, which reads it nowhere (local_weight_buffer.sv:16).
 param	DBG	{int unsigned}	-default
 param	ADDRESS_OFFSET	bit	-packed {{ADDR_BITS}}	-default
 param	IWSIMD	{int unsigned}
@@ -43,7 +44,8 @@ unstated	relation	{EN_OREG N_DCPL_STGS}	{fetch_weights.sv:392 skid.sv:33}	{when 
 # (fetch_weights.sv:381-382). At TH > 1, OWSIMD must equal IWSIMD
 # (fetch_weights.sv:388). No RTL guard enforces these datapath relations;
 # a mismatched IWSIMD or OWSIMD elaborates and streams zero-padded weights.
-# The read-channel inputs are required responses, never unused ties.
+# The read-channel inputs are responses the engine waits for: at their ties,
+# which state an unconnected bus, it fetches nothing.
 # Accepted tuples require (N_OUTSTANDING-1)*BURST_LEN >= 64: the
 # paced credit value at axi_dma_rd_u.sv:229 must have at least 8 bits
 # for take[7:0] at :234. No RTL guard enforces the product. Vivado
@@ -61,7 +63,7 @@ pin	m_axi_ddr_arlen	out	-clock aclk
 pin	m_axi_ddr_arlock	out	-clock aclk
 pin	m_axi_ddr_arprot	out	-clock aclk
 pin	m_axi_ddr_arsize	out	-clock aclk
-pin	m_axi_ddr_arready	in	-clock aclk
+pin	m_axi_ddr_arready	in	-clock aclk	-tie {0}
 pin	m_axi_ddr_arvalid	out	-clock aclk
 pin	m_axi_ddr_awaddr	out	-clock aclk
 pin	m_axi_ddr_awburst	out	-clock aclk
@@ -73,12 +75,12 @@ pin	m_axi_ddr_awprot	out	-clock aclk
 pin	m_axi_ddr_awsize	out	-clock aclk
 pin	m_axi_ddr_awready	in	-clock aclk	-tie {0}
 pin	m_axi_ddr_awvalid	out	-clock aclk
-pin	m_axi_ddr_rdata	in	-clock aclk
-pin	m_axi_ddr_rid	in	-clock aclk
-pin	m_axi_ddr_rlast	in	-clock aclk
-pin	m_axi_ddr_rresp	in	-clock aclk
+pin	m_axi_ddr_rdata	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_rid	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_rlast	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_rresp	in	-clock aclk	-tie {0}
 pin	m_axi_ddr_rready	out	-clock aclk
-pin	m_axi_ddr_rvalid	in	-clock aclk
+pin	m_axi_ddr_rvalid	in	-clock aclk	-tie {0}
 pin	m_axi_ddr_wdata	out	-clock aclk
 pin	m_axi_ddr_wlast	out	-clock aclk
 pin	m_axi_ddr_wstrb	out	-clock aclk
