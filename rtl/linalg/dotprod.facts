@@ -148,11 +148,9 @@ clock	ap_clk
 # the pumped dot products' clock (PUMPED_COMPUTE): twice ap_clk's rate, in phase
 # With PUMPED_COMPUTE 0, ap_clk2x drives nothing and may be tied to 0.
 clock	ap_clk2x
-# Hold reset for at least dotp_depth(SIMD) = 5 + clog2(SIMD) + (SIMD == 1)
-# core-clock cycles with the core's en high (7 for fc). When pumped, count
-# ap_clk2x cycles and use its effective SIMD, ceil(SIMD/2), for dotp_depth.
-# Compressor registers have no reset; enabled cycles under reset flush them.
 reset	ap_rst_n
+reset_edges	-rule dotprod_reset.py \
+	{linalg/dotp.sv: the lane-sliced core's trees have no reset and are flushed by enabled edges under it}
 # All tdata widths round up to a byte: weights use
 # (TH > 1 ? WSIMD : PE*SIMD)*WEIGHT_WIDTH, input E*ACTIVATION_WIDTH, output
 # PE*ACCU_WIDTH. Input padding is ignored; output padding is zero even for

@@ -30,6 +30,8 @@ param	O_BITS	{int unsigned}	-default
 
 clock	ap_clk
 reset	ap_rst_n
+reset_edges	1	-known measured \
+	{nonlin/thresholding.sv: its valid chain is reset, and its data is read only behind it}
 # the thresholds over AXI-Lite; its pins are there whatever USE_AXILITE
 axilite	-absent {AWPROT ARPROT}
 # the threshold set of each input, ignored where SETS < 2

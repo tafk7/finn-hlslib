@@ -30,6 +30,8 @@ param	WSIMD	{int unsigned}	-default	-min 1
 # The public streams carry unpadded PE and WSIMD weight elements.
 clock	ap_clk
 reset	ap_rst_n
+reset_edges	1	-known read \
+	{infra/dynamic_load.sv: its counters and valid bits are reset; its memory is written again before it is read}
 stream	s_axis_input	receiver
 stream	m_axis_output	transmitter
 

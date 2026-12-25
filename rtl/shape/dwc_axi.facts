@@ -19,6 +19,8 @@ clock	ap_clk
 # The first case, where the reset's level is attested, converts: at case equal
 # the valid follows the input in reset.
 reset	ap_rst_n
+reset_edges	1	-known measured \
+	{shape/dwc.sv: its counters and valid bits are reset}
 stream	s_axis	receiver
 stream	m_axis	transmitter
 

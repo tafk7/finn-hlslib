@@ -49,6 +49,8 @@ unstated	relation	{TH PE SIMD WSIMD MH MW}	{fetch_weights_axi.sv:112 fetch_weigh
 # padding and carries WSIMD weights at TH > 1, PE*SIMD otherwise.
 clock	ap_clk
 reset	ap_rst_n
+reset_edges	1	-known read \
+	{infra/fetch_weights.sv: its state, its queues and its read DMA are reset}
 aximm	weights
 stream	s_axis_idx	receiver
 stream	m_axis_output	transmitter

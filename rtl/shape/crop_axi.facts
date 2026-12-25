@@ -33,6 +33,8 @@ tie CROP_W {3} -with {W {5}} -from square
 
 clock ap_clk
 reset ap_rst_n
+reset_edges	1	-known measured \
+	{shape/crop.sv: its counters and valid bit are reset}
 stream s_axis_input receiver
 stream m_axis_output transmitter
 

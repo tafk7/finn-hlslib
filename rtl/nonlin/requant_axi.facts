@@ -28,6 +28,8 @@ unstated element {SCALES BIASES K N VERSION SIGNED_IN} {requant.sv:139 requant.s
 
 clock	ap_clk
 reset	ap_rst_n
+reset_edges	1	-known measured \
+	{nonlin/requant.sv: its valid chain is reset, and its data is read only behind it}
 stream	s_axis	receiver
 stream	m_axis	transmitter
 

@@ -54,6 +54,8 @@ unstated relation {DATA_BITS ILEN_BITS OLEN_BITS} {intermediate_frames.sv:180 in
 
 clock ap_clk
 reset ap_rst_n
+reset_edges	1	-known measured \
+	{infra/axi_dma_wr_u.sv: an edge at a burst's last beat clears the write DMA's queue, as its testbench shows}
 aximm intermediate_frame
 stream m_axis_core_in transmitter
 stream m_axis_core_in_fw_idx transmitter

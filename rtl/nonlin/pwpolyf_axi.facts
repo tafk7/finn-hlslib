@@ -15,6 +15,8 @@ param	COEFFS	logic	-packed {32}	-dims {{1 + 2*5*2**K} DEGREE+1}
 
 clock	ap_clk
 reset	ap_rst_n
+reset_edges	1	-known measured \
+	{nonlin/pwpolyf.sv: its valid chain is reset, and its data is read only behind it}
 stream	s_axis_input	receiver
 stream	m_axis_output	transmitter
 

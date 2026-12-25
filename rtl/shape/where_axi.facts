@@ -37,6 +37,8 @@ tie OUT_SHAPE {'{4, 4}} -with {COND_SHAPE {'{4, 4}} X_SHAPE {'{4, 4}} Y_SHAPE {'
 
 clock ap_clk
 reset ap_rst_n
+reset_edges	1	-known measured \
+	{shape/where.sv: its counters and valid bits are reset}
 stream s_axis_cond receiver
 stream s_axis_x receiver
 stream s_axis_y receiver

@@ -22,6 +22,8 @@ param	HIGH_PERFORMANCE	bit	-default
 # with zeros to whole bytes; only the low SET_BITS input bits are used.
 clock	ap_clk
 reset	ap_rst_n
+reset_edges	1	-known measured \
+	{infra/memstream_axi.sv: its set index has no reset and drains in two edges of ap_clk2x, one of ap_clk}
 clock	ap_clk2x
 # Unused AXI-Lite inputs: AWADDR, AWPROT, AWVALID, WDATA, WVALID,
 # BREADY, ARADDR, ARPROT, ARVALID and RREADY = 0; WSTRB = 15.

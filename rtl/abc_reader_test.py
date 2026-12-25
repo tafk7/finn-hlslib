@@ -760,8 +760,9 @@ class Facts(unittest.TestCase):
     def test_every_facts_file_reads(self):
         for p in sorted(HERE.glob("**/*.facts")):
             with self.subTest(top=str(p.relative_to(HERE))):
-                found = abc_reader.facts(str(p.relative_to(HERE).with_suffix("")))
-                self.assertTrue(found.cases)
+                top = str(p.relative_to(HERE).with_suffix(""))
+                found = abc_reader.facts(top)
+                self.assertTrue(found.cases or abc_reader.component(top))
 
     def test_statements(self):
         f = self.read(
@@ -1611,6 +1612,133 @@ class FactsUnstated(unittest.TestCase):
         ]:
             with self.subTest(text=text):
                 self.assertRefused(self.HEAD + text, message)
+
+
+class FactsResetEdges(unittest.TestCase):
+    """How long a top must be held in reset: its line, the rule it names and what
+    `reset_edges()` answers for a binding."""
+
+    TOP = Facts.TOP
+    read = Facts.read
+    assertRefused = Facts.assertRefused
+    HEAD = "param\tW\t{int unsigned}\nparam\tP\tbit\t-default\ncase\tbase\t{W {8}}\n"
+    RULE = """\
+        def reset_edges(binding):
+            if binding["W"] == 7:
+                raise ValueError("no W of 7")
+            return binding["W"] + binding.get("P", 0), "library", f"top.sv: W is {binding['W']}"
+    """
+    IP = "component\ttop_ip\tv:l:top:1.0\n"
+
+    def answer(self, text: str, binding: dict, rule: str = RULE) -> "abc_reader.ResetEdges":
+        """What `reset_edges()` answers for a binding of the top whose facts are the
+        head and `text`, its rule `rule.py`; nothing is written beside it."""
+        files = {**self.TOP, "g/top.facts": self.HEAD + text, "g/rule.py": rule}
+        with Tree(files) as root:
+            try:
+                return abc_reader.reset_edges("g/top", binding)
+            finally:
+                self.assertEqual(
+                    sorted(p.name for p in (root / "g").iterdir()),
+                    ["rule.py", "top.abc", "top.facts"],
+                )
+
+    def test_statement(self):
+        f = self.read(self.HEAD + "reset_edges\t2\t-known measured\t{top.sv: two\n\tstages}\n")
+        self.assertEqual(
+            f.reset_edges, abc_reader.ResetEdges(2, "measured", "top.sv: two stages", 4)
+        )
+        self.assertIsNone(self.read(self.HEAD).reset_edges)
+
+    def test_a_number_answers_for_every_binding(self):
+        found = self.answer("reset_edges 1 -known read {top.sv: x}\n", {"W": 3})
+        self.assertEqual((found.edges, found.known, found.why), (1, "read", "top.sv: x"))
+
+    def test_a_rule_answers_for_a_binding(self):
+        line = "reset_edges -rule rule.py {top.sv: its stages}\n"
+        found = self.answer(line, {"W": 3, "P": 1})
+        self.assertEqual((found.edges, found.known, found.why), (4, "library", "top.sv: W is 3"))
+        self.assertEqual((found.rule.name, found.line), ("rule.py", 4))
+        self.assertEqual(self.answer(line, {"W": 3}).edges, 3)
+
+    def test_an_answer_refused(self):
+        line = "reset_edges -rule rule.py {x}\n"
+        fixed = "def reset_edges(binding):\n    return %s\n"
+        for binding, rule, message in [
+            ({"W": 1, "V": 2}, self.RULE, "top.facts:4: reset_edges: V is no stated parameter"),
+            ({"W": -1}, self.RULE, "reset_edges: W -1 is no value of int unsigned"),
+            ({"P": 1}, self.RULE, "the binding omits W, which has no default"),
+            ({"W": 7}, self.RULE, "reset_edges: rule.py: no W of 7"),
+            ({"W": 1}, "x = 1\n", "a -rule script has a function reset_edges(binding)"),
+            ({"W": 1}, fixed % "0, 'read', 'x'", "rule.py answers 0, 'read': a number of"),
+            ({"W": 1}, fixed % "True, 'read', 'x'", "rule.py answers True, 'read': a number"),
+            ({"W": 1}, fixed % "1, 'guessed', 'x'", "rule.py answers 1, 'guessed': a number"),
+        ]:
+            with self.subTest(message=message):
+                with self.assertRaises(abc_reader.Refusal) as caught:
+                    self.answer(line, binding, textwrap.dedent(rule))
+                self.assertIn(message, str(caught.exception))
+
+    def test_a_top_that_states_none_is_refused(self):
+        with self.assertRaises(abc_reader.Refusal) as caught:
+            self.answer("", {"W": 1})
+        self.assertIn("top.facts: states no reset_edges", str(caught.exception))
+
+    def test_refusals(self):
+        for text, message in [
+            ("reset_edges\n", "{path}:4: reset_edges ends in why, braced"),
+            ("reset_edges 1 -known read why\n", "{path}:4: reset_edges ends in why, braced"),
+            ("reset_edges 1 -known read { }\n", "{path}:4: reset_edges says why, not {}"),
+            ("reset_edges {x}\n", "{path}:4: reset_edges takes a number of edges with -known"),
+            ("reset_edges 0 -known read {x}\n", "{path}:4: reset_edges 0: a reset is seen by"),
+            ("reset_edges two -known read {x}\n", "{path}:4: reset_edges: two: not a literal"),
+            ("reset_edges 1 {x}\n", "{path}:4: reset_edges 1: -known measured|read|library"),
+            ("reset_edges 1 -known guessed {x}\n", "{path}:4: reset_edges 1: -known measured|"),
+            ("reset_edges 1 -rule r.py {x}\n", "{path}:4: unknown option -rule"),
+            ("reset_edges -rule r.py -known read {x}\n", "{path}:4: unknown option -known"),
+            ("reset_edges -rule ../r.py {x}\n", "{path}:4: reset_edges: -rule ../r.py is not"),
+            ("reset_edges -rule r.tcl {x}\n", "{path}:4: reset_edges: -rule r.tcl is not"),
+            (
+                "reset_edges 1 -known read {x}\nreset_edges 2 -known read {x}\n",
+                "{path}:5: reset_edges stated twice",
+            ),
+        ]:
+            with self.subTest(text=text):
+                self.assertRefused(self.HEAD + text, message)
+        with self.assertRaises(abc_reader.NotFound) as caught:
+            self.read(self.HEAD + "reset_edges -rule r.py {x}\n")
+        self.assertIn("top.facts:4: reset_edges: -rule r.py: ", str(caught.exception))
+
+    def test_a_packaged_ip_states_its_reset_alone(self):
+        line = "reset_edges 1 -known read {x}\n"
+        with Tree({"g/top.abc": self.IP, "g/top.facts": line}) as root:
+            f = abc_reader.facts("g/top")
+            self.assertEqual((f.cases, f.params, f.declarations, f.clockless), ((), (), (), False))
+            self.assertEqual(abc_reader.reset_edges("g/top", {"SIG": 1}).edges, 1)
+            self.assertEqual(abc_reader.component("g/top"), (root / "g/top_ip", "v:l:top:1.0"))
+        # another module's IP in its closure makes it none
+        files = {"g/ip.abc": self.IP.replace(":top:", ":ip:"), "g/top.abc": "import ip\n"}
+        with Tree({**files, "g/top.facts": line}) as root:
+            self.assertIsNone(abc_reader.component("g/top"))
+            with self.assertRaises(abc_reader.Refusal) as caught:
+                abc_reader.facts("g/top")
+            self.assertEqual(str(caught.exception), f"{root / 'g/top.facts'}: no case")
+
+    def test_a_packaged_ip_that_states_more_is_refused(self):
+        rule = {"g/rule.py": textwrap.dedent(self.RULE)}
+        for text in (
+            "clock ap_clk\nreset_edges 1 -known read {x}\n",
+            "param W int\nreset_edges 1 -known read {x}\n",
+            "reset_edges -rule rule.py {x}\n",
+            "\n",
+        ):
+            with (
+                self.subTest(text=text),
+                Tree({"g/top.abc": self.IP, "g/top.facts": text, **rule}),
+                self.assertRaises(abc_reader.Refusal) as caught,
+            ):
+                abc_reader.facts("g/top")
+            self.assertIn("no case: the facts of a packaged IP state", str(caught.exception))
 
 
 class FactsClockless(unittest.TestCase):

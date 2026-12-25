@@ -27,6 +27,8 @@ unstated	relation	{IP_ADDR_WIDTH ADDR_WIDTH}	{axilite_stream.sv:79}	{the 32-bit 
 # zero-padded to whole bytes; responses carry the byte-padded value.
 clock	ap_clk
 reset	ap_rst_n
+reset_edges	1	-known read \
+	{infra/axilite_stream.sv: its state and its AXI-Lite adapter are reset}
 axilite
 stream	m_axis_req	transmitter
 stream	s_axis_rsp	receiver

@@ -22,7 +22,10 @@ every generated product is validated against the point's binding; a witness lack
 part is incomplete with the part named. A side the file does not state is not claimed;
 a bound's endpoint is always elaborated, and an outsider its type cannot hold is a type
 limit. Stated wiring the tools do not check (which pins form a stream, the clock a pin
-is synchronous to, the ties of an unused one) is unverified. A run passes when no side
+is synchronous to, the ties of an unused one) is unverified, and so is how long the top
+must be held in reset (`reset_edges`): the line is reported as stated, a rule's answer at
+each accepted case. A packaged IP, whose facts are that line alone, takes no tool: the
+check reads its reset interface and the active level from its component file. A run passes when no side
 is contradicted, the facts file is read and the check completes: no witness
 contradicts the file, not that every value in a stated interval is admissible. An
 incomplete side does not fail it: the run could not decide the side, which is no
@@ -81,6 +84,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 HERE = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("abc_reader", HERE / "abc_reader.py")
@@ -1874,8 +1878,8 @@ def _folded(value: Any, width: int) -> int:
 # Statements: each side of each, its witnesses and its status
 
 #: the statuses of a side, worst first: a run passes where none is contradicted, and
-#: under --strict where none is incomplete either. `unverified` marks stated wiring
-#: the tools do not check, `unstated` a guard the file lists as one the format cannot
+#: under --strict where none is incomplete either. `unverified` marks what the file
+#: states and the tools do not check (wiring, a reset's length), `unstated` a guard the file lists as one the format cannot
 #: state; neither fails a run, and a side unverified in one release is not witnessed
 #: over several.
 STATUSES = (
@@ -2068,6 +2072,27 @@ class Products:
 
 # ---------------------------------------------------------------------------
 # The check
+
+
+#: the namespace of an IP's component file (IP-XACT 1685-2009)
+_SPIRIT = "{http://www.spiritconsortium.org/XMLSchema/SPIRIT/1685-2009}"
+
+
+def component_resets(path: Path) -> list[tuple[str, str]]:
+    """The reset interfaces of a packaged IP's component file: the pin of each and the
+    level its POLARITY gives, `low` or `high`."""
+    out = []
+    for bus in ElementTree.parse(path).getroot().iter(f"{_SPIRIT}busInterface"):
+        kind = bus.find(f"{_SPIRIT}busType")
+        if (kind.get(f"{_SPIRIT}library"), kind.get(f"{_SPIRIT}name")) != ("signal", "reset"):
+            continue
+        pin = bus.findtext(f".//{_SPIRIT}physicalPort/{_SPIRIT}name")
+        levels = {
+            p.findtext(f"{_SPIRIT}name"): p.findtext(f"{_SPIRIT}value")
+            for p in bus.iter(f"{_SPIRIT}parameter")
+        }
+        out.append((pin, {"ACTIVE_LOW": "low", "ACTIVE_HIGH": "high"}[levels["POLARITY"]]))
+    return out
 
 
 class Check:
@@ -2606,6 +2631,9 @@ class Check:
         """Read the cases, compare the readings with the facts, plan each statement's
         witnesses, elaborate their points, and give each side its status."""
         facts = self.facts
+        if not facts.cases:
+            self.plan_reset_edges()
+            return
         domains = any(
             q.minimum is not None or q.maximum is not None or q.values or q.pow2 or q.synthesis
             for q in facts.params
@@ -3213,6 +3241,7 @@ class Check:
             self.plan_clockless()
         for u in facts.unstated:
             self.plan_unstated(u)
+        self.plan_reset_edges()
 
     #: the cells a domain statement requires, whatever cases the file holds
     DOMAIN_CELLS = (("xsim", "simulation"), ("vivado", "synthesis"))
@@ -3732,6 +3761,46 @@ class Check:
             s.side("listed", "unstated", f"{u.text}: {', '.join(kinds)}")
         self.statements.append(s)
 
+    def plan_reset_edges(self) -> None:
+        """How long the top must be held in reset, as the file states it: no tool runs. A
+        rule answers at each accepted case; one it refuses contradicts it. A packaged
+        IP's reset interface is read from its component file, which must have one."""
+        stated = self.facts.reset_edges
+        if stated is None:
+            return
+        s = Statement("reset_edges", "reset_edges", stated.line)
+        self.statements.append(s)
+
+        def text(edges: int, known: str) -> str:
+            return f"{edges} edge{'' if edges == 1 else 's'}, {known}"
+
+        if stated.rule is None:
+            s.side("stated", "unverified", f"{text(stated.edges, stated.known)}: {stated.why}")
+        for c in self.facts.accepted if stated.rule is not None else ():
+            try:
+                answer = reader.reset_edges(self.module, c.parameters)
+            except reader.Refusal as error:
+                s.side(f"at case {c.name}", "contradicted", str(error))
+            else:
+                s.side(
+                    f"at case {c.name}",
+                    "unverified",
+                    f"{text(answer.edges, answer.known)}: {answer.why}",
+                )
+        if self.facts.cases:
+            return
+        directory, vlnv = reader.component(self.module)
+        resets = component_resets(directory / "component.xml")
+        s.side(
+            "reset interface",
+            "unverified" if resets else "contradicted",
+            f"{vlnv}: "
+            + (
+                ", ".join(f"{pin} active {level}" for pin, level in resets)
+                or "its component file has no reset interface"
+            ),
+        )
+
     # -- the reset's bench
 
     def bench(self, point: Point) -> "tuple[list[str], dict[str, str], list[str]] | str":
@@ -4244,11 +4313,12 @@ class Check:
             return f"{n} {what}{'' if n == 1 else 's'}"
 
         return (
-            f"abc: facts {facts.top}: part{'s' if len(parts) > 1 else ''} {', '.join(parts)},"
+            f"abc: facts {facts.top}: part{'s' if len(parts) > 1 else ''}"
+            f" {', '.join(parts) or 'none'},"
             f" {counted(self.attempted, 'reading')} attempted of"
             f" {counted(len(facts.accepted), 'accepted case')}, {self.read_count()} read;"
             f" {counted(len(pins), 'pin')} and {counted(len(facts.params), 'parameter')} compared"
-            f" in {counted(compared, 'XSim reading')} ({' and '.join(facts.views)}),"
+            f" in {counted(compared, 'XSim reading')} ({' and '.join(facts.views) or 'no view'}),"
             f" {counted(len(self.done), 'elaboration')}:"
             f" {counted(sum(counts.values()), 'side')}, "
             + ", ".join(f"{n} {status}" for status, n in counts.items() if n)

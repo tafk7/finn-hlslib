@@ -29,6 +29,8 @@ unstated relation {C PE} {requantf_axi_decoupled.sv:55 requantf_decoupled.sv:53}
 
 clock	ap_clk
 reset	ap_rst_n
+reset_edges	1	-known read \
+	{nonlin/requantf.sv: its valid chain is reset, and its data is read only behind it}
 stream	s_axis	receiver
 stream	m_axis	transmitter
 stream	s_params	receiver

@@ -1,0 +1,12 @@
+#############################################################################
+# Copyright (C) Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	axi_info_top: how long the packaged IP must be held in reset. Its
+#	parameters and pins, its reset's polarity among them, are stated by its
+#	component file (axi_info/component.xml).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+reset_edges	1	-known read \
+	{infra/axi_info/hdl/axi_info.sv: the state of its two handshakes is reset, and it holds nothing else}

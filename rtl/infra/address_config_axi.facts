@@ -26,6 +26,8 @@ param AXIL_DATA_BITS {int unsigned} -default
 
 clock ap_clk
 reset ap_rst_n
+reset_edges	1	-known read \
+	{infra/address_config.sv: its registers and its AXI-Lite adapter are reset}
 axilite
 pin base_address out
 

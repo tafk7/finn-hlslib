@@ -6,3 +6,5 @@
 #############################################################################
 
 read_sv lastmarker_axi.sv
+setup_tb	lastmarker_axi_tb
+require_result

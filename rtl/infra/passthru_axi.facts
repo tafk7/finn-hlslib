@@ -13,6 +13,8 @@ param	DATA_WIDTH	{int unsigned}
 
 stream	s_axis	receiver
 stream	m_axis	transmitter
+reset_edges	1	-known read \
+	{infra/passthru_axi.sv: it has no register, and no reset}
 
 case	base	{DATA_WIDTH {8}}	-widths {s_axis_tdata {8} m_axis_tdata {8}}
 case	width	{DATA_WIDTH {16}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {16}}

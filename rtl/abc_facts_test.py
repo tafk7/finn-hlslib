@@ -1761,6 +1761,69 @@ class Unstated(unittest.TestCase):
         self.assertEqual(r.status_of("unstated relation C PE", "listed"), "contradicted")
 
 
+class ResetEdges(unittest.TestCase):
+    """How long a top must be held in reset: reported as stated, no tool asked."""
+
+    COMPONENT = """\
+        <spirit:component xmlns:spirit="http://www.spiritconsortium.org/XMLSchema/SPIRIT/1685-2009">
+        <spirit:busInterfaces><spirit:busInterface>
+        <spirit:name>rst</spirit:name>
+        <spirit:busType spirit:library="signal" spirit:name="{kind}"/>
+        <spirit:portMaps><spirit:portMap>
+        <spirit:logicalPort><spirit:name>RST</spirit:name></spirit:logicalPort>
+        <spirit:physicalPort><spirit:name>rst_pin</spirit:name></spirit:physicalPort>
+        </spirit:portMap></spirit:portMaps>
+        <spirit:parameters><spirit:parameter><spirit:name>POLARITY</spirit:name>
+        <spirit:value>ACTIVE_HIGH</spirit:value></spirit:parameter></spirit:parameters>
+        </spirit:busInterface></spirit:busInterfaces></spirit:component>
+        """
+
+    def test_a_number_is_reported_as_stated(self):
+        r = check(TIE_FACTS + "reset_edges 2 -known read {top.sv: x}\n", MULTIPLE)
+        self.assertEqual(r.errors, [])
+        self.assertEqual(r.status_of("reset_edges", "stated"), "unverified")
+        self.assertEqual(r.side("reset_edges", "stated")["reason"], "2 edges, read: top.sv: x")
+
+    def test_a_rule_answers_at_each_accepted_case(self):
+        rule = """\
+            def reset_edges(binding):
+                if binding["PE"] == 2:
+                    raise ValueError("no PE of 2")
+                return binding["C"], "library", "top.sv: C stages"
+        """
+        facts = (
+            TIE_FACTS + "case\tother\t{PE {2}}\t-from base\nreset_edges -rule rule.py {stages}\n"
+        )
+        r = check(facts, MULTIPLE, **{"rule.py": rule})
+        self.assertEqual(r.status_of("reset_edges", "at case base"), "unverified")
+        self.assertEqual(r.status_of("reset_edges", "at case other"), "contradicted")
+        self.assertEqual(len(r.errors), 1, r.errors)
+        self.assertIn("rule.py: no PE of 2", r.errors[0])
+        self.assertEqual(r.status, 1)
+
+    def component(self, kind: str) -> Result:
+        return check(
+            "reset_edges 1 -known read {top.sv: x}\n",
+            "",
+            abc="component ip v:l:top:1.0\n",
+            **{"ip/component.xml": self.COMPONENT.replace("{kind}", kind)},
+        )
+
+    def test_a_packaged_ip_takes_no_tool(self):
+        r = self.component("reset")
+        self.assertEqual((r.status, r.errors, r.logs), (0, [], {}))
+        self.assertEqual(r.status_of("reset_edges", "stated"), "unverified")
+        interface = r.side("reset_edges", "reset interface")
+        self.assertEqual(interface["status"], "unverified")
+        self.assertEqual(interface["reason"], "v:l:top:1.0: rst_pin active high")
+
+    def test_a_packaged_ip_without_a_reset_is_contradicted(self):
+        r = self.component("clock")
+        self.assertEqual(r.status, 1)
+        self.assertEqual(r.status_of("reset_edges", "reset interface"), "contradicted")
+        self.assertIn("its component file has no reset interface", r.errors[0])
+
+
 class Records(unittest.TestCase):
     """The records: each side's witnesses with their points, the manifest's counts."""
 

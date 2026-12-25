@@ -36,6 +36,8 @@ unstated relation {SHIFT_MIN SHIFT_MAX N K VERSION SIGNED_IN} {requant_decoupled
 
 clock	ap_clk
 reset	ap_rst_n
+reset_edges	1	-known read \
+	{nonlin/requant.sv: its valid chain is reset, and its data is read only behind it}
 stream	s_axis	receiver
 stream	m_axis	transmitter
 stream	s_params	receiver

@@ -48,10 +48,12 @@ among the synthesis sources (listed, Verilog `$readmem`).
 may bind (`param`), the ties between them at named values (`tie`), every pin, by a
 line per clock, reset, stream and bus and one per side-band pin (`clock`, `reset`,
 `stream`, `axilite`, `aximm`, `pin`), the cases at which the tools elaborate the top
-(`case`), the width mismatches inside it that are intended (`mismatch`) and the guards
-of the top the format cannot state (`unstated`). `unused()` gives the value of each
-input nothing drives, as those lines state it. A braced word is taken verbatim; a
-case's values are name and braced-value pairs, each a SystemVerilog literal
+(`case`), the width mismatches inside it that are intended (`mismatch`), the guards
+of the top the format cannot state (`unstated`) and how long it must be held in reset
+(`reset_edges`). `unused()` gives the value of each input nothing drives, as those lines
+state it; `reset_edges()` the edges a binding needs under reset. A packaged IP, whose
+component file states its pins, has a facts file of its `reset_edges` line alone. A
+braced word is taken verbatim; a case's values are name and braced-value pairs, each a SystemVerilog literal
 (`literal()`, `render()`). Where the top's closure declares options, each case states
 its selection, `-options {...}` or inherited by `-from`. A case with `-refused` (and
 `-mentions <NAME>`) or `-lacks {<unit> ...}` is one the tools must refuse, the one change
@@ -79,7 +81,7 @@ import argparse
 import os
 import re
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import ClassVar
@@ -468,6 +470,7 @@ _FACTS_DIRECTIVES = {
     "case",
     "mismatch",
     "unstated",
+    "reset_edges",
 }
 #: the clock a pin is synchronous to where its line names none, in a top with a clock
 CLOCK = "ap_clk"
@@ -478,6 +481,10 @@ TOOLS = ("xsim", "vivado")
 #: XSim alone (a VHDL assertion, which Vivado's RTL elaboration does not report), or
 #: the case's -generate, before any tool runs
 SCOPES = ("simulation", "generator")
+#: how the edges a top needs under reset are known: a simulation of the module held for
+#: as many (`measured`), its source as read against them (`read`), or the statement the
+#: source makes of them (`library`)
+KNOWN = ("measured", "read", "library")
 
 #: a parameter's value: an integer, a real, a string, or an array of values
 Value = int | float | str | tuple
@@ -724,10 +731,28 @@ class Mismatch:
 
 
 @dataclass(frozen=True)
+class ResetEdges:
+    """How long a top must be held in reset (`reset_edges`): the least number of rising
+    edges in a row of its clock that must see its reset active before what it holds is
+    what it holds after any longer reset, how the number is `known` (one of `KNOWN`) and
+    why. Where the number depends on the binding, `rule` is the script beside the facts
+    that gives it, and `edges` and `known` are None until `reset_edges()` answers for a
+    binding."""
+
+    edges: int | None
+    known: str | None
+    why: str
+    line: int
+    rule: Path | None = None
+
+
+@dataclass(frozen=True)
 class Facts:
     """The facts file of a canonical top: its parameters, the lines that declare its
-    pins (in the file's order), its cases, its intended width mismatches, its ties and
-    the guards it leaves unstated."""
+    pins (in the file's order), its cases, its intended width mismatches, its ties, the
+    guards it leaves unstated and how long it must be held in reset, where it says so. A
+    packaged IP's states its reset alone: it has no case, and its component file states
+    its pins."""
 
     top: str
     path: Path
@@ -737,6 +762,7 @@ class Facts:
     mismatches: tuple[Mismatch, ...]
     ties: tuple[Tie, ...] = ()
     unstated: tuple[Unstated, ...] = ()
+    reset_edges: ResetEdges | None = None
 
     def case(self, name: str) -> Case | None:
         """The case of that name, or None where the file states none."""
@@ -753,8 +779,9 @@ class Facts:
 
     @property
     def clockless(self) -> bool:
-        """Whether the top has no clock: no line declares one."""
-        return not any(isinstance(d, Clock) for d in self.declarations)
+        """Whether the top has no clock: no line declares one, in a file that declares
+        its pins (a packaged IP's does not)."""
+        return bool(self.cases) and not any(isinstance(d, Clock) for d in self.declarations)
 
     @property
     def views(self) -> tuple[str, ...]:
@@ -1675,6 +1702,88 @@ def _mismatch(words: list[_Word], line: int, path: Path) -> Mismatch:
     return Mismatch(words[0].text, words[1].text, tuple(sites), words[3].text, line)
 
 
+def _reset_edges(words: list[_Word], line: int, path: Path) -> ResetEdges:
+    where = f"{path}:{line}: reset_edges"
+    if not words or not words[-1].braced:
+        raise Refusal(f"{where} ends in why, braced")
+    *words, reason = words
+    why = " ".join(reason.text.split())
+    if not why:
+        raise Refusal(f"{where} says why, not {{}}")
+    if words and not words[0].text.startswith("-"):
+        o = _options(words[1:], set(), {"known"}, f"{path}:{line}")
+        edges = _integer(words[0], f"{path}:{line}", "reset_edges")
+        if edges < 1:
+            raise Refusal(f"{where} {edges}: a reset is seen by one edge or more")
+        if "known" not in o or o["known"].text not in KNOWN:
+            raise Refusal(f"{where} {edges}: -known {'|'.join(KNOWN)}")
+        return ResetEdges(edges, o["known"].text, why, line)
+    o = _options(words, set(), {"rule"}, f"{path}:{line}")
+    if "rule" not in o:
+        raise Refusal(f"{where} takes a number of edges with -known, or -rule")
+    name = o["rule"].text
+    if Path(name).name != name or not name.endswith(".py"):
+        raise Refusal(f"{where}: -rule {name} is not the bare name of a Python file")
+    rule = path.parent / name
+    if not rule.is_file():
+        raise NotFound(f"{where}: -rule {name}: {rule} does not exist")
+    return ResetEdges(None, None, why, line, rule)
+
+
+def component(module: str) -> tuple[Path, str] | None:
+    """The packaged IP that is `module` itself (directory, VLNV): the one its closure
+    declares under its own name; None where the module is no packaged IP."""
+    top = module.rsplit("/", 1)[-1]
+    return next((c for c in components(module) if c[1].split(":")[2] == top), None)
+
+
+def _rule(path: Path) -> Callable[[Mapping[str, Value]], tuple[int, str, str]]:
+    """The function of a `-rule` script, its `reset_edges(binding)`. The script runs from
+    its source, so that reading the facts writes nothing into the library."""
+    script = {"__name__": path.stem, "__file__": str(path)}
+    exec(compile(path.read_bytes(), str(path), "exec"), script)
+    rule = script.get("reset_edges")
+    if not callable(rule):
+        raise Refusal(f"{path}: a -rule script has a function reset_edges(binding)")
+    return rule
+
+
+def reset_edges(module: str, binding: Mapping[str, Value]) -> ResetEdges:
+    """How long the top `module` must be held in reset at a binding, its parameters'
+    values by name (as `literal()` gives them): what its `reset_edges` line states, or
+    what the line's rule answers for the binding, then as `edges`, `known` and `why`. A
+    parameter the binding leaves out takes the top's default. Refused where the facts
+    state no such line, where the rule's binding is none of the top's (a name it does not
+    state, a value its type does not hold, a parameter left out that has no default), and
+    where the rule refuses it."""
+    found = facts(module)
+    stated = found.reset_edges
+    if stated is None:
+        raise Refusal(f"{found.path}: states no reset_edges")
+    if stated.rule is None:
+        return stated
+    where = f"{found.path}:{stated.line}: reset_edges"
+    for name, value in binding.items():
+        p = found.param(name)
+        if p is None:
+            raise Refusal(f"{where}: {name} is no stated parameter")
+        if not _of_type(p, value):
+            raise Refusal(f"{where}: {name} {render(value)} is no value of {p.type}")
+    for p in found.params:
+        if not p.default and p.name not in binding:
+            raise Refusal(f"{where}: the binding omits {p.name}, which has no default")
+    try:
+        edges, known, why = _rule(stated.rule)(dict(binding))
+    except ValueError as error:
+        raise Refusal(f"{where}: {stated.rule.name}: {error}") from None
+    if isinstance(edges, bool) or not isinstance(edges, int) or edges < 1 or known not in KNOWN:
+        raise Refusal(
+            f"{where}: {stated.rule.name} answers {edges!r}, {known!r}: a number of edges and"
+            f" one of {', '.join(KNOWN)}"
+        )
+    return replace(stated, edges=edges, known=known, why=why)
+
+
 def facts(module: str) -> Facts:
     """The facts of the canonical top `module` (`<group>/<top>`), from `<top>.facts`
     beside its .abc. Values are SystemVerilog literals (`literal()`)."""
@@ -1689,6 +1798,7 @@ def facts(module: str) -> Facts:
     mismatches: list[Mismatch] = []
     ties: list[Tie] = []
     unstated: list[Unstated] = []
+    held: ResetEdges | None = None
     for command in _split(path.read_text(), path):
         head, *words = command
         cmd, line = head.text, head.line
@@ -1714,6 +1824,10 @@ def facts(module: str) -> Facts:
             ties.append(_tie(words, line, path))
         elif cmd == "unstated":
             unstated.append(_unstated(words, line, path))
+        elif cmd == "reset_edges":
+            if held is not None:
+                raise Refusal(f"{where}: reset_edges stated twice")
+            held = _reset_edges(words, line, path)
         elif cmd in _ABC_DIRECTIVES:
             raise Refusal(f"{where}: {cmd} is a directive of an .abc file, not of facts")
         else:
@@ -1745,7 +1859,15 @@ def facts(module: str) -> Facts:
         if d.clock not in clocks:
             raise Refusal(f"{at}: its clock {d.clock} is declared by no clock line")
     if not cases:
-        raise Refusal(f"{path}: no case")
+        if component(module) is None:
+            raise Refusal(f"{path}: no case")
+        others = (params, declarations, mismatches, ties, unstated)
+        if held is None or held.rule is not None or any(others):
+            raise Refusal(
+                f"{path}: no case: the facts of a packaged IP state a number of reset_edges and"
+                " nothing else"
+            )
+        return Facts(abc.stem, path, (), (), (), (), reset_edges=held)
     for c in cases.values():
         where = f"{path}:{c.line}: case {c.name}"
         for key, value in c.parameters.items():
@@ -1797,6 +1919,7 @@ def facts(module: str) -> Facts:
         tuple(mismatches),
         tuple(ties),
         tuple(unstated),
+        held,
     )
     declared_pins(found)
     return found
