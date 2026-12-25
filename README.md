@@ -40,7 +40,7 @@ kernel uses (including the `FINN_RESET` macro for releases before Vitis HLS 2025
 | Dir | Contents |
 |-----|----------|
 | `rtl/` | RTL kernels (SystemVerilog, VHDL), `abc.tcl` build system, `abc_reader.py`, `run_tests.sh` |
-| `hls/` | HLS kernels (C++), `hbc.tcl` build system, `run_tests.sh` |
+| `hls/` | HLS kernels (C++), `hbc.tcl` build system, `hbc_reader.py`, `run_tests.sh` |
 | `scripts/` | Shared test runner infrastructure |
 | `shells/` | Block designs an integrator sources for a board (the minimal shell), `sbc.tcl` build system, `run_tests.sh` |
 | `rules/` | Coding rules for the SystemVerilog, C++ and HLS sources |
@@ -66,6 +66,7 @@ kernel uses (including the `FINN_RESET` macro for releases before Vitis HLS 2025
 | &lt;kernel&gt;_top.cpp | Kernel top-level implementation |
 | &lt;kernel&gt;_tb.cpp | Testbench |
 | &lt;kernel&gt;.hbc | Test recipe and configurations |
+| &lt;kernel&gt;.facts | What an instantiator relies on and the header does not state (see below) |
 
 ## Canonical AXI tops
 
@@ -528,6 +529,56 @@ configuration:
 Kernels include each other relative to `hls/` (`#include "tensor.hpp"`,
 `#include "shape/input_gen.hpp"`); `hbc.tcl` passes `-I hls`.
 
+A stage that passes leaves a line in `build/hls/<group>/<kernel>[_<config>].passed`: the stage,
+the Vitis HLS release and the digest of the sources it ran on.
+
+#### Facts of an HLS kernel
+
+A tool that writes C++ which instantiates a kernel (the FINN compiler) reads what the kernel
+takes from two places. The header states its template's parameters with their order, kinds and
+defaults, the overloads of `execute()` with their operands' types, and whether the class has the
+state `rst`. `<header>.facts` beside it states what C++ does not: how the values of a parameter
+pack group, which operands an overload reads from and writes to, what a reset clears, and the
+values or types a use must give although they have a default. It repeats nothing the header
+states, and is refused where it names what the header has not or leaves out what it has.
+
+The file has the `.abc`'s commands (see [Facts of a canonical top](#facts-of-a-canonical-top) for
+their syntax). A `class` line begins a kernel, a `type` line a name a kernel takes; the lines
+after it are its own.
+
+| Command | States |
+|---------|--------|
+| `class <Name> {<what it is>}` | A kernel: a class of namespace `finn` with a public `execute()`; each one of the header has a line |
+| `type <Name> {<what it is>}` | A type or an enumeration that a kernel takes as a parameter or an operand |
+| `pack <P> ?-lead {<name> ...}? -each {<name> ...} ?-per <operand>? ?-require {{<a> >= <b>} ...}? {<what>}` | How the values of the parameter pack `P` group: one of each name of `-lead`, then any number of groups of the names of `-each`, one per stream of the operand pack `-per` names; `-require` bounds a group's values |
+| `one_of <P> {<Name> ...} {<what>}` | The types that the type parameter `P` takes |
+| `needs {<P> ...} {<why>}` | Parameters whose default no use can take |
+| `initialized <member> {<what>}` | An object is defined with an aggregate initializer, which begins with this member |
+| `reset {<what it clears>}`, `stateless {<why>}` | The class has `rst`, which `FINN_RESET` clears, or holds no state |
+| `execute <name> ?-reads <ops>? ?-writes <ops>? ?-takes <ops>? ?-where {<op> {<type>} ...}? {<what>}` | An overload of `execute()` and what it does with each operand; `-where` tells it from one whose operands have the same names, by the types the header gives them |
+| `case <name> -bind {<P> {<value>} ...} -calls <overload> {<op> {<type>} ...} ?-init {<text>}?` | A use the compiler accepts, and the overload it selects; every overload has one |
+| `case <name> -from <case> <one change> -refused {<why>}` | A use the compiler refuses: an accepted case with one parameter (`-bind`), one operand (`-operands`) or its initializer changed |
+
+`hls/hbc_reader.py` reads both. `kernel("Crop")` returns a kernel's description,
+`specialization(kernel, values)` its type from values by the parameters' names, and
+`overload(kernel, values, operands)` the overload that operands of given types select. Both refuse
+a name the class has not, one missing, a value of another kind, a pack of another shape, and
+operands that select no overload or two. What a scan of the header cannot tell, a type the class
+computes (`typename F::output_t`), they leave to the compiler. `python3 hls/hbc_reader.py` prints
+what every described kernel takes.
+
+`./run_tests.sh facts <group>/<header>` (every header with facts, without a target) holds the
+file to the tools. Each case is compiled with the host compiler against the Vitis HLS headers: an
+accepted one compiles and calls the overload it names, which the check reads back from the object
+file; a refused one does not. For each overload Vitis HLS then synthesizes a top whose arguments
+are the operands themselves, and the direction its report gives each argument, and the one of each
+stream's `TDATA` port, are those the facts state. `python3 hls/hbc_facts.py report build/hls/report`
+lists every overload with what witnesses it: its compiled cases, its synthesized directions, and
+the simulations and resets of the tests that call it, by the compiler's word (a co-simulation
+runs the top alone, a C simulation what its testbench calls too), where a run of the same sources
+passed. What has no witness is printed as untested. The reset of the RTL is witnessed by no test
+here, since a co-simulation cannot reset a top mid-stream.
+
 ### Shells: the SBC flow
 
 `shells/` holds block designs an integrator sources for a board, the minimal shell of
@@ -556,8 +607,8 @@ bitstream (`impl`). Results are kept by release, mode and test in
 
 ## Developer setup
 
-Install the pre-commit hooks (whitespace, EOF, shellcheck, ruff, the `abc_reader.py` and
-`abc_facts.py` tests) once:
+Install the pre-commit hooks (whitespace, EOF, shellcheck, ruff, the tests of `abc_reader.py`,
+`abc_facts.py`, `hbc_reader.py` and `hbc_facts.py`) once:
 
 ```bash
 pip install pre-commit && pre-commit install

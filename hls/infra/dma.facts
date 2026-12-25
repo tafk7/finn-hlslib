@@ -1,0 +1,45 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	the DMA kernels: what a user of the classes binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+# numReps repetitions of numBytes: a memory's words are beats of T.
+class Mem2Stream {reads numBytes of a memory}
+	stateless {a call moves the whole block}
+	execute read -reads in -writes out {}
+	case block -bind {T {ap_uint<64>} numBytes {72}} -calls read {in {ap_uint<64>*} out {hls::stream<ap_uint<64>>}}
+	case streamed_memory -from block -operands {in {hls::stream<ap_uint<64>>}} -refused {the memory is no stream}
+
+class Stream2Mem {writes numBytes to a memory}
+	stateless {a call moves the whole block}
+	execute write -reads in -writes out {}
+	case block -bind {T {ap_uint<64>} numBytes {72}} -calls write {in {hls::stream<ap_uint<64>>} out {ap_uint<64>*}}
+
+class Mem2StreamBatch {reads numReps blocks that follow each other in a memory}
+	stateless {a call moves every block}
+	execute read -reads in -writes out -takes numReps {}
+	case blocks -bind {T {ap_uint<64>} numBytes {72}} -calls read {in {ap_uint<64>*} out {hls::stream<ap_uint<64>>} numReps {unsigned}}
+
+class Stream2MemBatch {writes numReps blocks that follow each other in a memory}
+	stateless {a call moves every block}
+	execute write -reads in -writes out -takes numReps {}
+	case blocks -bind {T {ap_uint<64>} numBytes {72}} -calls write {in {hls::stream<ap_uint<64>>} out {ap_uint<64>*} numReps {unsigned}}
+	case swapped -from blocks -operands {out {hls::stream<ap_uint<64>>}} -refused {the memory is no stream}
+
+class Mem2StreamBatchExternalWmem {reads one block of a memory numReps times}
+	stateless {a call moves every repetition}
+	execute replay -reads in -writes out -takes numReps {}
+	case block -bind {T {ap_uint<64>} numBytes {72}} -calls replay {in {ap_uint<64>*} out {hls::stream<ap_uint<64>>} numReps {unsigned}}
+
+class Qdma2StreamBatch {takes numReps frames of NumTotal words from a QDMA stream}
+	stateless {a call moves every frame}
+	execute strip -reads in -writes out -takes numReps {}
+	case frames -bind {T {ap_uint<64>} NumTotal {9}} -calls strip {in {hls::stream<qdma_axis<64, 0, 0, 0>>} out {hls::stream<ap_uint<64>>} numReps {unsigned}}
+
+class Stream2QdmaBatch {gives numReps frames of NumTotal words to a QDMA stream, the last word of each marked}
+	stateless {a call moves every frame}
+	execute add -reads in -writes out -takes numReps {}
+	case frames -bind {T {ap_uint<64>} NumTotal {9}} -calls add {in {hls::stream<ap_uint<64>>} out {hls::stream<qdma_axis<64, 0, 0, 0>>} numReps {unsigned}}

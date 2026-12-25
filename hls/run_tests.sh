@@ -13,6 +13,13 @@ shopt -s nullglob globstar
 # Limit the number of parallel worker processes for simulation.
 ((${MAX_WORKERS:=9}))
 
+# Choose between running the kernels' tests and checking the facts of their headers
+mode='test'
+if [ "$1" = facts ]; then
+	mode=facts
+	shift
+fi
+
 # Change into script location
 if ! cd "$(dirname -- "${BASH_SOURCE[0]}")"; then
 	echo 1>&2 "Cannot change into test directory."
@@ -26,11 +33,19 @@ source ../scripts/run_tests.sh
 src=$(pwd)
 bld=../build/hls
 
+# The digest of the sources a run is made of, for the records it leaves (hbc_facts.py)
+HBC_SOURCES=$(python3 -B hbc_facts.py digest)
+export  HBC_SOURCES
+
 # Test Execution Recipe invoking Vitis HLS: a test is <spec>[@<config>]; the
 # configuration reaches the .hbc as HBC_CONFIG. Its error count is the number of
 # "ERROR:" lines if vitis-run exits successfully.
 function run_test {
 	local  log=/dev/null cfg=
+	if [ "$mode" = facts ]; then
+		python3 -B "$src/hbc_facts.py" check "$1" "$bld/$1.facts"
+		exit
+	fi
 	if [ "$KEEP_LOG" -gt 0 ]; then log="$bld/${1}.log"; fi
 	if [[ "$1" == *@* ]]; then cfg=${1#*@}; fi
 	# Each test runs in a directory of its own: vitis-run keeps its log files
@@ -43,8 +58,13 @@ function run_test {
 
 # Named configurations of an .hbc file
 function list_configs {
+	if [ "$mode" = facts ]; then return; fi
 	sed -nE 's/.*run_test[[:space:]].*-config[[:space:]]+([^[:space:]]+).*/\1/p' "$1"
 }
 
 # Discover and execute tests in this script's location
-run_tests_by_extension hbc "$@"
+if [ "$mode" = facts ]; then
+	run_tests_by_extension facts "$@"
+else
+	run_tests_by_extension hbc "$@"
+fi

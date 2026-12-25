@@ -5,9 +5,13 @@
 # @author	Giulio Gambardella <giuliog@xilinx.com>
 # @author	Tobias Alonso <tobiasa@xilinx.com>
 # @author	Thomas B. Preußer <thomas.preusser@amd.com>
-# @brief	Pooling over input_gen<> windows: csim, synthesis and cosim of pool_top.
+# @brief	Pooling: csim, synthesis and cosim of pool_top, over input_gen<> windows by the
+#		maximum and by the shifted sum (POOL_CFG, see pool_top.hpp), and of
+#		pool_global_top, the sums over whole frames.
 #############################################################################
 set hbc_caller_dir [file normalize [file dirname [info script]]]
 source [file join $hbc_caller_dir ../hbc.tcl]
-run_test pool
+run_test pool -config max -cflags {-DPOOL_CFG=0} -ii 1
+run_test pool -config shifted -cflags {-DPOOL_CFG=1} -ii 1
+run_test pool -config global -top pool_global_top -src pool_global_top.cpp -tb pool_global_tb.cpp -ii 1
 exit

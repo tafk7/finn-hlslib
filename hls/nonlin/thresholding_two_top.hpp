@@ -38,4 +38,9 @@ void thresholding_two_top(
 	hls::stream<TT> &rsp1
 );
 
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel objects of the top (finn::reset_csim)
+void thresholding_two_top_reset();
+#endif
+
 #endif

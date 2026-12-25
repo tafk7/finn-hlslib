@@ -1,0 +1,16 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	UpsampleNN: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class UpsampleNN {repeats the elements of a frame of any number of dimensions, nearest neighbour}
+	pack V -each {in out} -require {{in >= 1} {out >= in}} {each dimension's size in the input and in the output, the slowest first}
+	reset {the loops' counters and the buffer's pointers}
+	execute upsample -reads src -writes dst {}
+	case two -bind {T {tensor<ap_int<8>, 2>} V {{3 6} {5 7} {2 2}}} \
+		-calls upsample {src {hls::stream<tensor<ap_int<8>, 2>>} dst {hls::stream<tensor<ap_int<8>, 2>>}}
+	case half_a_pair -from two -bind {V {{3 6} {5}}} -refused {a dimension has two sizes}
+	case smaller -from two -bind {V {{3 6} {7 5} {2 2}}} -refused {the header's own bound: no dimension shrinks}

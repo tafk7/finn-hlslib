@@ -7,7 +7,9 @@
  *		initial contents must own distinct memories. Both threshold with
  *		the initial contents, then the thresholds of object a are
  *		rewritten, after which a must apply the new and b still the
- *		initial thresholds, as a full readback of b confirms.
+ *		initial thresholds, as a full readback of b confirms. A reset in
+ *		the middle of the channel folds (csim only) then restarts both
+ *		at channel fold 0 and leaves the thresholds of each.
  ****************************************************************************/
 #include "thresholding_two_top.hpp"
 #include "thresholding_two_ref.h"
@@ -36,13 +38,13 @@ namespace {
 		return  ((((ch/PE) << PB) + ch%PE) << NB) | n;
 	}
 
-	/** Threshold NIN inputs on each object, object o against the thresholds of phase ph[o]. */
-	void process(unsigned const  ph0, unsigned const  ph1) {
+	/** Threshold n inputs on each object, object o against the thresholds of phase ph[o]. */
+	void process(unsigned const  ph0, unsigned const  ph1, unsigned const  n = NIN) {
 		unsigned const  ph[2] = { ph0, ph1 };
 		std::vector<std::array<TO, PE>>  expected[2];
 		for(unsigned  o = 0; o < 2; o++) {
-			expected[o].resize(NIN);
-			for(unsigned  i = 0; i < NIN; i++) {
+			expected[o].resize(n);
+			for(unsigned  i = 0; i < n; i++) {
 				unsigned const  cf = i % CF;
 				tensor<TI, PE>  x;
 				for(unsigned  pe = 0; pe < PE; pe++) {
@@ -58,9 +60,9 @@ namespace {
 				src[o].write(x);
 			}
 		}
-		for(unsigned  i = 0; i < NIN; i++)  top();
+		for(unsigned  i = 0; i < n; i++)  top();
 		for(unsigned  o = 0; o < 2; o++) {
-			for(unsigned  i = 0; i < NIN; i++) {
+			for(unsigned  i = 0; i < n; i++) {
 				auto const  y = dst[o].read();
 				for(unsigned  pe = 0; pe < PE; pe++) {
 					TO const  got = y[pe];
@@ -102,6 +104,17 @@ int main() {
 		}
 	}
 	if(!rsp[0].empty() || !rsp[1].empty())  std::cout << "ERROR: surplus response" << std::endl;
+
+#if FINN_CSIM_RESET
+	// Mid-stream resets: part of the inputs, in the middle of the channel
+	// folds, then a reset and all inputs from channel fold 0
+	static_assert(CF > 2, "A reset in the middle of the channel folds needs CF > 2.");
+	for(unsigned const  cut : { 1u, CF/2 + 1, NIN - 1 }) {
+		process(1, 0, cut);
+		thresholding_two_top_reset();
+		process(1, 0);
+	}
+#endif
 
 	if(errors) {
 		std::cout << errors << " errors detected." << std::endl;

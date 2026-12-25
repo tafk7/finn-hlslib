@@ -13,6 +13,13 @@
 
 #include "tensor.hpp"
 
+// Testbench Configuration Selection, set by pool.hbc
+//	POOL_CFG	0 the maximum (finn::MaxPool), 1 the sum shifted right by SHIFT
+//			(finn::QuantAvgPool)
+#ifndef POOL_CFG
+# error "POOL_CFG must be defined, see pool.hbc."
+#endif
+
 constexpr unsigned  H = 13; // Input height
 constexpr unsigned  W = 13; // Input width
 constexpr unsigned  C = 16; // Channels
@@ -29,13 +36,22 @@ using  val_t = ap_uint<8>;
 using  pix_t = tensor<val_t, C>;
 using  vec_t = tensor<val_t, PE>;
 
+#if POOL_CFG == 0
+using  res_t = val_t;	// Output element
+#else
+constexpr unsigned  SHIFT = 3;
+using  sum_t = ap_uint<12>;	// K*K = 9 elements of 8 bits
+using  res_t = ap_uint<12-SHIFT>;
+#endif
+using  out_t = tensor<res_t, PE>;
+
 constexpr unsigned  HO = 1 + (H-K)/S;
 constexpr unsigned  WO = 1 + (W-K)/S;
 constexpr unsigned  CF = C/PE;
 
 void pool_top(
 	hls::stream<vec_t> &src,
-	hls::stream<vec_t> &dst
+	hls::stream<out_t> &dst
 );
 
 #ifndef __SYNTHESIS__

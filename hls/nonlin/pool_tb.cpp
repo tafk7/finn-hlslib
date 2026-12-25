@@ -8,12 +8,12 @@
  *****************************************************************************/
 
 #include "pool_top.hpp"
+#include <algorithm>
 #include <iostream>
-#include <limits>
 #include <string>
 
 
-static std::ostream& operator<<(std::ostream &o, vec_t const &v) {
+static std::ostream& operator<<(std::ostream &o, out_t const &v) {
 	o << '{';
 	for(unsigned  i = 0; i < PE; i++)  o << v[i] << ',';
 	return  o << '}';
@@ -46,23 +46,29 @@ struct image {
 		}
 	}
 
-	// Reference: element-wise max pool per channel fold
-	void expect(hls::stream<vec_t> &ref) const {
+	// Reference: element-wise pooling per channel fold
+	void expect(hls::stream<out_t> &ref) const {
 		for(unsigned  ho = 0; ho < HO; ho++) {
 			for(unsigned  wo = 0; wo < WO; wo++) {
 				for(unsigned  cf = 0; cf < CF; cf++) {
-					vec_t  mx;
-					for(unsigned  pe = 0; pe < PE; pe++)
-						mx[pe] = std::numeric_limits<val_t>::min();
-					for(unsigned  kh = 0; kh < K; kh++) {
-						for(unsigned  kw = 0; kw < K; kw++) {
-							for(unsigned  pe = 0; pe < PE; pe++) {
-								val_t const  x = ifm[ho*S + kh][wo*S + kw][cf*PE + pe];
-								mx[pe] = std::max(val_t(mx[pe]), x);
+					out_t  res;
+					for(unsigned  pe = 0; pe < PE; pe++) {
+						unsigned  mx = 0;
+						unsigned  sum = 0;
+						for(unsigned  kh = 0; kh < K; kh++) {
+							for(unsigned  kw = 0; kw < K; kw++) {
+								unsigned const  x = ifm[ho*S + kh][wo*S + kw][cf*PE + pe];
+								mx = std::max(mx, x);
+								sum += x;
 							}
 						}
+#if POOL_CFG == 0
+						res[pe] = mx;
+#else
+						res[pe] = sum / (1u << SHIFT);
+#endif
 					}
-					ref.write(mx);
+					ref.write(res);
 				}
 			}
 		}
@@ -70,9 +76,9 @@ struct image {
 };
 
 // Runs the top over a frame in src and validates its output against ref
-static unsigned run(hls::stream<vec_t> &src, hls::stream<vec_t> &ref, char const *const  phase) {
+static unsigned run(hls::stream<vec_t> &src, hls::stream<out_t> &ref, char const *const  phase) {
 	// DUT — call function-pipelined kernel repeatedly
-	hls::stream<vec_t>  dst;
+	hls::stream<out_t>  dst;
 	// one call per cycle: consume the image and emit all windows with ample slack
 	for(unsigned  i = 0; i < H*W*CF + HO*WO*K*K*CF + 1000; i++)  pool_top(src, dst);
 
@@ -112,7 +118,7 @@ static unsigned run(hls::stream<vec_t> &src, hls::stream<vec_t> &ref, char const
 
 int main() {
 	hls::stream<vec_t>  src;
-	hls::stream<vec_t>  ref;
+	hls::stream<out_t>  ref;
 	unsigned  errors = 0;
 	{
 		image const  img(0);
@@ -127,7 +133,7 @@ int main() {
 	constexpr unsigned  IN = H*W*CF;
 	unsigned  f = 1;
 	for(unsigned const  cut : { 1u, IN/2 + 1, IN - 1 }) {
-		hls::stream<vec_t>  dst;
+		hls::stream<out_t>  dst;
 		image(f++).feed(src, cut);
 		for(unsigned  i = 0; i < IN + HO*WO*K*K*CF + 1000; i++)  pool_top(src, dst);
 		while(!dst.empty())  dst.read();

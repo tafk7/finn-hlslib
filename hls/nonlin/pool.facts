@@ -1,0 +1,31 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Pool, PoolGlobal and their functors: what a user of the classes binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Pool {reduces the beats of each window, which a marked beat ends}
+	one_of F {MaxPool SumPool AvgPool QuantAvgPool} {how two beats combine, and what of the result is given}
+	reset {whether the next beat begins a window}
+	execute windows -reads src -writes dst {dst carries the functor's output type}
+	case max -bind {F {finn::MaxPool<tensor<ap_int<8>, 2>>}} \
+		-calls windows {src {hls::stream<flit_t<tensor<ap_int<8>, 2>>>} dst {hls::stream<tensor<ap_int<8>, 2>>}}
+	case shifted -bind {F {finn::QuantAvgPool<tensor<ap_uint<8>, 2>, tensor<ap_uint<12>, 2>, 3>}} \
+		-calls windows {src {hls::stream<flit_t<tensor<ap_uint<8>, 2>>>} dst {hls::stream<tensor<ap_uint<8>, 2>>}}
+	case functor -from max -bind {F {tensor<ap_int<8>, 2>}} -refused {a beat's type is no functor}
+	case unmarked -from max -operands {src {hls::stream<tensor<ap_int<8>, 2>>}} -refused {a window's beats are flits}
+
+class PoolGlobal {reduces the PIXELS beats of each of CF channel folds}
+	one_of F {MaxPool SumPool AvgPool QuantAvgPool} {how two beats combine, and what of the result is given}
+	reset {the fold, the pixel and whether it is the first}
+	execute frames -reads src -writes dst {dst carries the functor's output type}
+	case sum -bind {F {finn::SumPool<tensor<ap_int<14>, 2>>} CF {3} PIXELS {20}} \
+		-calls frames {src {hls::stream<tensor<ap_int<8>, 2>>} dst {hls::stream<tensor<ap_int<14>, 2>>}}
+	case folds_kind -from sum -bind {CF {ap_int<8>}} -refused {CF is a number}
+
+type MaxPool {the largest element}
+type SumPool {the sum, whose type T must hold it}
+type AvgPool {the sum, of type TA, divided by N}
+type QuantAvgPool {the sum, of type TA, shifted right by SHIFT}

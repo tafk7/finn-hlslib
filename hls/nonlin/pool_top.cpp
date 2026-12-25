@@ -13,14 +13,18 @@
 
 // loop nest: ho, wo, cf, kh, kw
 static finn::InputGen<vec_t, 2, H*W*CF, HO, S*W*CF, WO, S*CF, CF, 1, K, W*CF, K, CF>  windows;
+#if POOL_CFG == 0
 static finn::Pool<finn::MaxPool<vec_t>>  pooling;
+#else
+static finn::Pool<finn::QuantAvgPool<out_t, tensor<sum_t, PE>, SHIFT>>  pooling;
+#endif
 
-// Sliding-window max pooling as composed by FINN's Pool_hls:
+// Sliding-window pooling as composed by FINN's Pool_hls:
 // finn::InputGen streams each window (flit_t marks its last element) into
 // finn::Pool.
 void pool_top(
 	hls::stream<vec_t> &src,
-	hls::stream<vec_t> &dst
+	hls::stream<out_t> &dst
 ) {
 #pragma HLS interface ap_ctrl_none port=return
 #pragma HLS dataflow disable_start_propagation

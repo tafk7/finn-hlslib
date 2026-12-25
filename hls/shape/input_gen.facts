@@ -1,0 +1,19 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	InputGen: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class InputGen {buffers a frame and replays it by a loop nest}
+	pack V -lead {words} -each {count stride} -require {{count >= 1}} {the beats of a frame, then of each loop, the outermost first, how often it runs and how many beats further each run starts}
+	reset {the loops' counters, the buffer's pointers and the beats read ahead}
+	execute replay -reads src -writes dst {dst carries flit_t<T> where M names a loop, whose last run its beats mark, and T where M is negative}
+	case plain -bind {T {tensor<ap_int<8>, 2>} M {-1} V {12 {2 0} {4 3} {3 1}}} \
+		-calls replay {src {hls::stream<tensor<ap_int<8>, 2>>} dst {hls::stream<tensor<ap_int<8>, 2>>}}
+	case marked -bind {T {tensor<ap_int<8>, 2>} M {1} V {12 {3 4} {4 1}}} \
+		-calls replay {src {hls::stream<tensor<ap_int<8>, 2>>} dst {hls::stream<flit_t<tensor<ap_int<8>, 2>>>}}
+	case unmarked -from marked -operands {dst {hls::stream<tensor<ap_int<8>, 2>>}} -refused {a marked beat is a flit}
+	case half_a_loop -from plain -bind {V {12 {2 0} {4}}} -refused {a loop has a count and a stride}
+	case marker_kind -from plain -bind {M {bool}} -refused {M is a number}

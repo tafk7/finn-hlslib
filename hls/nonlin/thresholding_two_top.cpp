@@ -32,3 +32,10 @@ FINN_RESET(thresh_b)
 	thresh_a.execute(src0, dst0, cfg0, rsp0);
 	thresh_b.execute(src1, dst1, cfg1, rsp1);
 }
+
+#ifndef __SYNTHESIS__
+void thresholding_two_top_reset() {
+	finn::reset_csim(thresh_a);
+	finn::reset_csim(thresh_b);
+}
+#endif

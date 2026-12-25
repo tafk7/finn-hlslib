@@ -24,6 +24,10 @@
 #   -directives <cmds>  HLS configuration commands run before synthesis
 #   -export <flow>      export the design as IP and run the flow (syn, impl)
 # Kernels include each other relative to the hls/ root.
+#
+# A stage that passes adds "<stage> <release> <HBC_SOURCES>" to <kernel>_<config>.passed
+# beside the project, HBC_SOURCES the digest of the sources run_tests.sh takes. With HBC_LIST
+# set, run_test runs nothing and prints its options instead (hbc_facts.py reads them).
 #############################################################################
 set hbc_root [file normalize [file dirname [info script]]]
 
@@ -38,6 +42,11 @@ proc run_test {kernel args} {
 	}
 	set config [dict get $opt -config]
 	if { [info exists ::env(HBC_CONFIG)] && $::env(HBC_CONFIG) ne {} && $::env(HBC_CONFIG) ne $config } {
+		return
+	}
+	if { [info exists ::env(HBC_LIST)] } {
+		puts "TEST\t$kernel"
+		dict for {key value} $opt { puts "$key\t$value" }
 		return
 	}
 	set stages [dict get $opt -stages]
@@ -60,6 +69,8 @@ proc run_test {kernel args} {
 	set name [expr {$config eq {} ? $kernel : "${kernel}_$config"}]
 	set projdir [file normalize [file join $::hbc_root .. build hls $group ${name}.hls]]
 	file mkdir [file dirname $projdir]
+	set passed "[file rootname $projdir].passed"
+	file delete $passed
 	open_project -reset $projdir
 	set cflags "-std=[dict get $opt -std] -Wall -O2 -I${::hbc_root} [dict get $opt -cflags]"
 	foreach f [dict get $opt -src] {
@@ -80,16 +91,31 @@ proc run_test {kernel args} {
 	foreach cmd [dict get $opt -directives] { eval $cmd }
 
 	# Execute Test Stages
-	if { [lsearch $stages csim] >= 0 } { csim_design }
+	if { [lsearch $stages csim] >= 0 } {
+		csim_design
+		record $passed csim
+	}
 	if { [lsearch $stages csynth] >= 0 } {
 		csynth_design
 		if { [dict get $opt -ii] ne {} } { check_ii $projdir $top [dict get $opt -ii] }
+		record $passed csynth
 	}
-	if { [lsearch $stages cosim] >= 0 } { cosim_design {*}[dict get $opt -cosim_args] }
+	if { [lsearch $stages cosim] >= 0 } {
+		cosim_design {*}[dict get $opt -cosim_args]
+		record $passed cosim
+	}
 	if { [dict get $opt -export] ne {} } {
 		export_design -rtl verilog -format ip_catalog -flow [dict get $opt -export]
 	}
 	close_project
+}
+
+# Records a stage that passed, with the release and the sources it ran on.
+proc record {file stage} {
+	set sources [expr {[info exists ::env(HBC_SOURCES)]? $::env(HBC_SOURCES) : "unknown"}]
+	set f [open $file a]
+	puts $f "$stage [version -short] $sources"
+	close $f
 }
 
 # Fails unless the synthesized top takes a new input every `expected` cycles: a

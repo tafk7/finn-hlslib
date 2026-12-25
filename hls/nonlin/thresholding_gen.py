@@ -5,7 +5,7 @@
 # Generates the configuration headers of a thresholding test bench <name>
 # (--name, default thresholding):
 #   <name>_top.hpp   parameters, types, the kernel type thresh_t and the top
-#                    function declaration
+#                    function declaration, with that of its reset in C simulation
 #   <name>_init.h    the kernel object(s) with their initial thresholds, to be
 #                    included by the top source only
 #   <name>_ref.h     reference thresholds and stimuli (test bench only)
@@ -260,6 +260,11 @@ void %s_top(
 %s
 );
 
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel object%s of the top (finn::reset_csim)
+void %s_top_reset();
+#endif
+
 #endif
 """
             % (
@@ -285,6 +290,8 @@ void %s_top(
                 a.name,
                 a.name,
                 ",\n".join(top_ports),
+                "s" if a.objects == 2 else "",
+                a.name,
             )
         )
 

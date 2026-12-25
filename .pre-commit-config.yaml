@@ -47,3 +47,15 @@ repos:
         language: system
         files: ^rtl/abc_(reader|facts).*\.py$
         pass_filenames: false
+      - id: hbc-reader
+        name: hbc_reader.py tests
+        entry: python3 hls/hbc_reader_test.py
+        language: system
+        files: ^(hls/(.*\.(hpp|facts)|hbc_reader.*\.py)|rtl/abc_reader\.py)$
+        pass_filenames: false
+      - id: hbc-facts
+        name: hbc_facts.py tests
+        entry: python3 hls/hbc_facts_test.py
+        language: system
+        files: ^hls/hbc_(reader|facts).*\.py$
+        pass_filenames: false
