@@ -40,7 +40,10 @@ stream	s_axis	receiver
 stream	m_axis	transmitter
 stream	s_params	receiver
 
-case	base	{K {8} N {4} C {4} PE {2} SHIFT_MIN {20} SHIFT_MAX {26}}	-widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {128}}
+# VERSION names the DSP generation whose multiplier widths the module takes, so the cases
+# state their device.
+case	base	{K {8} N {4} C {4} PE {2} SHIFT_MIN {20} SHIFT_MAX {26}}	-part xczu3eg-sfvc784-2-e	\
+	-widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {128}}
 case	pe	{PE {4}}	-from base	-widths {s_axis_tdata {32} m_axis_tdata {16} s_params_tdata {248}}
 case	k	{K {24}}	-from base	-widths {s_axis_tdata {48} m_axis_tdata {8} s_params_tdata {128}}
 case	n	{N {6}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {16} s_params_tdata {128}}

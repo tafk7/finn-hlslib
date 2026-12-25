@@ -31,7 +31,10 @@ reset	ap_rst_n
 stream	s_axis	receiver
 stream	m_axis	transmitter
 
-case	base	{K {8} N {4} C {4} PE {2} SCALES {'{'{0.5, 0.375}, '{0.25, 1.0}}} BIASES {'{'{0.0, 0.5}, '{1.0, 2.0}}}}	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+# VERSION names the DSP generation whose multiplier widths the module takes, so the cases
+# state their device.
+case	base	{K {8} N {4} C {4} PE {2} SCALES {'{'{0.5, 0.375}, '{0.25, 1.0}}} BIASES {'{'{0.0, 0.5}, '{1.0, 2.0}}}}	-part xczu3eg-sfvc784-2-e	\
+	-widths {s_axis_tdata {16} m_axis_tdata {8}}
 case	pe1	{SCALES {'{'{0.5, 0.375, 0.25, 1.0}}} BIASES {'{'{0.0, 0.5, 1.0, 2.0}}}}	-from base	-omit {PE}	-widths {s_axis_tdata {8} m_axis_tdata {8}}
 case	k	{K {12}}	-from base	-widths {s_axis_tdata {24} m_axis_tdata {8}}
 case	n	{N {5}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {16}}
