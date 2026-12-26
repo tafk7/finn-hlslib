@@ -10,9 +10,12 @@
 # An .sbc file is processed as Tcl:
 #
 #   script <file> <procedure>             the shell script beside the .sbc, its procedure
+#   processor <ip>                        the processor the shell is built around, a row of
+#                                         the table below
 #   rates <MHz> ...                       the kernel clock's rates a board is validated at
 #   enable <board> <interface> <bits>     on <board>, a design switching the processor's
-#                                         interface PSU__USE__<interface> back on
+#                                         interface <interface> back on, by the name its
+#                                         setting has (M_AXI_GP0)
 #   inexact <board> <MHz>                 on <board>, a design at a rate its preset's
 #                                         clock source cannot deliver within 1 %
 #   board <name> <board part> -memory <n>G [-impl]
@@ -23,12 +26,11 @@
 # board has them. impl builds the shell at the first rate with a loop-back through the
 # library's DMA kernels (movers.tcl) to a bitstream. Each design checks what Vivado
 # reads back and writes facts.json in its own directory (the rate, inexact, enable or
-# impl). The checks are those of a shell on the Zynq UltraScale+ processor. A failed
-# check prints a line starting "Error:" and the test goes on to its next check. Lines
-# starting "Warning:" fail nothing: "Warning: memory range" where the board's preset
-# configures more memory than the board has, "Warning: preset clocks" where a clock
-# reads back differently from the preset's. A design that attaches to the shell
-# regenerates its products after attaching. Board files are looked up in the
+# impl). A failed check prints a line starting "Error:" and the test goes on to its
+# next check. Lines starting "Warning:" fail nothing: "Warning: memory range" where the
+# board's preset configures more memory than the board has, "Warning: preset clocks"
+# where a clock reads back differently from the preset's. A design that attaches to the
+# shell regenerates its products after attaching. Board files are looked up in the
 # directories of BOARD_REPO_PATHS (colon-separated) besides Vivado's own.
 
 set sbc_root [file dirname [file normalize [info script]]]
@@ -102,11 +104,12 @@ proc file_text {file} {
 # The .sbc
 
 namespace eval ::sbc::spec {
-    variable script {} procedure {} rates {} enables {} inexacts {} boards {}
+    variable script {} procedure {} processor {} rates {} enables {} inexacts {} boards {}
     proc script {file procedure} {
         set ::sbc::spec::script $file
         set ::sbc::spec::procedure $procedure
     }
+    proc processor {ip} { set ::sbc::spec::processor $ip }
     proc rates {args} { set ::sbc::spec::rates $args }
     proc enable {board use width} { dict set ::sbc::spec::enables $board [list $use $width] }
     proc inexact {board rate} { dict set ::sbc::spec::inexacts $board $rate }
@@ -156,6 +159,69 @@ if {[llength $rates] == 0} {
 }
 
 #----------------------------------------------------------------------------
+# The processor
+
+# What each processor calls the settings and pins the checks read, by its IP:
+#   use           what the setting that switches an interface on starts with
+#   off           the interfaces the shell switches off, by the rest of that setting's name
+#   settings      the other settings the shell writes, each with its value
+#   rate          the kernel clock's requested rate
+#   source actual dividers    what the kernel clock is made of: its source, its rate in MHz
+#                 and the two dividers
+#   clock reset   the pins of the kernel clock and of the fabric reset
+#   widths        an interface's pattern and its width setting's name, a pair for each kind;
+#                 an interface of none of them has one width, or is an interrupt input
+#   mode          the manual clock mode
+#   clocks        the patterns of the preset's clock settings, and of the fabric clocks'
+#                 among them, which the shell sets
+#   ddr           what the memory controller's settings start with
+#   geometry      the ends of those that say how much memory they configure
+#   high          the last address of the memory
+#   ddr_clock     the memory controller's clock in MHz
+#   memory control    the interface the loop-back's memory managers are attached to, and the
+#                 one its control is reached through, each with the width it is set to
+#   segments      the pattern of the memory segments the first offers
+#   address_bits  the bits of its address
+#   aperture      where the second places the control windows: from, and up to
+set processors [dict create zynq_ultra_ps_e {
+    use          CONFIG.PSU__USE__
+    off          {M_AXI_GP0 M_AXI_GP1 M_AXI_GP2 S_AXI_GP0 S_AXI_GP1 S_AXI_GP2 S_AXI_GP3
+                  S_AXI_GP4 S_AXI_GP5 S_AXI_GP6 S_AXI_ACP S_AXI_ACE IRQ0 IRQ1}
+    settings     {CONFIG.PSU__FPGA_PL0_ENABLE 1 CONFIG.PSU__FPGA_PL1_ENABLE 0
+                  CONFIG.PSU__FPGA_PL2_ENABLE 0 CONFIG.PSU__FPGA_PL3_ENABLE 0
+                  CONFIG.PSU__USE__FABRIC__RST 1 CONFIG.PSU__NUM_FABRIC_RESETS 1
+                  CONFIG.PSU__OVERRIDE__BASIC_CLOCK 0}
+    rate         CONFIG.PSU__CRL_APB__PL0_REF_CTRL__FREQMHZ
+    source       CONFIG.PSU__CRL_APB__PL0_REF_CTRL__SRCSEL
+    actual       CONFIG.PSU__CRL_APB__PL0_REF_CTRL__ACT_FREQMHZ
+    dividers     {CONFIG.PSU__CRL_APB__PL0_REF_CTRL__DIVISOR0
+                  CONFIG.PSU__CRL_APB__PL0_REF_CTRL__DIVISOR1}
+    clock        pl_clk0
+    reset        pl_resetn0
+    widths       {{^M_AXI_GP([0-9])$} CONFIG.PSU__MAXIGP%s__DATA_WIDTH
+                  {^S_AXI_GP([0-9])$} CONFIG.PSU__SAXIGP%s__DATA_WIDTH}
+    mode         CONFIG.PSU__OVERRIDE__BASIC_CLOCK
+    clocks       {{^CONFIG\.PSU__CR[FL]_APB__} {__PL[0-3]_REF_CTRL__}}
+    ddr          CONFIG.PSU__DDRC__
+    geometry     {MEMORY_TYPE BUS_WIDTH DRAM_WIDTH DEVICE_CAPACITY RANK_ADDR_COUNT ECC}
+    high         CONFIG.PSU_DDR_RAM_HIGHADDR
+    ddr_clock    CONFIG.PSU__CRF_APB__DDR_CTRL__ACT_FREQMHZ
+    memory       {S_AXI_GP2 128}
+    control      {M_AXI_GP0 128}
+    segments     */SAXIGP2/*DDR*
+    address_bits 49
+    aperture     {0xA0000000 0xB0000000}
+}]
+set processor_ip $::sbc::spec::processor
+if {![dict exists $processors $processor_ip]} {
+    error "sbc: [file tail $sbc_file]'s processor '$processor_ip' is not one of [dict keys $processors]"
+}
+# What the .sbc's processor calls it
+proc ps_name {what} {
+    return [dict get $::processors $::processor_ip $what]
+}
+
+#----------------------------------------------------------------------------
 # The board's files, before any project
 
 set repos {}
@@ -183,7 +249,7 @@ if {![regexp {<board\s[^>]*\spreset_file="([^"]+)"} $text -> preset_name]} {
 set preset_xml [file join [file dirname $board_xml] $preset_name]
 set preset_proc {}
 foreach intf [regexp -all -inline {<interface\s[^>]*>} $text] {
-    if {[string match {*type="xilinx.com:zynq_ultra_ps_e:*} $intf]} {
+    if {[string match "*type=\"xilinx.com:$processor_ip:*" $intf]} {
         regexp {preset_proc="([^"]+)"} $intf -> preset_proc
     }
 }
@@ -207,14 +273,14 @@ while {[regexp -indices -start $at {<ip_preset\s[^>]*>} $text tag]} {
     set body [element $text {<ip_preset\s[^>]*>} </ip_preset> $at at]
     if {$at < 0} { break }
     regexp {preset_proc_name="([^"]+)"} [string range $text {*}$tag] -> name
-    set params [element $body {<ip\s[^>]*name="zynq_ultra_ps_e"[^>]*>} </ip> 0 end]
+    set params [element $body "<ip\\s\[^>\]*name=\"$processor_ip\"\[^>\]*>" </ip> 0 end]
     if {$end >= 0} { dict set ip_presets $name $params }
 }
 if {$preset_proc eq "" && [dict size $ip_presets] == 1} {
     set preset_proc [lindex [dict keys $ip_presets] 0]
 }
 if {![dict exists $ip_presets $preset_proc]} {
-    error "sbc: $preset_xml holds no single preset of zynq_ultra_ps_e"
+    error "sbc: $preset_xml holds no single preset of $processor_ip"
 }
 set preset {}
 foreach {all name value} [regexp -all -inline \
@@ -250,22 +316,16 @@ set facts_board [jo \
 #----------------------------------------------------------------------------
 # The shell and its checks
 
-# The settings the shell writes, and the interfaces it switches off
-set shell_uses {M_AXI_GP0 M_AXI_GP1 M_AXI_GP2 S_AXI_GP0 S_AXI_GP1 S_AXI_GP2 S_AXI_GP3
-    S_AXI_GP4 S_AXI_GP5 S_AXI_GP6 S_AXI_ACP S_AXI_ACE IRQ0 IRQ1}
+# The settings the shell writes: the interfaces it switches off, and the rest
 set shell_settings {}
-foreach use $shell_uses { dict set shell_settings CONFIG.PSU__USE__$use 0 }
-dict set shell_settings CONFIG.PSU__FPGA_PL0_ENABLE 1
-foreach n {1 2 3} { dict set shell_settings CONFIG.PSU__FPGA_PL${n}_ENABLE 0 }
-dict set shell_settings CONFIG.PSU__USE__FABRIC__RST 1
-dict set shell_settings CONFIG.PSU__NUM_FABRIC_RESETS 1
-dict set shell_settings CONFIG.PSU__OVERRIDE__BASIC_CLOCK 0
-set rate_param CONFIG.PSU__CRL_APB__PL0_REF_CTRL__FREQMHZ
+foreach use [ps_name off] { dict set shell_settings [ps_name use]$use 0 }
+dict for {name value} [ps_name settings] { dict set shell_settings $name $value }
+set rate_param [ps_name rate]
 
-# The width parameter of a processor interface, or none (ACP, ACE, interrupts)
+# The width parameter of a processor interface, or none (one of one width, an interrupt)
 proc width_param {use} {
-    if {[regexp {^([MS])_AXI_GP([0-9])$} $use -> dir n]} {
-        return "CONFIG.PSU__[expr {$dir eq "M" ? "MAXIGP" : "SAXIGP"}]${n}__DATA_WIDTH"
+    foreach {pattern name} [ps_name widths] {
+        if {[regexp $pattern $use -> n]} { return [format $name $n] }
     }
     return {}
 }
@@ -324,29 +384,29 @@ proc check_shell {shell rate {inexact 0}} {
     } elseif {$inexact && abs($delivered - $rate * 1e6) <= $rate * 1e4} {
         fail "delivered $delivered Hz is within 1 % of $rate MHz: the inexact design shows nothing"
     }
-    # the source PLL's rate, as the PL0 dividers divide it
-    set source [prop $ps CONFIG.PSU__CRL_APB__PL0_REF_CTRL__SRCSEL]
-    set act [prop $ps CONFIG.PSU__CRL_APB__PL0_REF_CTRL__ACT_FREQMHZ]
-    set d0 [prop $ps CONFIG.PSU__CRL_APB__PL0_REF_CTRL__DIVISOR0]
-    set d1 [prop $ps CONFIG.PSU__CRL_APB__PL0_REF_CTRL__DIVISOR1]
+    # the source PLL's rate, as the kernel clock's dividers divide it
+    set source [prop $ps [ps_name source]]
+    set act [prop $ps [ps_name actual]]
+    lassign [lmap name [ps_name dividers] {prop $ps $name}] d0 d1
     set pll {}
     if {[string is double -strict $act] && [string is integer -strict $d0] &&
             [string is integer -strict $d1]} {
         set pll [format %.6f [expr {$act * $d0 * $d1}]]
     } else {
-        fail "the PL0 clock's source rate cannot be read: $act MHz, dividers $d0 and $d1"
+        fail "the kernel clock's source rate cannot be read: $act MHz, dividers $d0 and $d1"
     }
     dict set facts clock [jo requested_mhz [jn $rate] delivered_hz [jn $delivered] \
         freq_hz_validated [jn $pin_hz] inexact [jb $inexact] source [js $source] \
         source_mhz [jn $pll] divisors [ja [list [jn $d0] [jn $d1]]] act_freq_mhz [jn $act]]
 
-    # 3. Reset: the returned clock is the processor's pl_clk0 and the returned reset
+    # 3. Reset: the returned clock is the processor's own and the returned reset
     # rst_kernel's peripheral_aresetn, active low; rst_kernel's clock on the returned
     # clock's net and its external reset on the processor's fabric reset, polarities
     # matching; its unused inputs tied inactive in the generated HDL
+    set fabric_reset [ps_name reset]
     set clock_pin [get_bd_pins [dict get $shell clock]]
-    if {$clock_pin eq "" || $clock_pin ne [get_bd_pins $ps/pl_clk0]} {
-        fail "the returned clock '[dict get $shell clock]' is not the processor's pl_clk0"
+    if {$clock_pin eq "" || $clock_pin ne [get_bd_pins $ps/[ps_name clock]]} {
+        fail "the returned clock '[dict get $shell clock]' is not the processor's [ps_name clock]"
     }
     set reset_polarity {}
     if {![dict exists $shell reset]} {
@@ -363,7 +423,7 @@ proc check_shell {shell rate {inexact 0}} {
         }
     }
     set nets {}
-    foreach {rpin ppin} [list slowest_sync_clk $clock_pin ext_reset_in $ps/pl_resetn0] {
+    foreach {rpin ppin} [list slowest_sync_clk $clock_pin ext_reset_in $ps/$fabric_reset] {
         set rnet [get_bd_nets -quiet -of_objects [get_bd_pins $rst/$rpin]]
         set pnet [get_bd_nets -quiet -of_objects [get_bd_pins $ppin]]
         if {$rnet eq "" || $rnet ne $pnet} {
@@ -373,9 +433,9 @@ proc check_shell {shell rate {inexact 0}} {
     }
     set ext_high [prop $rst CONFIG.C_EXT_RESET_HIGH]
     set aux_high [prop $rst CONFIG.C_AUX_RESET_HIGH]
-    set polarity [prop [get_bd_pins $ps/pl_resetn0] CONFIG.POLARITY]
+    set polarity [prop [get_bd_pins $ps/$fabric_reset] CONFIG.POLARITY]
     if {$polarity ne "ACTIVE_LOW" || $ext_high ne "0"} {
-        fail "pl_resetn0 is $polarity, rst_kernel's C_EXT_RESET_HIGH $ext_high"
+        fail "$fabric_reset is $polarity, rst_kernel's C_EXT_RESET_HIGH $ext_high"
     }
     set ties [reset_ties]
     set inactive [dict create dcm_locked "1'b1" mb_debug_sys_rst "1'b0" \
@@ -389,13 +449,13 @@ proc check_shell {shell rate {inexact 0}} {
     }
     set returned [expr {[dict exists $shell reset] ? [dict get $shell reset] : ""}]
     dict set facts reset [jo returned [js $returned] \
-        returned_polarity [js $reset_polarity] nets [jstrings $nets] pl_resetn0_polarity [js $polarity] \
+        returned_polarity [js $reset_polarity] nets [jstrings $nets] ${fabric_reset}_polarity [js $polarity] \
         C_EXT_RESET_HIGH [js $ext_high] C_AUX_RESET_HIGH [js $aux_high] ties [jstrings $ties]]
 
     # 4. Preset: the processor's memory settings as the board's preset sets them
     set ddrc {}
     dict for {name value} $::preset {
-        if {[string match CONFIG.PSU__DDRC__* $name]} {
+        if {[string match [ps_name ddr]* $name]} {
             set read [prop $ps $name]
             dict set ddrc $name [jo preset [js $value] read [js $read]]
             if {$read ne $value} {
@@ -404,13 +464,13 @@ proc check_shell {shell rate {inexact 0}} {
         }
     }
     if {[llength $ddrc] == 0} {
-        fail "the board's preset sets no PSU__DDRC__ parameter"
+        fail "the board's preset sets no [ps_name ddr] parameter"
     }
 
     # 5. Memory range: what the processor configures against what the board has
     set geometry {}
-    foreach name {MEMORY_TYPE BUS_WIDTH DRAM_WIDTH DEVICE_CAPACITY RANK_ADDR_COUNT ECC} {
-        dict set geometry $name [prop $ps CONFIG.PSU__DDRC__$name]
+    foreach name [ps_name geometry] {
+        dict set geometry $name [prop $ps [ps_name ddr]$name]
     }
     set configured {}
     if {[regexp {^([0-9]+) Bit} [dict get $geometry BUS_WIDTH] -> bus] &&
@@ -422,12 +482,12 @@ proc check_shell {shell rate {inexact 0}} {
     } else {
         fail "the processor's DDR geometry cannot be read: $geometry"
     }
-    set high [prop $ps CONFIG.PSU_DDR_RAM_HIGHADDR]
+    set high [prop $ps [ps_name high]]
     set range {}
     if {[string is wideinteger -strict $high]} {
         set range [expr {$high + 1}]
     } else {
-        fail "PSU_DDR_RAM_HIGHADDR reads '$high'"
+        fail "[ps_name high] reads '$high'"
     }
     set memory [dict get $::board memory]
     set warned 0
@@ -448,7 +508,7 @@ proc check_shell {shell rate {inexact 0}} {
     # The processor's interface settings that read on (its pins: pin_inventory)
     set uses {}
     foreach name [list_property $ps] {
-        if {[string match CONFIG.PSU__USE__* $name] && [get_property $name $ps] eq "1"} {
+        if {[string match [ps_name use]* $name] && [get_property $name $ps] eq "1"} {
             lappend uses [js $name]
         }
     }
@@ -493,19 +553,20 @@ proc same_value {a b} {
 # The processor's clocks against the board's preset. The shell switches manual clock
 # mode off, and in automatic mode Vivado may change clocks other than the kernel clock.
 # Records the clock mode, the preset's and as read back, the memory controller's clock,
-# and every clock setting the preset makes (PSU__CRF_APB__*, PSU__CRL_APB__*; the fabric
-# clocks PL0 to PL3 aside, which the shell sets) that reads back differently. Any such
+# and every clock setting the preset makes (the fabric clocks aside, which the shell
+# sets) that reads back differently. Any such
 # difference prints a line starting "Warning: preset clocks", which fails nothing.
 # Returns the clocks' facts.
 proc check_clocks {ps} {
     set props [list_property $ps]
-    set mode CONFIG.PSU__OVERRIDE__BASIC_CLOCK
-    set ddr CONFIG.PSU__CRF_APB__DDR_CTRL__ACT_FREQMHZ
+    set mode [ps_name mode]
+    set ddr [ps_name ddr_clock]
+    lassign [ps_name clocks] clock_settings fabric_clocks
     set compared 0
     set differ {}
     set rates 0
     dict for {name value} $::preset {
-        if {![regexp {^CONFIG\.PSU__CR[FL]_APB__} $name] || [regexp {__PL[0-3]_REF_CTRL__} $name]} {
+        if {![regexp $clock_settings $name] || [regexp $fabric_clocks $name]} {
             continue
         }
         incr compared
@@ -601,11 +662,11 @@ proc check_on_net {pin sinks what} {
     return $net
 }
 
-# Switches on the processor interface PSU__USE__<use> at width bits; returns the new
-# interface pin and the clock pin the processor associates with it
+# Switches on the processor interface use at width bits; returns the new interface pin
+# and the clock pin the processor associates with it
 proc switch_on {ps use width} {
     set before [get_bd_intf_pins -of_objects $ps]
-    set settings [list CONFIG.PSU__USE__$use 1]
+    set settings [list [ps_name use]$use 1]
     if {[width_param $use] ne ""} { lappend settings [width_param $use] $width }
     set_property -dict $settings $ps
     set new {}
@@ -751,9 +812,10 @@ proc check_addresses {ps kernels} {
             continue
         }
         lassign [dict get $windows $name] offset range
-        # inside HPM0 FPD's first aperture, 256 MiB at 0xA0000000
-        if {$offset < 0xA0000000 || $offset + $range > 0xB0000000 || $range < 4096} {
-            fail "$name's control window $offset+$range is not inside 0xA0000000+256 MiB or below 4 KiB"
+        # inside the control interface's first aperture
+        lassign [ps_name aperture] first last
+        if {$offset < $first || $offset + $range > $last || $range < 4096} {
+            fail "$name's control window $offset+$range is not inside $first to $last or below 4 KiB"
         }
         foreach s $spans {
             lassign $s o r
@@ -766,7 +828,7 @@ proc check_addresses {ps kernels} {
     # every DDR segment HP0 offers, mapped in each kernel's memory manager's space
     set ddr {}
     foreach seg [get_bd_addr_segs -of_objects [get_bd_addr_spaces -of_objects $ps]] {
-        if {[string match */SAXIGP2/*DDR* $seg]} { lappend ddr $seg }
+        if {[string match [ps_name segments] $seg]} { lappend ddr $seg }
     }
     if {[llength $ddr] == 0} {
         fail "HP0 offers no DDR segment"
@@ -775,8 +837,8 @@ proc check_addresses {ps kernels} {
         set name [get_property NAME $k]
         set m [intf_of $k {VLNV =~ *aximm* && MODE == Master}]
         set width [prop $m CONFIG.ADDR_WIDTH]
-        if {![string is integer -strict $width] || $width < 49} {
-            fail "$m's address is '$width' bits, HP0's is 49"
+        if {![string is integer -strict $width] || $width < [ps_name address_bits]} {
+            fail "$m's address is '$width' bits, HP0's is [ps_name address_bits]"
         }
         set mapped {}
         set space [get_bd_addr_spaces -of_objects $m]
@@ -939,7 +1001,7 @@ if {$sbc_mode eq "bd"} {
             connect_bd_net [get_bd_pins [dict get $shell clock]] $port_clk
             assign_bd_address
             validate_bd_design
-            set expected [dict create CONFIG.PSU__USE__$::use 1]
+            set expected [dict create [ps_name use]$::use 1]
             if {$wp ne ""} { dict set expected $wp $::width }
             set after [read_settings $ps $wp]
             check_attached $before $after $expected
@@ -955,7 +1017,7 @@ if {$sbc_mode eq "bd"} {
             dict set ::facts settings [jo shell [dict get $::facts settings] \
                 attached [jstrings $after]]
             dict set ::facts enabled [jo use [js $::use] width [jn $::width] \
-                preset_use [js [preset_value CONFIG.PSU__USE__$::use]] \
+                preset_use [js [preset_value [ps_name use]$::use]] \
                 interface [js $intf] clock [js $clk] port [js $port] port_freq_hz [jn $port_hz]]
             dict set ::facts pins_attached [pin_inventory $ps]
             dict set ::facts attached [regenerate_attached]
@@ -980,12 +1042,17 @@ if {$sbc_mode eq "impl"} {
         set ps [get_bd_cells [dict get $shell processor]]
         set clock [get_bd_pins [dict get $shell clock]]
         set reset [get_bd_pins [dict get $shell reset]]
-        set extra [list [width_param S_AXI_GP2] [width_param M_AXI_GP0]]
+        lassign [ps_name memory] memory_use memory_bits
+        lassign [ps_name control] control_use control_bits
+        set attached_settings [dict create [ps_name use]$memory_use 1 \
+            [width_param $memory_use] $memory_bits [ps_name use]$control_use 1 \
+            [width_param $control_use] $control_bits]
+        set extra [list [width_param $memory_use] [width_param $control_use]]
         set before [read_settings $ps $extra]
 
-        # HP0 FPD for the memory managers, HPM0 FPD for control, both at 128 bits
-        lassign [switch_on $ps S_AXI_GP2 128] hp0 hp0_clk
-        lassign [switch_on $ps M_AXI_GP0 128] hpm0 hpm0_clk
+        # the memory managers' interface, and the one control is reached through
+        lassign [switch_on $ps $memory_use $memory_bits] mem mem_clk
+        lassign [switch_on $ps $control_use $control_bits] ctl ctl_clk
         set_property ip_repo_paths $ips [current_project]
         update_ip_catalog
         set m2s [create_bd_cell -type ip -vlnv [get_property VLNV \
@@ -1002,34 +1069,32 @@ if {$sbc_mode eq "impl"} {
             [get_bd_intf_pins $sc_mem/S00_AXI]
         connect_bd_intf_net [intf_of $s2m {VLNV =~ *aximm* && MODE == Master}] \
             [get_bd_intf_pins $sc_mem/S01_AXI]
-        connect_bd_intf_net [get_bd_intf_pins $sc_mem/M00_AXI] $hp0
-        connect_bd_intf_net $hpm0 [get_bd_intf_pins $sc_ctl/S00_AXI]
+        connect_bd_intf_net [get_bd_intf_pins $sc_mem/M00_AXI] $mem
+        connect_bd_intf_net $ctl [get_bd_intf_pins $sc_ctl/S00_AXI]
         connect_bd_intf_net [get_bd_intf_pins $sc_ctl/M00_AXI] \
             [intf_of $m2s {VLNV =~ *aximm* && MODE == Slave}]
         connect_bd_intf_net [get_bd_intf_pins $sc_ctl/M01_AXI] \
             [intf_of $s2m {VLNV =~ *aximm* && MODE == Slave}]
-        connect_bd_net $clock $hp0_clk $hpm0_clk [get_bd_pins $m2s/ap_clk] \
+        connect_bd_net $clock $mem_clk $ctl_clk [get_bd_pins $m2s/ap_clk] \
             [get_bd_pins $s2m/ap_clk] [get_bd_pins $sc_mem/aclk] [get_bd_pins $sc_ctl/aclk]
         connect_bd_net $reset [get_bd_pins $m2s/ap_rst_n] [get_bd_pins $s2m/ap_rst_n] \
             [get_bd_pins $sc_mem/aresetn] [get_bd_pins $sc_ctl/aresetn]
         assign_bd_address
         validate_bd_design
 
-        set expected [dict create CONFIG.PSU__USE__S_AXI_GP2 1 [width_param S_AXI_GP2] 128 \
-            CONFIG.PSU__USE__M_AXI_GP0 1 [width_param M_AXI_GP0] 128]
         set after [read_settings $ps $extra]
-        check_attached $before $after $expected
+        check_attached $before $after $attached_settings
         dict set ::facts settings [jo shell [dict get $::facts settings] \
             attached [jstrings $after]]
         # every clock and reset input of the loop-back on the kernel clock's and reset's nets
-        set clock_net [check_on_net $clock [list $hp0_clk $hpm0_clk m2s/ap_clk s2m/ap_clk \
+        set clock_net [check_on_net $clock [list $mem_clk $ctl_clk m2s/ap_clk s2m/ap_clk \
             sc_mem/aclk sc_ctl/aclk] "kernel clock"]
         set reset_net [check_on_net $reset {m2s/ap_rst_n s2m/ap_rst_n sc_mem/aresetn \
             sc_ctl/aresetn} "kernel reset"]
         dict set ::facts pins_attached [pin_inventory $ps]
         dict set ::facts attached [jo clock_net [js $clock_net] reset_net [js $reset_net] \
-            preset_use [jo S_AXI_GP2 [js [preset_value CONFIG.PSU__USE__S_AXI_GP2]] \
-                M_AXI_GP0 [js [preset_value CONFIG.PSU__USE__M_AXI_GP0]]] \
+            preset_use [jo $memory_use [js [preset_value [ps_name use]$memory_use]] \
+                $control_use [js [preset_value [ps_name use]$control_use]]] \
             regenerated [regenerate_attached]]
         dict set ::facts ip [jo zynq_ps [js [get_property VLNV $ps]] \
             rst_kernel [js [get_property VLNV [get_bd_cells rst_kernel]]] \
