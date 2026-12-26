@@ -511,10 +511,10 @@ Kernels include each other relative to `hls/` (`#include "tensor.hpp"`,
 
 ### Shells: the SBC flow
 
-`shells/` holds block designs an integrator sources for a board, the minimal shell of
-Zynq UltraScale+ boards among them, and their validation: `shells/run_tests.sh` runs
-Vivado on `sbc.tcl` per board of an `.sbc` file, a validated block design (`bd`) or a
-bitstream (`impl`). Results are kept by release, mode and test in
+`shells/` holds block designs an integrator sources for a board, the minimal shells of
+Zynq UltraScale+ and Zynq-7000 boards among them, and their validation:
+`shells/run_tests.sh` runs Vivado on `sbc.tcl` per board of an `.sbc` file, a validated
+block design (`bd`) or a bitstream (`impl`). Results are kept by release, mode and test in
 `build/shells/<release>/<mode>/<test>/`. See [`shells/README.md`](shells/README.md).
 
 ```bash

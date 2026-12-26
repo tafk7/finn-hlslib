@@ -142,3 +142,59 @@ Each test needs the board's files and a Vivado installation (and Vitis HLS for
 `impl`) whose licence covers the board's device; the library carries neither. The
 files of ZCU102 and ZCU104 come with Vivado; name the board repositories holding the
 others in `BOARD_REPO_PATHS` (colon-separated).
+
+## The minimal shell on Zynq-7000 boards
+
+`minimal_zynq7000.tcl` places the same on a Zynq-7000 board: the processor
+(`processing_system7`, cell `zynq_ps`) on the board's preset, the kernel clock
+`FCLK_CLK0`, and its reset (`rst_kernel`).
+
+    source shells/minimal_zynq7000.tcl
+    set shell [minimal_zynq7000_create <board part> <MHz>]
+
+It is called and answers as `minimal_zynqmp_create` does. Three things differ.
+
+**The kernel clock is never above the request.** It is the processor's I/O PLL, 1,000
+MHz on the boards below, over a whole number. The procedure delivers the highest such
+rate at or below the request: 150 MHz gives 142.857 MHz, 99 MHz gives 90.909 MHz.
+Vivado answers a request with the rate nearest it, which can be above (100 MHz for 99);
+the procedure then requests the next rate below in its place, since a caller cannot know
+the PLL's rate before the call. `delivered_hz` is the PLL's rate over the two dividers.
+Vivado's own figure of the clock (`CONFIG.FREQ_HZ`) is that rate in single precision, up
+to some hertz off it: compare a rate with `delivered_hz`. Vivado itself refuses a request
+above 250 MHz.
+
+**The processor's own pins leave the design** on two external interfaces, `DDR` and
+`FIXED_IO`, which the board's preset has the processor drive. They need no constraints.
+
+**A preset is shown applied by what it changed.** This processor has no property that
+says so. The procedure compares the memory controller's settings before and after, and
+refuses where the preset changed none. That catches a board part with no preset; it does
+not show that the preset is the board's.
+
+The interfaces it switches off are the managers `M_AXI_GP0` and `M_AXI_GP1`, the
+subordinates `S_AXI_GP0`, `S_AXI_GP1`, `S_AXI_ACP` and `S_AXI_HP0` to `S_AXI_HP3`, the
+interrupt inputs from the fabric and the four DMA request interfaces. A design sizes
+`S_AXI_HP0` to `S_AXI_HP3` at 32 or 64 bits (`CONFIG.PCW_S_AXI_HP<n>_DATA_WIDTH`); the
+others have one width. The width of those four is a register that nothing in a bitstream
+writes, and it is 64 bits after a reset: whatever loads a design with one at 32 bits must
+write it.
+
+The procedure refuses what its sibling does, a part without a Zynq-7000 processor among
+it, and, after adding the processor, a kernel clock made of another PLL and a request
+below what the dividers reach.
+
+`minimal_zynq7000.sbc` lists the boards:
+
+| Board | Board part | Bitstream | Memory |
+|-------|------------|-----------|--------|
+| Pynq-Z1 | `www.digilentinc.com:pynq-z1:part0:1.0` | yes | 512 MiB |
+| Pynq-Z2 | `tul.com.tw:pynq-z2:part0:1.0` | yes | 512 MiB |
+
+Vivado brings the files of neither. `run_tests.sh bd` and `run_tests.sh impl` were run
+with Vivado 2025.2 only. The checks are those above, with `S_AXI_HP0` at 64 bits and
+`M_AXI_GP0`, and one more: that `delivered_hz` is the PLL's rate over the dividers, and
+not above the request. A third design requests 150 MHz on Pynq-Z1, where Vivado's answer
+is below the request, and 160 MHz on Pynq-Z2, where it is above. Pynq-Z2's preset states
+three timings of its memory (`T_RC`, `T_RCD`, `T_RP`) that Vivado works out itself from
+the memory's part number: a line starting `Warning: preset memory` says so.
