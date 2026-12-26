@@ -20,8 +20,7 @@
 # they configure, the peripherals and the pins they use, MIO or EMIO.
 
 # Returns the VLNV of the newest version of the IP named name that the IP integrator's
-# catalog offers: the shell names no IP version, so that it builds on every Vivado
-# release that offers the IP.
+# catalog offers: the shell names no IP version. It has been built with Vivado 2025.2 only.
 proc minimal_zynq7000_vlnv {name} {
     # UPGRADE_VERSIONS is empty on the newest version of an IP
     set defs [get_ipdefs -all -quiet \
