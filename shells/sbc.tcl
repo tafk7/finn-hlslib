@@ -193,6 +193,7 @@ if {[llength $rates] == 0} {
 #   memory control    the interface the loop-back's memory managers are attached to, and the
 #                 one its control is reached through, each with the width it is set to
 #   segments      the pattern of the memory segments the first offers
+#   starts        each of those segments' name and first address, which the processor fixes
 #   address_bits  the bits of its address
 #   aperture      where the second places the control windows: from, and up to
 set processors [dict create zynq_ultra_ps_e {
@@ -226,6 +227,7 @@ set processors [dict create zynq_ultra_ps_e {
     memory       {S_AXI_GP2 128}
     control      {M_AXI_GP0 128}
     segments     */SAXIGP2/*DDR*
+    starts       {HP0_DDR_LOW 0x0 HP0_DDR_HIGH 0x800000000}
     address_bits 49
     aperture     {0xA0000000 0xB0000000}
 } processing_system7 {
@@ -259,6 +261,7 @@ set processors [dict create zynq_ultra_ps_e {
     memory       {S_AXI_HP0 64}
     control      {M_AXI_GP0 32}
     segments     */S_AXI_HP0/*DDR*
+    starts       {HP0_DDR_LOWOCM 0x0}
     address_bits 32
     aperture     {0x40000000 0x80000000}
 }]
@@ -955,15 +958,22 @@ proc check_addresses {ps kernels} {
         lappend spans [list $offset $range]
     }
     # every DDR segment HP0 offers, mapped whole and where it is in each kernel's memory
-    # manager's space
+    # manager's space. Of a segment the processor offers Vivado states the range alone (its
+    # OFFSET is empty), so the first address is taken from the processor's row
     set ddr {}
     set offered {}
     foreach seg [get_bd_addr_segs -of_objects [get_bd_addr_spaces -of_objects $ps]] {
-        if {[string match [ps_name segments] $seg]} {
-            lappend ddr $seg
-            # by name: the list's elements are text
-            set s [get_bd_addr_segs $seg]
-            dict set offered $seg [list [prop $s OFFSET] [prop $s RANGE]]
+        if {![string match [ps_name segments] $seg]} { continue }
+        lappend ddr $seg
+        # by name: the list's elements are text
+        set range [prop [get_bd_addr_segs $seg] RANGE]
+        set name [lindex [split $seg /] end]
+        if {![dict exists [ps_name starts] $name]} {
+            fail "HP0 offers $seg, whose first address the processor's row does not state"
+        } elseif {![string is wideinteger -strict $range] || $range <= 0} {
+            fail "HP0 offers $seg with a range of '$range'"
+        } else {
+            dict set offered $seg [list [dict get [ps_name starts] $name] $range]
         }
     }
     if {[llength $ddr] == 0} {
@@ -1003,10 +1013,12 @@ proc check_addresses {ps kernels} {
                 fail "$name's memory manager does not map $seg"
                 continue
             }
+            # one whose window is not known has failed above
+            if {![dict exists $offered $seg]} { continue }
             lassign [dict get $windows $seg] offset range
             lassign [dict get $offered $seg] want_offset want_range
             if {![same_value $offset $want_offset] || ![same_value $range $want_range]} {
-                fail "$name's memory manager maps $seg at $offset+$range, HP0 offers it at\
+                fail "$name's memory manager maps $seg at $offset+$range, HP0 has it at\
                     $want_offset+$want_range"
             }
         }
