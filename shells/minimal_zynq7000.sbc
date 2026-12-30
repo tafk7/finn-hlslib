@@ -1,0 +1,17 @@
+# Copyright (C) Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+# @author	Thomas Keller <github@tafk.dev>
+#
+# The validation of the minimal shell on Zynq-7000 boards: the boards it is validated on, by
+# name and board part, with the memory each board has, from its vendor's documentation; -impl
+# also builds the loop-back to a bitstream. Every board is validated at both rates. The
+# inexact cases request a rate the boards' PLL, at 1,000 MHz, does not divide to: Vivado
+# answers 150 MHz with the rate below it, and 160 MHz with the one above, in whose place the
+# procedure requests the next one down.
+script  minimal_zynq7000.tcl minimal_zynq7000_create
+processor processing_system7
+rates   100 125
+inexact pynq-z1 150
+inexact pynq-z2 160
+board   pynq-z1  www.digilentinc.com:pynq-z1:part0:1.0  -memory 512M  -impl
+board   pynq-z2  tul.com.tw:pynq-z2:part0:1.0           -memory 512M  -impl

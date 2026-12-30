@@ -74,8 +74,9 @@ procedure names no IP version.
 
 ## Validation
 
-The minimal shell was validated with Vivado 2024.2, 2025.2 and 2026.1 using
-`run_tests.sh bd` to build and validate block designs on all eight boards below.
+The minimal shell on Zynq UltraScale+ boards was validated with Vivado 2024.2, 2025.2
+and 2026.1 using `run_tests.sh bd` to build and validate block designs on all eight
+boards below.
 Implementation and contract checks were run with Vivado 2025.2 only:
 `run_tests.sh impl` built bitstreams meeting timing on the three boards marked
 for a bitstream, and the shell's contract checks passed.
@@ -122,11 +123,12 @@ HP0 FPD, switched on at 128 bits, takes both kernels' 64-bit memory managers thr
 one SmartConnect; HPM0 FPD, switched on at 128 bits, reaches both kernels' 32-bit
 AXI-Lite control through another; everything runs on the kernel clock and reset. HPM0
 FPD is one the boards' presets have on and the shell switches off; HP0 FPD, one they
-leave off. It checks the same settings as the AUP-ZU3 design, and that every clock and
-reset input of the loop-back is on the kernel clock's and kernel reset's nets. It is
-a structural test: it shows that the interfaces the shell leaves off can be switched
-on, sized, bound and implemented to a bitstream that meets timing at the delivered
-rate. It moves no data, and no test runs on a board.
+leave off. It checks the same settings as the AUP-ZU3 design, that every clock and
+reset input of the loop-back is on the kernel clock's and kernel reset's nets, and that
+each kernel's memory manager maps every DDR segment HP0 offers, whole and at its
+address. It is a structural test: it shows that the interfaces the shell leaves off can
+be switched on, sized, bound and implemented to a bitstream that meets timing at the
+delivered rate. It moves no data, and no test runs on a board.
 
 Each test keeps its projects and `facts.json` in `build/shells/<release>/<mode>/<test>/`,
 one directory per design; a design that attaches to the shell regenerates its
@@ -142,3 +144,70 @@ Each test needs the board's files and a Vivado installation (and Vitis HLS for
 `impl`) whose licence covers the board's device; the library carries neither. The
 files of ZCU102 and ZCU104 come with Vivado; name the board repositories holding the
 others in `BOARD_REPO_PATHS` (colon-separated).
+
+## The minimal shell on Zynq-7000 boards
+
+`minimal_zynq7000.tcl` places the same on a Zynq-7000 board: the processor
+(`processing_system7`, cell `zynq_ps`) on the board's preset, the kernel clock
+`FCLK_CLK0`, and its reset (`rst_kernel`).
+
+    source shells/minimal_zynq7000.tcl
+    set shell [minimal_zynq7000_create <board part> <MHz>]
+
+It is called and answers as `minimal_zynqmp_create` does. Three things differ.
+
+**The kernel clock is never above the request.** It is the processor's I/O PLL, 1,000
+MHz on the boards below, over a whole number. The procedure delivers the highest such
+rate at or below the request: 150 MHz gives 142.857 MHz, 99 MHz gives 90.909 MHz.
+Vivado answers a request with the rate nearest it, which can be above (100 MHz for 99);
+the procedure then requests the next rate below in its place, since a caller cannot know
+the PLL's rate before the call. `delivered_hz` is the PLL's rate over the two dividers.
+Vivado's own figure of the clock (`CONFIG.FREQ_HZ`) is that rate in single precision, up
+to some hertz off it: compare a rate with `delivered_hz`. Vivado itself refuses a request
+above 250 MHz.
+
+**The processor's own pins leave the design** on two external interfaces, `DDR` and
+`FIXED_IO`, which the board's preset has the processor drive. They need no constraints.
+
+**A preset is shown applied by what it changed.** This processor has no property that
+says so. The procedure compares the memory controller's settings before and after, and
+refuses where the preset changed none. That catches a board part with no preset; it does
+not show that the preset is the board's.
+
+The interfaces it switches off are the managers `M_AXI_GP0` and `M_AXI_GP1`, the
+subordinates `S_AXI_GP0`, `S_AXI_GP1`, `S_AXI_ACP` and `S_AXI_HP0` to `S_AXI_HP3`, the
+interrupt inputs from the fabric and the four DMA request interfaces. A design sizes
+`S_AXI_HP0` to `S_AXI_HP3` at 32 or 64 bits (`CONFIG.PCW_S_AXI_HP<n>_DATA_WIDTH`); the
+others have one width. The width of those four is a register that nothing in a bitstream
+writes, and it is 64 bits after a reset: whatever loads a design with one at 32 bits must
+write it.
+
+The procedure refuses what its sibling does, a part without a Zynq-7000 processor among
+it, and, after adding the processor, a kernel clock made of another PLL and a request
+below what the dividers reach.
+
+`minimal_zynq7000.sbc` lists the boards:
+
+| Board | Board part | Bitstream | Memory |
+|-------|------------|-----------|--------|
+| Pynq-Z1 | `www.digilentinc.com:pynq-z1:part0:1.0` | yes | 512 MiB |
+| Pynq-Z2 | `tul.com.tw:pynq-z2:part0:1.0` | yes | 512 MiB |
+
+Vivado brings the files of neither. `run_tests.sh bd` and `run_tests.sh impl` were run
+with Vivado 2025.2 only. The checks are those above, with `S_AXI_HP0` at 64 bits and
+`M_AXI_GP0`, and two more: that `delivered_hz` is the PLL's rate over the dividers, and
+the highest any two dividers give at or below the request; and that the memory starts at
+1 MiB and ends where the preset has it, all of it inside what `S_AXI_HP0` offers. A third
+design requests 150 MHz on Pynq-Z1, where Vivado's answer is below the request, and 160
+MHz on Pynq-Z2, where it is above. Pynq-Z2's preset states three timings of its memory
+(`T_RC`, `T_RCD`, `T_RP`) that Vivado works out itself from the memory's part number: a
+line starting `Warning: preset memory` says so.
+
+**Known limit: Vivado warns of the memory's skew on both boards.** Their presets state
+negative delays from the memory's data strobes to its clock
+(`PCW_UIPARAM_DDR_DQS_TO_CLK_DELAY_<n>`: of byte lanes 2 and 3 on Pynq-Z1, of all four on
+Pynq-Z2), and Vivado answers each with a critical warning that the memory's interface
+might fail. Both boards' memory is 16 bits wide, lanes 0 and 1: on Pynq-Z2 the warning is
+of lanes in use. The values are the board vendors', and the shell leaves them as they
+are. The validation neither repeats these warnings nor tests the memory on a board; with
+`KEEP_LOG=1` the runner keeps Vivado's log, which has them.
