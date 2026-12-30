@@ -41,13 +41,16 @@ The facts repeat no name's order, kind or default: the header is their authority
 that names what the header does not declare, or leaves out what it does, is refused. A facts
 file describes every kernel of its header.
 
-`facts()` reads a header's facts, `kernel()` finds one by its name. `specialization()` writes
+`facts()` reads a header's facts, `kernel()` finds one by its name, `included()` gives the headers
+of the library that one brings with it. `specialization()` writes
 a kernel's type from values by the parameters' names, and `overload()` finds the overload that
 operands of given types select. Both take C++ text and refuse, with a `Refusal`, a name the
 class has not, a missing one, a value of another kind, a pack of another shape and operands
 that select no overload or two. A pack's value is the list of its -lead values, then a tuple
-per group. What a scan of the text cannot decide it leaves to the compiler: the types computed
-by a class (`typename F::output_t`). `./run_tests.sh facts <group>/<header>` holds the facts
+per group. A default a type leaves out is the default it has (`ap_fixed<8, 4>` is
+`ap_fixed<8, 4, AP_TRN, AP_WRAP, 0>`); where nothing here states it, the operands are refused as
+the compiler's to decide. The types computed by a class (`typename F::output_t`) are left to the
+compiler and pass. `./run_tests.sh facts <group>/<header>` holds the facts
 and both functions to the compiler and to Vitis HLS.
 
 Usage: hbc_reader.py ?<Name> ...?   (prints what each described kernel takes)
@@ -84,6 +87,10 @@ NotFound: type[FileNotFoundError] = _abc.NotFound
 INTEGERS = ("unsigned", "size_t", "int")
 #: the operand types any number converts to
 _SCALARS = ("unsigned", "int", "bool", "float", "ap_uint", "ap_int")
+#: the template defaults of the vendor's types that have some, None for a parameter without one
+#: (ap_decl.h of Vitis HLS)
+_FIXED = (None, None, "AP_TRN", "AP_WRAP", "0")
+_VENDOR: Mapping[str, tuple[str | None, ...]] = {"ap_fixed": _FIXED, "ap_ufixed": _FIXED}
 
 
 # ---------------------------------------------------------------------------------------
@@ -234,11 +241,15 @@ def _uncommented(text: str) -> str:
     "The text without comments, preprocessor lines and what its strings say."
 
     def blank(m: re.Match[str]) -> str:
+        if m.group(0)[0] in "\"'":
+            return 2 * m.group(0)[0]
         return "\n" * m.group(0).count("\n") or " "
 
-    text = re.sub(r"/\*.*?\*/|//[^\n]*", blank, text, flags=re.S)
-    text = re.sub(r"^[ \t]*#[^\n]*(?:\\\n[^\n]*)*", blank, text, flags=re.M)
-    return re.sub(r'"(?:\\.|[^"\\\n])*"', '""', text)
+    # in one pass: what comes first decides, a comment in a string is none
+    text = re.sub(
+        r""""(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])'|/\*.*?\*/|//[^\n]*""", blank, text, flags=re.S
+    )
+    return re.sub(r"^[ \t]*#[^\n]*(?:\\\n[^\n]*)*", blank, text, flags=re.M)
 
 
 def _opens(text: str, i: int) -> bool:
@@ -506,24 +517,71 @@ def _is_type(text: str) -> bool:
     return isinstance(found, _Term) and found.name not in ("true", "false")
 
 
-def _agrees(stated: object, given: object, free: dict[str, object]) -> bool:
+def _shown(term: object) -> str:
+    "A term as C++ writes it, `...` for what only the compiler can tell."
+    if isinstance(term, _Term):
+        return term.name + ("<%s>" % ", ".join(map(_shown, term.args)) if term.args else "")
+    return "..." if term is None else str(term)
+
+
+def _whole(term: _Term) -> _Term | None:
+    "A type with the defaults it leaves out, None where nothing here states one of them."
+    known: dict[str, object] = {}
+    names: Sequence[str]
+    defaults: Sequence[str | None]
+    if term.name in _VENDOR:
+        defaults = _VENDOR[term.name]
+        names = [f"#{i}" for i in range(len(defaults))]
+    else:
+        try:
+            formals = kernel(term.name).formals
+        except NotFound:
+            return None
+        if any(f.pack is not None for f in formals):
+            return None
+        names, defaults = [f.name for f in formals], [f.default for f in formals]
+    if len(term.args) > len(names):
+        return None
+    args = list(term.args)
+    for i, (name, default) in enumerate(zip(names, defaults, strict=True)):
+        if i == len(args):
+            if default is None:
+                return None
+            args.append(_term(default, known))
+        known[name] = args[i]
+    return _Term(term.name, tuple(args))
+
+
+def _agrees(
+    stated: object, given: object, free: dict[str, object], unsure: list[str] | None = None
+) -> bool:
     """Whether a type given is the one a declaration states, `free` holding the types the
-    declaration's own parameters stand for so far. What either leaves open agrees."""
+    declaration's own parameters stand for so far. What either leaves open agrees. Two uses of
+    one template that give it numbers of arguments apart agree where the defaults left out
+    make them equal; where nothing here states those, they agree and `unsure` gains the two."""
     if stated is None or given is None:
         return True
     if isinstance(stated, _Term) and stated.name in free and not stated.args:
         if free[stated.name] is None:
             free[stated.name] = given
             return True
-        return _agrees(free[stated.name], given, {})
+        return _agrees(free[stated.name], given, {}, unsure)
     if not isinstance(stated, _Term) or not isinstance(given, _Term):
         return stated == given
     if stated.name != given.name:
         return False
-    # arguments beyond the shorter list are defaults one of the two leaves out
-    return all(_agrees(a, b, free) for a, b in zip(stated.args, given.args, strict=False)) and (
-        stated.name != "tensor" or len(stated.args) == len(given.args)
-    )
+    if len(stated.args) != len(given.args):
+        if stated.name == "tensor":  # its extents are a pack
+            return False
+        ours, theirs = _whole(stated), _whole(given)
+        if ours is None or theirs is None:
+            if unsure is not None:
+                unsure.append(f"{_shown(given)} and {_shown(stated)}")
+            return all(
+                _agrees(a, b, free, unsure) for a, b in zip(stated.args, given.args, strict=False)
+            )
+        stated, given = ours, theirs
+    return all(_agrees(a, b, free, unsure) for a, b in zip(stated.args, given.args, strict=True))
 
 
 # ---------------------------------------------------------------------------------------
@@ -533,6 +591,32 @@ def _agrees(stated: object, given: object, free: dict[str, object]) -> bool:
 def headers() -> tuple[str, ...]:
     "The headers that have facts, `<group>/<name>` below hls/, sorted."
     return tuple(sorted(str(p.relative_to(ROOT).with_suffix("")) for p in ROOT.rglob("*.facts")))
+
+
+_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"', re.M)
+
+
+@lru_cache(maxsize=None)
+def included(header: str) -> tuple[str, ...]:
+    """The headers of the library that including one brings, by their paths below hls/: itself
+    first, then each it names, directly or not. A name is one below hls/, as every header is
+    included, or beside the header that names it. Refused (NotFound) where there is none."""
+    if not (ROOT / header).is_file():
+        raise NotFound(f"{header}: no header of the library, {ROOT / header} does not exist")
+    found: dict[str, None] = {}
+    left = [header]
+    while left:
+        name = left.pop(0)
+        if name in found:
+            continue
+        found[name] = None
+        text = re.sub(r"/\*.*?\*/", " ", (ROOT / name).read_text(), flags=re.S)
+        for named in _INCLUDE.findall(text):
+            for path in ((ROOT / name).parent / named, ROOT / named):
+                if path.is_file() and path.resolve().is_relative_to(ROOT):
+                    left.append(str(path.resolve().relative_to(ROOT)))
+                    break
+    return tuple(found)
 
 
 def _pack(words: list, declared: _Declared, where: str, path: Path) -> tuple[str, Pack]:
@@ -988,12 +1072,21 @@ def overload(
     where = "finn::%s::execute" % item.name
     known = _known(item, binding)
     fits, missed = [], []
+    open_: list[str] = []
     for form in item.overloads:
-        why = _misfit(form, operands, known)
-        if why is None:
-            fits.append(form)
-        else:
+        unsure: list[str] = []
+        why = _misfit(form, operands, known, unsure)
+        if why is not None:
             missed.append(f"{form.name}: {why}")
+        elif unsure:
+            open_ += [f"{form.name}: whether {pair} are one type" for pair in unsure]
+        else:
+            fits.append(form)
+    if open_:
+        raise Refusal(
+            f"{where}: only the compiler can tell what these operands select"
+            + "".join(f"\n  {o}" for o in open_)
+        )
     if len(fits) != 1:
         raise Refusal(
             f"{where}: these operands select "
@@ -1014,9 +1107,13 @@ def overload(
 
 
 def _misfit(
-    form: Overload, operands: Mapping[str, "str | Sequence[str]"], known: Mapping[str, object]
+    form: Overload,
+    operands: Mapping[str, "str | Sequence[str]"],
+    known: Mapping[str, object],
+    unsure: list[str],
 ) -> str | None:
-    "Why operands do not fit an overload, None where they do."
+    """Why operands do not fit an overload, None where they do, or where they do unless one of
+    the pairs of types `unsure` gains are two."""
     names = [o.name for o in form.operands]
     unknown = [n for n in operands if n not in names]
     if unknown:
@@ -1043,7 +1140,7 @@ def _misfit(
                 continue  # converted by the language
             # each element of a pack has types of its own
             here = dict.fromkeys(form.own) if o.pack else free
-            if not _agrees(stated, _term(beats), here):
+            if not _agrees(stated, _term(beats), here, unsure):
                 return f"{o.name} carries {o.text}, not {beats.strip()}"
     return None
 

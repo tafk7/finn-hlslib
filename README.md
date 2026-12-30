@@ -563,9 +563,11 @@ after it are its own.
 `specialization(kernel, values)` its type from values by the parameters' names, and
 `overload(kernel, values, operands)` the overload that operands of given types select. Both refuse
 a name the class has not, one missing, a value of another kind, a pack of another shape, and
-operands that select no overload or two. What a scan of the header cannot tell, a type the class
-computes (`typename F::output_t`), they leave to the compiler. `python3 hls/hbc_reader.py` prints
-what every described kernel takes.
+operands that select no overload or two. A template default a type leaves out is the default it has;
+where neither the headers nor the vendor's types state one, the operands are refused as the
+compiler's to decide. A type the class computes (`typename F::output_t`) a scan of the header cannot
+tell: it is left to the compiler. `included(header)` lists the headers of the library that one
+brings with it. `python3 hls/hbc_reader.py` prints what every described kernel takes.
 
 `./run_tests.sh facts <group>/<header>` (every header with facts, without a target) holds the
 file to the tools. Each case is compiled with the host compiler against the Vitis HLS headers: an

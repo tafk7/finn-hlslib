@@ -260,12 +260,54 @@ class Overloads(unittest.TestCase):
     def test_one_type_for_one_parameter(self) -> None:
         self.refused("Move", {}, {"src": BEATS, "dst": "hls::stream<ap_uint<8>>"}, "dst carries T")
 
+    def test_a_template_default_left_out_is_the_default_and_no_other(self) -> None:
+        plain = "ap_fixed<8, 4>"
+        for given, one in [
+            ("ap_fixed<8, 4, AP_TRN, AP_WRAP, 0>", True),
+            ("ap_fixed<8, 4, AP_TRN>", True),
+            ("ap_fixed<8, 4, AP_RND>", False),
+            ("ap_fixed<8, 4, AP_TRN, AP_SAT>", False),
+            ("ap_ufixed<8, 4>", False),
+        ]:
+            for a, b in ((plain, given), (given, plain)):
+                with self.subTest(src=a, dst=b):
+                    operands = {"src": f"hls::stream<{a}>", "dst": f"hls::stream<{b}>"}
+                    if one:
+                        self.assertEqual(self.selected("Move", {}, operands), "move")
+                    else:
+                        self.refused(
+                            "Move", {}, operands, "select no overload\n  move: dst carries T"
+                        )
+
+    def test_a_default_nothing_here_states_is_the_compilers_to_tell(self) -> None:
+        operands = {"src": "hls::stream<word<8>>", "dst": "hls::stream<word<8, 1>>"}
+        message = (
+            "only the compiler can tell .*\n  move: whether word<8, 1> and word<8> are one type"
+        )
+        self.refused("Move", {}, operands, message)
+        self.refused("Move", {}, {**operands, "dst": "hls::stream<word<9, 1>>"}, "dst carries T")
+
     def test_an_operand_with_a_default(self) -> None:
         binding = {"T": BYTES, "H": "4", "W": "5", "CF": "3", "PAD_N": "1"}
         operands = {"src": BEATS, "dst": BEATS}
         self.assertEqual(self.selected("Pad", binding, operands), "pad")
         self.assertEqual(self.selected("Pad", binding, {**operands, "pad_val": BYTES}), "pad")
         self.refused("Pad", binding, {**operands, "pad_val": BEATS}, "pad_val is a value")
+
+
+class Includes(unittest.TestCase):
+    """The headers one brings with it."""
+
+    def test_a_headers_own_includes_and_theirs(self) -> None:
+        self.assertEqual(reader.included("bipolar.hpp"), ("bipolar.hpp",))
+        found = reader.included("nonlin/pool.hpp")
+        self.assertEqual(found[0], "nonlin/pool.hpp")
+        self.assertLessEqual({"tensor.hpp", "utils.hpp", "bipolar.hpp"}, set(found))
+        self.assertNotIn("shape/pad.hpp", found)
+
+    def test_a_header_the_library_has_not(self) -> None:
+        with self.assertRaisesRegex(FileNotFoundError, "infra/move.hpp: no header of the library"):
+            reader.included("infra/move.hpp")
 
 
 HEADER = """\
@@ -360,6 +402,32 @@ class Refusals(unittest.TestCase):
         ]:
             with self.subTest(name), self.assertRaisesRegex((ValueError, OSError), message):
                 self.read(facts())
+
+    def test_what_comes_first_is_a_string_or_a_comment(self) -> None:
+        for text, left in [
+            ('char const *s = "//"; int  x;', 'char const *s = ""; int  x;'),
+            ('char  c = \'"\'; int  x; // a "quote"', "char  c = ''; int  x;  "),
+            ('int  x; /* "*/ int  y;', "int  x;   int  y;"),
+        ]:
+            with self.subTest(text):
+                self.assertEqual(reader._uncommented(text), left)
+
+    def test_a_default_of_the_librarys_own(self) -> None:
+        "The defaults of a described class are its header's, one of them of another parameter."
+        self.read(FACTS + "type Fmt {a type}\n", HEADER.replace("/** execute", """\
+template<unsigned  N, unsigned  M = N, bool  B = false> struct Fmt { };
+/** execute"""))  # fmt: skip
+        found = load(self.root)
+        kern = found.kernel("Kern")
+        for given, fits in (("Fmt<3, 3>", True), ("Fmt<3, 3, false>", True), ("Fmt<3, 4>", False)):
+            with self.subTest(given):
+                operands = {"src": "hls::stream<Fmt<3>>", "dst": f"hls::stream<{given}>"}
+                binding = {"T": "Fmt<3>", "N": "3"}
+                if fits:
+                    self.assertEqual(found.overload(kern, binding, operands).name, "run")
+                else:
+                    with self.assertRaisesRegex(ValueError, "dst carries T, not Fmt<3, 4>"):
+                        found.overload(kern, binding, operands)
 
     def test_the_header(self) -> None:
         second = HEADER.replace(
