@@ -21,3 +21,4 @@ board   ultra96      avnet.com:ultra96v1:part0:1.2           -memory 2G
 board   ultra96-v2   avnet.com:ultra96v2:part0:1.2           -memory 2G
 board   zcu102       xilinx.com:zcu102:part0:3.3             -memory 4G
 board   zcu104       xilinx.com:zcu104:part0:1.1             -memory 2G  -impl
+board   zcu111       xilinx.com:zcu111:part0:1.4             -memory 4G
