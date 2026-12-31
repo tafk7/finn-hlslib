@@ -75,7 +75,7 @@ procedure names no IP version.
 ## Validation
 
 The minimal shell on Zynq UltraScale+ boards was validated with Vivado 2024.2, 2025.2
-and 2026.1 using `run_tests.sh bd` to build and validate block designs on all eight
+and 2026.1 using `run_tests.sh bd` to build and validate block designs on all nine
 boards below.
 Implementation and contract checks were run with Vivado 2025.2 only:
 `run_tests.sh impl` built bitstreams meeting timing on the three boards marked
@@ -94,6 +94,7 @@ part and the memory the board has. Each runs as the test `minimal_zynqmp@<board>
 | Ultra96-V2 | `avnet.com:ultra96v2:part0:1.2` | | 2 GiB |
 | ZCU102 | `xilinx.com:zcu102:part0:3.3` | | 4 GiB |
 | ZCU104 | `xilinx.com:zcu104:part0:1.1` | yes | 2 GiB |
+| ZCU111 | `xilinx.com:zcu111:part0:1.4` | | 4 GiB |
 
     ./run_tests.sh bd                        # every board: validated block designs
     ./run_tests.sh bd minimal_zynqmp@zcu104  # one board
@@ -142,8 +143,8 @@ test's `Error:` and `Fatal:` lines, with the test's name.
 
 Each test needs the board's files and a Vivado installation (and Vitis HLS for
 `impl`) whose licence covers the board's device; the library carries neither. The
-files of ZCU102 and ZCU104 come with Vivado; name the board repositories holding the
-others in `BOARD_REPO_PATHS` (colon-separated).
+files of ZCU102, ZCU104 and ZCU111 come with Vivado; name the board repositories holding
+the others in `BOARD_REPO_PATHS` (colon-separated).
 
 ## The minimal shell on Zynq-7000 boards
 
