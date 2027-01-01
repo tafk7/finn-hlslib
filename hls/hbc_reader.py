@@ -8,7 +8,7 @@ them (e.g. the FINN compiler).
 A kernel is a class of namespace finn with a public `execute()`. What C++ declares of it is
 read from its header, by a scan of the text: its template's parameters with their kinds,
 order and defaults, whether it holds state that a reset clears (`rst`), and each overload of
-`execute()` with its operands. What C++ does not say stands in `<header>.facts` beside the
+`execute()` with its operands. What C++ does not say stands in `<header>.interface` beside the
 header, in the command syntax of the .abc files (a braced word is taken verbatim):
 
     class <Name> {<what it is>}     a kernel; the lines after it are the class's
@@ -31,27 +31,30 @@ header, in the command syntax of the .abc files (a braced word is taken verbatim
                                     from, written to, both, or taken (a value or a table).
                                     -where tells it from an overload whose operands have the
                                     same names, by the types the header gives them
+
+The interface repeats no name's order, kind or default: the header is their authority, and a
+line that names what the header does not declare, or leaves out what it does, is refused. It
+describes every kernel of its header. The uses it is held to stand in `<header>.cases` beside
+it, which no writer of C++ reads:
+
+    class <Name>                    the kernel the cases after it use
     case <name> -bind {<P> {<value>} ...} -calls <overload> {<op> {<type>} ...}
          ?-includes {<header> ...}? ?-init {<text>}?
     case <name> -from <case> ?-bind {...}? ?-operands {<op> {<type>} ...}? ?-init {<text>}? -refused {<why>}
                                     a use the compiler accepts, which selects the overload; or
                                     a change of one that it refuses
 
-The facts repeat no name's order, kind or default: the header is their authority, and a line
-that names what the header does not declare, or leaves out what it does, is refused. A facts
-file describes every kernel of its header.
-
-`facts()` reads a header's facts, `kernel()` finds one by its name, `included()` gives the headers
-of the library that one brings with it. `specialization()` writes
-a kernel's type from values by the parameters' names, and `overload()` finds the overload that
+`interface()` reads a header's interface, `cases()` its cases, `kernel()` finds a kernel by its
+name, `included()` gives the headers of the library that one brings with it. `specialization()`
+writes a kernel's type from values by the parameters' names, and `overload()` finds the overload that
 operands of given types select. Both take C++ text and refuse, with a `Refusal`, a name the
 class has not, a missing one, a value of another kind, a pack of another shape and operands
 that select no overload or two. A pack's value is the list of its -lead values, then a tuple
 per group. A default a type leaves out is the default it has (`ap_fixed<8, 4>` is
 `ap_fixed<8, 4, AP_TRN, AP_WRAP, 0>`); where nothing here states it, the operands are refused as
 the compiler's to decide. The types computed by a class (`typename F::output_t`) are left to the
-compiler and pass. `./run_tests.sh facts <group>/<header>` holds the facts
-and both functions to the compiler and to Vitis HLS.
+compiler and pass. `./run_tests.sh interface <group>/<header>` holds the interface and both
+functions to the compiler and to Vitis HLS.
 
 Usage: hbc_reader.py ?<Name> ...?   (prints what each described kernel takes)
 """
@@ -68,7 +71,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 def _syntax() -> ModuleType:
-    """The reader of the .abc files, whose command syntax the facts share, run from its
+    """The reader of the .abc files, whose command syntax these files share, run from its
     source: reading a description writes nothing into the library."""
     path = ROOT.parent / "rtl" / "abc_reader.py"
     name = "_hbc_syntax_%d" % len([m for m in sys.modules if m.startswith("_hbc_syntax_")])
@@ -113,7 +116,7 @@ class Pack:
 class Formal:
     """A template parameter: its `kind` (`type`, an integer kind, `bool` or the name of an
     enumeration), its default's text, None without one, its shape where it is a pack, the
-    names it takes where the facts list them, and whether every use must give it."""
+    names it takes where the interface lists them, and whether every use must give it."""
 
     name: str
     kind: str
@@ -141,7 +144,7 @@ class Operand:
 
 @dataclass(frozen=True)
 class Overload:
-    """One `execute()`: the name the facts give it, its operands in order, and the parameters
+    """One `execute()`: the name the interface gives it, its operands in order, and the parameters
     of its own template, which the operands' types determine."""
 
     name: str
@@ -202,14 +205,13 @@ class Case:
 
 
 @dataclass(frozen=True)
-class Facts:
-    "A header's description: its kernels, the other names it states, and its cases."
+class Interface:
+    "A header's interface: its kernels and the other names it states."
 
     header: str
     path: Path
     kernels: tuple[Kernel, ...]
     types: tuple[Type, ...]
-    cases: tuple[Case, ...]
 
 
 #: a parameter's value as text, or a pack's: the -lead values, then a tuple per group
@@ -585,12 +587,22 @@ def _agrees(
 
 
 # ---------------------------------------------------------------------------------------
-# the facts
+# the interface and its cases
+
+#: the directives of each of a header's two files, by its suffix
+_DIRECTIVES = {
+    ".interface": {
+        *("class", "type", "pack", "one_of", "needs"),
+        *("initialized", "reset", "stateless", "execute"),
+    },
+    ".cases": {"class", "case"},
+}
 
 
 def headers() -> tuple[str, ...]:
-    "The headers that have facts, `<group>/<name>` below hls/, sorted."
-    return tuple(sorted(str(p.relative_to(ROOT).with_suffix("")) for p in ROOT.rglob("*.facts")))
+    "The headers that have an interface file, `<group>/<name>` below hls/, sorted."
+    found = ROOT.rglob("*.interface")
+    return tuple(sorted(str(p.relative_to(ROOT).with_suffix("")) for p in found))
 
 
 _INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"', re.M)
@@ -671,7 +683,7 @@ def _binding(
 def _overloads(
     lines: Sequence[tuple[list, int]], declared: _Declared, path: Path
 ) -> tuple[Overload, ...]:
-    "A class's overloads in the facts' order, each the one of the header its line names."
+    "A class's overloads in the interface's order, each the one of the header its line names."
     found: list[Overload] = []
     taken: set[int] = set()
     for words, line in lines:
@@ -719,7 +731,7 @@ def _overloads(
     if len(taken) != len(declared.execute):
         raise Refusal(
             f"{path}: the header declares {len(declared.execute)} execute() of the class at"
-            f" line {lines[0][1] if lines else '?'}, the facts state {len(taken)}"
+            f" line {lines[0][1] if lines else '?'}, the interface states {len(taken)}"
         )
     return tuple(found)
 
@@ -804,18 +816,17 @@ def _case(
 
 
 @lru_cache(maxsize=None)
-def facts(header: str) -> Facts:
-    "The description of the header `<group>/<name>`, from `<name>.facts` beside it."
-    path = ROOT / (header + ".facts")
+def interface(header: str) -> Interface:
+    "The interface of the header `<group>/<name>`, from `<name>.interface` beside it."
+    path = ROOT / (header + ".interface")
     source = ROOT / (header + ".hpp")
     if not path.is_file():
-        raise NotFound(f"{header}: no facts file {path}")
+        raise NotFound(f"{header}: no interface file {path}")
     if not source.is_file():
         raise NotFound(f"{path}: {source} does not exist")
     declared = _header(source)
     blocks: list[tuple[str, str, int, str, dict[str, list[tuple[list, int]]]]] = []
-    for head, *words in _abc._split(path.read_text(), path):
-        directive, line = head.text, head.line
+    for directive, words, line in _abc._commands(path, _DIRECTIVES):
         where = f"{path}:{line}: {directive}"
         if directive in ("class", "type"):
             if len(words) != 2 or words[0].braced or not words[1].braced:
@@ -828,25 +839,14 @@ def facts(header: str) -> Facts:
             if (directive == "class") != bool(declared[name].execute):
                 raise Refusal(f"{where} {name}: a class has a public execute(), a type has none")
             blocks.append((directive, name, line, " ".join(words[1].text.split()), {}))
-        elif directive in (
-            "pack",
-            "one_of",
-            "needs",
-            "initialized",
-            "reset",
-            "stateless",
-            "execute",
-            "case",
-        ):
+        else:
             if not blocks:
                 raise Refusal(f"{where}: before the first class")
             if blocks[-1][0] == "type" and directive not in ("pack", "one_of", "needs"):
                 raise Refusal(f"{where}: {blocks[-1][1]} is a type")
-            if directive not in ("execute", "case") and (not words or not words[-1].braced):
+            if directive != "execute" and (not words or not words[-1].braced):
                 raise Refusal(f"{where} ends in what it says, braced")
             blocks[-1][4].setdefault(directive, []).append((words, line))
-        else:
-            raise Refusal(f"{where}: unknown facts directive")
     undescribed = sorted(
         n for n, d in declared.items() if d.execute and not any(b[1] == n for b in blocks)
     )
@@ -856,7 +856,6 @@ def facts(header: str) -> Facts:
         )
     kernels: list[Kernel] = []
     types: list[Type] = []
-    cases: list[Case] = []
     for directive, name, line, what, lines in blocks:
         d = declared[name]
         formals = _formals(d, lines, path, f"{path}:{line}: {directive} {name}")
@@ -887,31 +886,60 @@ def facts(header: str) -> Facts:
                 d.local,
             )
         )
-        own: dict[str, Case] = {}
-        for words, at in lines.get("case", []):
-            c = _case(words, at, path, name, d.packs, own)
-            own[c.name] = c
-        cases += own.values()
         for f in formals:
             per = f.pack.per if f.pack is not None else None
             if per and not any(
                 o.pack and o.name == per for v in kernels[-1].overloads for o in v.operands
             ):
                 raise Refusal(f"{path}:{line}: class {name}: -per {per} is no operand pack")
-        named = {o.name for o in kernels[-1].overloads}
-        stated = {c.calls for c in own.values() if c.calls}
-        if stated - named or named - stated:
+    return Interface(header, path, tuple(kernels), tuple(types))
+
+
+@lru_cache(maxsize=None)
+def cases(header: str) -> tuple[Case, ...]:
+    """The uses that the interface of the header `<group>/<name>` is held to, from
+    `<name>.cases` beside `<name>.interface`, which is read first."""
+    stated = interface(header)
+    path = stated.path.with_suffix(".cases")
+    if not path.is_file():
+        raise NotFound(f"{header}: no cases file {path}")
+    kernels = {k.name: k for k in stated.kernels}
+    found: dict[str, dict[str, Case]] = {}
+    lines: dict[str, int] = {}
+    name = ""
+    for directive, words, line in _abc._commands(path, _DIRECTIVES):
+        where = f"{path}:{line}: {directive}"
+        if directive == "class":
+            if len(words) != 1 or words[0].braced:
+                raise Refusal(f"{where} <Name>")
+            name = words[0].text
+            if name not in kernels:
+                raise Refusal(f"{where} {name}: {stated.path.name} states no such class")
+            if name in found:
+                raise Refusal(f"{where} {name}: stated twice")
+            found[name], lines[name] = {}, line
+            continue
+        if not name:
+            raise Refusal(f"{where}: before the first class")
+        packs = [f.name for f in kernels[name].formals if f.pack is not None]
+        c = _case(words, line, path, name, packs, found[name])
+        found[name][c.name] = c
+    for name, k in kernels.items():
+        overloads = {o.name for o in k.overloads}
+        called = {c.calls for c in found.get(name, {}).values() if c.calls}
+        if called != overloads:
+            at = f"{path}:{lines[name]}" if name in lines else str(path)
             raise Refusal(
-                f"{path}:{line}: class {name}: every overload has a case and every accepted case"
-                f" an overload; they differ in {', '.join(sorted(stated ^ named))}"
+                f"{at}: class {name}: every overload has a case and every accepted case an"
+                f" overload; they differ in {', '.join(sorted(called ^ overloads))}"
             )
-    return Facts(header, path, tuple(kernels), tuple(types), tuple(cases))
+    return tuple(c for own in found.values() for c in own.values())
 
 
 def _formals(
     declared: _Declared, lines: Mapping[str, list[tuple[list, int]]], path: Path, where: str
 ) -> tuple[Formal, ...]:
-    "The header's template parameters with what the facts add to each."
+    "The header's template parameters with what the interface adds to each."
     packs = dict(
         _pack(words, declared, f"{path}:{line}: pack", path)
         for words, line in lines.get("pack", [])
@@ -945,13 +973,13 @@ def _formals(
 
 
 def kernel(name: str) -> "Kernel | Type":
-    "The kernel or type of namespace finn of this name that a facts file describes."
+    "The kernel or type of namespace finn of this name that an interface file describes."
     for header in headers():
-        found = facts(header)
+        found = interface(header)
         for item in (*found.kernels, *found.types):
             if item.name == name:
                 return item
-    raise NotFound(f"finn::{name}: no facts file describes it")
+    raise NotFound(f"finn::{name}: no interface file describes it")
 
 
 # ---------------------------------------------------------------------------------------
@@ -985,7 +1013,7 @@ def _value(formal: Formal, value: object, where: str) -> str:
             enum = kernel(formal.kind)
         except NotFound:
             raise Refusal(
-                f"{where}: {formal.name}: no facts describe finn::{formal.kind}"
+                f"{where}: {formal.name}: no interface describes finn::{formal.kind}"
             ) from None
         assert isinstance(enum, Type)
         if text.removeprefix("finn::") not in ["%s::%s" % (enum.name, e) for e in enum.enumerators]:
@@ -1170,7 +1198,7 @@ def _main(names: Sequence[str]) -> None:
         found = (
             [kernel(n) for n in names]
             if names
-            else [i for h in headers() for i in (*facts(h).kernels, *facts(h).types)]
+            else [i for h in headers() for i in (*interface(h).kernels, *interface(h).types)]
         )
     except (Refusal, NotFound) as refusal:
         sys.exit(f"hbc_reader.py: {refusal}")

@@ -10,6 +10,7 @@ Usage: python3 rtl/abc_reader_test.py [-v]
 
 import importlib.util
 import itertools
+import re
 import shutil
 import subprocess
 import sys
@@ -730,42 +731,136 @@ class Options(Case):
                 self.assertIs(raised.exception, unexpected)
 
 
-class Facts(unittest.TestCase):
-    """`<top>.facts`: the parameters, pins, cases and mismatches of a canonical top."""
+def planted(text: str) -> tuple[str, str]:
+    """The .interface and the .cases of a text of both: each command in the file that has its
+    directive, blank lines in its place in the other, so a line keeps its number. An
+    interface that declares no pin gets one after its last line, unless it is a packaged
+    IP's, of its reset_edges line alone."""
+    interface, cases = [], []
+    home, other, depth, going = interface, cases, 0, False
+    for line in textwrap.dedent(text).split("\n"):
+        if depth <= 0 and not going:
+            of_cases = line.split()[:1] in (["case"], ["tie"], ["mismatch"])
+            home, other = (cases, interface) if of_cases else (interface, cases)
+            depth = 0
+        home.append(line)
+        other.append("")
+        depth += line.count("{") - line.count("}")
+        going = line.endswith("\\")
+    directives = {line.split()[0] for line in interface if line.strip()}
+    declaring = {"clock", "reset", "stream", "axilite", "aximm", "pin"}
+    if not directives & declaring and directives != {"reset_edges"}:
+        interface.append("pin unstated_by_the_text out")
+    return "\n".join(interface) + "\n", "\n".join(cases) + "\n"
+
+
+class TopFiles(unittest.TestCase):
+    """Tests that plant a text of a top's interface and cases."""
 
     TOP: ClassVar[dict[str, str]] = {"g/top.abc": "read_sv top.sv\n"}
 
-    def read(self, text: str) -> "abc_reader.Facts":
-        with Tree({**self.TOP, "g/top.facts": text}):
-            return abc_reader.facts("g/top")
+    def tree(self, text: str) -> Tree:
+        interface, cases = planted(text)
+        return Tree({**self.TOP, "g/top.interface": interface, "g/top.cases": cases})
 
-    def assertReads(self, text: str) -> "abc_reader.Facts":
-        """The facts of `text`, which the reader must not refuse."""
+    def read(self, text: str) -> tuple["abc_reader.Interface", "abc_reader.Cases"]:
+        with self.tree(text):
+            return abc_reader.interface("g/top"), abc_reader.cases("g/top")
+
+    def assertReads(self, text: str) -> tuple["abc_reader.Interface", "abc_reader.Cases"]:
+        """The interface and the cases of `text`, which the reader must not refuse."""
         try:
             return self.read(text)
         except abc_reader.Refusal as refusal:
             self.fail(f"the reader refuses them: {refusal}")
 
     def assertRefused(self, text: str, message: str) -> None:
-        """Reading a facts file of `text` raises a ValueError whose message starts with
-        `message`, `{path}` replaced by the file's path."""
-        with (
-            Tree({**self.TOP, "g/top.facts": text}) as root,
-            self.assertRaises(ValueError) as caught,
-        ):
-            abc_reader.facts("g/top")
-        expected = message.replace("{path}", str(root / "g/top.facts"))
+        """Reading the files of `text` raises a ValueError whose message starts with
+        `message`, `{path}` replaced by the path of the file that has the line named."""
+        number = re.match(r"\{path\}:(\d+)", message)
+        line = planted(text)[1].split("\n")[int(number[1]) - 1] if number else ""
+        with self.tree(text) as root, self.assertRaises(ValueError) as caught:
+            abc_reader.cases("g/top")
+        expected = message.replace(
+            "{path}", str(root / ("g/top.cases" if line else "g/top.interface"))
+        )
         self.assertTrue(str(caught.exception).startswith(expected), str(caught.exception))
 
-    def test_every_facts_file_reads(self):
-        for p in sorted(HERE.glob("**/*.facts")):
+
+class TheTwoFiles(TopFiles):
+    """`<top>.interface`, the parameters and pins of a canonical top, and `<top>.cases`, its
+    cases, ties and mismatches."""
+
+    def test_every_interface_reads_with_its_cases(self):
+        for p in sorted(HERE.glob("**/*.interface")):
             with self.subTest(top=str(p.relative_to(HERE))):
                 top = str(p.relative_to(HERE).with_suffix(""))
-                found = abc_reader.facts(top)
-                self.assertTrue(found.cases or abc_reader.component(top))
+                self.assertTrue(abc_reader.cases(top).all or abc_reader.component(top))
+
+    def test_no_file_stands_alone(self):
+        # a file under a name no reader knows would be read by nothing and missed by no one
+        def tops(suffix: str) -> list[str]:
+            return sorted(
+                str(p.relative_to(HERE).with_suffix("")) for p in HERE.glob(f"**/*{suffix}")
+            )
+
+        self.assertEqual(tops(".facts"), [], "the name before the file was split")
+        packaged = [t for t in tops(".interface") if abc_reader.component(t) is not None]
+        self.assertEqual(tops(".cases"), [t for t in tops(".interface") if t not in packaged])
+
+    def test_a_directive_in_the_wrong_file(self):
+        top = {**self.TOP, "g/top.interface": "pin y out\n", "g/top.cases": "case base {}\n"}
+        for name, text, message in [
+            ("interface", "pin y out\ncase base {}\n", "2: case is a directive of top.cases"),
+            ("interface", "tie W {1}\n", "1: tie is a directive of top.cases, not of top.int"),
+            ("interface", "mismatch m p {f.sv:1} {x}\n", "1: mismatch is a directive of top.c"),
+            ("cases", "case base {}\npin z out\n", "2: pin is a directive of top.interface"),
+            ("cases", "unstated relation {W} {f:1} {x}\n", "1: unstated is a directive of top.i"),
+            ("cases", "config a {}\n", "1: config is a directive of top.abc, not of top.cases"),
+            ("cases", "cases base {}\n", "1: unknown directive cases"),
+        ]:
+            with (
+                self.subTest(name=name, text=text),
+                Tree({**top, f"g/top.{name}": text}) as root,
+                self.assertRaises(abc_reader.Refusal) as caught,
+            ):
+                abc_reader.cases("g/top")
+            said = str(caught.exception)
+            self.assertTrue(said.startswith(f"{root}/g/top.{name}:{message}"), said)
+
+    def test_the_interface_is_read_without_the_cases(self):
+        # whoever instantiates a top needs no case of its check, nor is stopped by one
+        for cases in ({}, {"g/top.cases": "case base {W=8}\n"}):
+            with Tree({**self.TOP, "g/top.interface": "pin y out\n", **cases}):
+                self.assertEqual(
+                    [d.named for d in abc_reader.interface("g/top").declarations], ["y"]
+                )
+
+    def test_an_interface_that_declares_no_pin(self):
+        with (
+            Tree({**self.TOP, "g/top.interface": "param W int\n"}) as root,
+            self.assertRaises(abc_reader.Refusal) as caught,
+        ):
+            abc_reader.interface("g/top")
+        self.assertEqual(str(caught.exception), f"{root}/g/top.interface: states no pin")
+
+    def test_an_accepted_case_in_each_view(self):
+        text = "param W int\ncase base {W {1}} -views {%s}\n"
+        for view, lacks in (("simulation", "synthesis"), ("synthesis", "simulation")):
+            with self.subTest(view=view):
+                message = f"no accepted case in the {lacks} view, which the top has"
+                with self.tree(text % view), self.assertRaisesRegex(abc_reader.Refusal, message):
+                    abc_reader.cases("g/top")
+        with self.assertRaisesRegex(abc_reader.Refusal, "no accepted case in the synthesis view"):
+            self.read("param W int\n")
+        # a simulation model has the simulation view alone
+        self.assertEqual(abc_reader.views("infra/fifo_gauge"), ("simulation",))
+        self.assertEqual(abc_reader.views("infra/fifo_axi"), abc_reader.VIEWS)
+        self.TOP = {"g/top.abc": "view simulation\nread_sv top.sv\n"}
+        self.assertReads(text % "simulation")
 
     def test_statements(self):
-        f = self.read(
+        f, cases = self.read(
             """\
             # a top
             param\tW\t{int unsigned}\t-min 1 -max 64
@@ -817,7 +912,7 @@ class Facts(unittest.TestCase):
                 r.Pin("go", "in", 16, "ap_clk", 0),
             ),
         )
-        base, narrow = f.cases
+        base, narrow = cases.all
         self.assertEqual(base.parameters, {"W": 8, "S": "a", "D": ((1, 2), (3, 4))})
         self.assertEqual(base.texts, {"W": "8", "S": '"a"', "D": "'{'{1, 2}, '{3, 4}}"})
         self.assertEqual(
@@ -835,13 +930,13 @@ class Facts(unittest.TestCase):
             (narrow.views, narrow.widths, narrow.part, narrow.generate),
             (("simulation",), {}, "xc7z020clg400-1", base.generate),
         )
-        self.assertEqual(f.views, ("synthesis", "simulation"))
-        (m,) = f.mismatches
+        self.assertEqual(cases.views, ("synthesis", "simulation"))
+        (m,) = cases.mismatches
         self.assertEqual(
             (m.module, m.port, m.sites, m.reason, m.line),
             ("m", "p", (("top.sv", 10), ("top.sv", 12)), "truncated by design", 20),
         )
-        (tie,) = f.ties
+        (tie,) = cases.ties
         self.assertEqual(
             (tie.name, tie.value, tie.partners, tie.anchor, tie.line),
             ("W", 2, (("N", 2), ("S", "1")), "narrow", 21),
@@ -856,7 +951,7 @@ class Facts(unittest.TestCase):
     def test_values_verbatim(self):
         # a quote is an ordinary character: a string's value keeps its quotes, and a
         # string of a blank or of a quote is written as the literal it is
-        f = self.read(
+        _, cases = self.read(
             """\
             param\tL\tuntyped\t-default
             param\tR\tshortreal\t-dims {2} -default
@@ -867,7 +962,7 @@ class Facts(unittest.TestCase):
             case\tbased\t{L {8'hff}}
             """
         )
-        got = {c.name: (c.texts["L"], c.parameters["L"]) for c in f.cases}
+        got = {c.name: (c.texts["L"], c.parameters["L"]) for c in cases.all}
         self.assertEqual(
             got,
             {
@@ -878,7 +973,7 @@ class Facts(unittest.TestCase):
                 "based": ("8'hff", 255),
             },
         )
-        self.assertEqual(f.cases[1].parameters["R"], (1.5, -2000.0))
+        self.assertEqual(cases.all[1].parameters["R"], (1.5, -2000.0))
 
     def test_literals(self):
         for text, value in [
@@ -965,13 +1060,12 @@ class Facts(unittest.TestCase):
             pin offset in -tie {5}
             pin mode in
             pin count out
-            case base {}
             """
         )
-        with Tree({**self.TOP, "g/top.facts": text}):
-            facts = abc_reader.facts("g/top")
-            got = abc_reader.unused(facts)
-            declared = abc_reader.declared_pins(facts)
+        with Tree({**self.TOP, "g/top.interface": text}):
+            interface = abc_reader.interface("g/top")
+            got = abc_reader.unused(interface)
+            declared = abc_reader.declared_pins(interface)
         self.assertEqual(
             {n: v for n, v in got.items() if v != 0},
             {"m_axis_tready": 1, "s_axilite_WSTRB": abc_reader.ONES, "offset": 5},
@@ -981,16 +1075,21 @@ class Facts(unittest.TestCase):
         self.assertEqual(inputs - set(got), {"ap_clk", "ap_rst_n", "mode"})
         self.assertEqual(set(got) - inputs, set())
 
-    def test_no_facts_file(self):
-        with Tree(self.TOP), self.assertRaises(FileNotFoundError):
-            abc_reader.facts("g/top")
+    def test_a_missing_file(self):
+        with Tree(self.TOP), self.assertRaisesRegex(FileNotFoundError, "no interface file"):
+            abc_reader.cases("g/top")
+        with (
+            Tree({**self.TOP, "g/top.interface": "pin y out\n"}),
+            self.assertRaisesRegex(FileNotFoundError, "no cases file"),
+        ):
+            abc_reader.cases("g/top")
 
     def test_refusals_name_file_and_line(self):
         case = "case\tbase\t{W {8}}\n"
         for text, message in [
-            ("\nimport x\n", "{path}:2: import is a directive of an .abc file"),
-            ("read_sv x.sv\n", "{path}:1: read_sv is a directive of an .abc file"),
-            ("parameter W int\n", "{path}:1: unknown facts directive parameter"),
+            ("\nimport x\n", "{path}:2: import is a directive of top.abc, not of top.interface"),
+            ("read_sv x.sv\n", "{path}:1: read_sv is a directive of top.abc, not of top.interface"),
+            ("parameter W int\n", "{path}:1: unknown directive parameter"),
             ("{param} W int\n", "{path}:1: a braced word where a directive begins"),
             ("param W integer\n", "{path}:1: param W: type integer is none of"),
             (
@@ -1046,7 +1145,6 @@ class Facts(unittest.TestCase):
                 "param W int -pow2\ncase base {W {3}}\n",
                 "{path}:2: case base: W {3} lies outside its stated domain",
             ),
-            ("param W int\n", "{path}: no case"),
             (
                 "param W int\ncase base {W {8}} -from x\n",
                 "{path}:2: case base: -from x, no case before",
@@ -1148,7 +1246,7 @@ class Facts(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertRefused(text, message)
 
-    def test_facts_directive_in_an_abc_refused(self):
+    def test_an_interfaces_directive_in_an_abc_refused(self):
         with (
             Tree({"g/m.abc": "read_sv m.sv\nparam W int\n"}) as root,
             self.assertRaises(ValueError) as caught,
@@ -1156,17 +1254,14 @@ class Facts(unittest.TestCase):
             abc_reader.sources("g/m")
         self.assertTrue(
             str(caught.exception).startswith(
-                f"{root}/g/m.abc:2: param is a directive of a .facts file"
+                f"{root}/g/m.abc:2: param is a directive of m.interface, not of m.abc"
             ),
             str(caught.exception),
         )
 
 
-class FactsOptions(unittest.TestCase):
+class CaseOptions(TopFiles):
     """A case of a top whose closure declares options states its selection."""
-
-    read = Facts.read
-    assertRefused = Facts.assertRefused
 
     TOP: ClassVar[dict[str, str]] = {
         "g/top.abc": "import -option x a\nimport -option y b\nread_sv top.sv\n",
@@ -1176,7 +1271,7 @@ class FactsOptions(unittest.TestCase):
     HEAD = "param\tW\t{int unsigned}\n"
 
     def test_explicit_and_inherited(self):
-        f = self.read(
+        _, cases = self.read(
             self.HEAD + "case\tnone\t{W {1}}\t-options {}\n"
             "case\tboth\t{W {1}}\t-options {y x}\n"
             "case\tkept\t{W {2}}\t-from both\n"
@@ -1184,7 +1279,7 @@ class FactsOptions(unittest.TestCase):
             "case\tone\t{W {2}}\t-from none\t-options {y}\n"
         )
         self.assertEqual(
-            {c.name: c.options for c in f.cases},
+            {c.name: c.options for c in cases.all},
             {"none": (), "both": ("x", "y"), "kept": ("x", "y"), "dropped": (), "one": ("y",)},
         )
 
@@ -1207,7 +1302,7 @@ class FactsOptions(unittest.TestCase):
         )
 
 
-class FactsRefused(unittest.TestCase):
+class CaseRefused(TopFiles):
     """A case the tools must refuse is one change from the accepted case `-from` names:
     one parameter moved (`-refused`, with `-mentions <NAME>` where its error message
     names a parameter), or an option withheld at the same values (`-lacks`); by each of
@@ -1217,24 +1312,21 @@ class FactsRefused(unittest.TestCase):
         "g/top.abc": "import -option x a\nread_sv top.sv\n",
         "g/a.abc": "read_sv a.sv\n",
     }
-    read = Facts.read
-    assertReads = Facts.assertReads
-    assertRefused = Facts.assertRefused
     HEAD = (
         "param\tW\t{int unsigned}\t-min 1\nparam\tV\tbit\t-default\n"
         "case\tbase\t{W {8}}\t-options {x}\n"
     )
 
     def test_statements(self):
-        f = self.assertReads(
+        _, cases = self.assertReads(
             self.HEAD + "case\tzero\t{W {0}}\t-from base\t-refused\t-mentions W\n"
             "case\tsim\t{V {1}}\t-from base\t-refused\t-tools {xsim}\n"
             "case\tunit\t{}\t-from base\t-options {}\t-lacks {leaf other}\t-tools {vivado}\n"
             "case\tafter\t{W {4}}\t-from zero\n"
         )
-        base, zero, _sim, unit, after = f.cases
+        base, zero, _sim, unit, after = cases.all
         self.assertEqual(
-            [(c.refused, c.mentions, c.lacks, c.tools, c.parent, c.accepted) for c in f.cases],
+            [(c.refused, c.mentions, c.lacks, c.tools, c.parent, c.accepted) for c in cases.all],
             [
                 (False, None, (), ("xsim", "vivado"), None, True),
                 (True, "W", (), ("xsim", "vivado"), "base", False),
@@ -1247,7 +1339,7 @@ class FactsRefused(unittest.TestCase):
         self.assertEqual(zero.parameters, {"W": 0})
         self.assertEqual((unit.options, unit.parameters), ((), {"W": 8}))
         self.assertEqual(
-            [c.elaborations for c in f.cases],
+            [c.elaborations for c in cases.all],
             [
                 (("synthesis", "xsim"), ("synthesis", "vivado"), ("simulation", "xsim")),
                 (("synthesis", "xsim"), ("synthesis", "vivado"), ("simulation", "xsim")),
@@ -1256,7 +1348,7 @@ class FactsRefused(unittest.TestCase):
                 (("synthesis", "xsim"), ("synthesis", "vivado"), ("simulation", "xsim")),
             ],
         )
-        self.assertEqual(f.accepted, (base, after))
+        self.assertEqual(cases.accepted, (base, after))
 
     def test_refusals(self):
         for text, message in [
@@ -1338,14 +1430,10 @@ class FactsRefused(unittest.TestCase):
                 self.assertRefused(self.HEAD + text, message)
 
 
-class FactsTies(unittest.TestCase):
+class Ties(TopFiles):
     """A tie: from its anchor case, the parameter moved with its partners, alone, and
     with every partner but one."""
 
-    TOP = Facts.TOP
-    read = Facts.read
-    assertReads = Facts.assertReads
-    assertRefused = Facts.assertRefused
     HEAD = (
         "param\tC\t{int unsigned}\nparam\tPE\t{int unsigned}\t-default\n"
         "param\tM\tstring\t-default\nparam\tA\tint\t-dims {2}\t-default\n"
@@ -1353,12 +1441,12 @@ class FactsTies(unittest.TestCase):
     )
 
     def test_statements(self):
-        f = self.assertReads(
+        _, cases = self.assertReads(
             self.HEAD + "tie\tC\t{6}\t-with {PE {3}}\n"
             'tie\tPE\t{3}\t-with {C {9} M {"x"} A {\'{1, 2}}}\t-from other\n'
             "tie\tC\t{12}\t-with {PE {3}}\n"
         )
-        a, b, c = f.ties
+        a, b, c = cases.ties
         self.assertEqual(
             (a.name, a.value, a.partners, a.anchor, a.line), ("C", 6, (("PE", 3),), None, 7)
         )
@@ -1402,16 +1490,12 @@ class FactsTies(unittest.TestCase):
                 self.assertRefused(self.HEAD + text, message)
 
 
-class FactsConsistent(unittest.TestCase):
+class Consistent(TopFiles):
     """What the reader refuses so that the check never witnesses another value than the
     file states, nor a contract the file contradicts: a literal keeps its width and
     signedness, a bound its type cannot hold, an explicit empty list, a pin two lines
     declare once expanded, a tie that moves a parameter outside its domain."""
 
-    TOP = Facts.TOP
-    read = Facts.read
-    assertReads = Facts.assertReads
-    assertRefused = Facts.assertRefused
     PINS = "clock\tap_clk\npin\ty\tout\n"
 
     def test_based_literals_keep_width_and_sign(self):
@@ -1447,7 +1531,7 @@ class FactsConsistent(unittest.TestCase):
         ]:
             with self.subTest(text=text):
                 self.assertRefused(self.PINS + text + "\ncase\tok\t{W {1}}\n", message)
-        f = self.assertReads(
+        f, _ = self.assertReads(
             self.PINS + "param\tW\tbit\t-packed {2}\t-values {0 1 2 3}\ncase\tok\t{W {1}}\n"
         )
         self.assertEqual(f.param("W").values, (0, 1, 2, 3))
@@ -1482,7 +1566,7 @@ class FactsConsistent(unittest.TestCase):
         )
 
     def test_scoped_refused_sides(self):
-        f = self.assertReads(
+        f, cases = self.assertReads(
             self.PINS + "param\tW\t{int unsigned}\t-min {3 simulation} -max {8 generator}\n"
             "param\tQ\t{int unsigned}\t-default\n"
             "case\tok\t{W {4}}\n"
@@ -1493,8 +1577,10 @@ class FactsConsistent(unittest.TestCase):
         self.assertEqual(
             (w.minimum, w.min_scope, w.maximum, w.max_scope), (3, "simulation", 8, "generator")
         )
-        self.assertEqual((f.case("low").texts["W"], f.case("low").scope), ("1", "generator"))
-        (tie,) = f.ties
+        self.assertEqual(
+            (cases.case("low").texts["W"], cases.case("low").scope), ("1", "generator")
+        )
+        (tie,) = cases.ties
         self.assertEqual((tie.value, tie.texts["W"], tie.scope), (6, "6", "generator"))
         for text, message in [
             (
@@ -1523,16 +1609,13 @@ class FactsConsistent(unittest.TestCase):
                 )
 
 
-class FactsWiring(unittest.TestCase):
+class Wiring(TopFiles):
     """A reset's active level and a stream whose pins are not named after it."""
 
-    TOP = Facts.TOP
-    read = Facts.read
-    assertRefused = Facts.assertRefused
     HEAD = "param\tW\t{int unsigned}\ncase\tbase\t{W {8}}\nclock\tclk\n"
 
     def test_statements(self):
-        f = self.read(
+        f, _ = self.read(
             self.HEAD + "reset\trst\t-clock clk\t-active high\nreset\tap_rst_n\t-clock clk\n"
             "stream\tinput\treceiver\t-pins {tdata idat tvalid ivld tready irdy}\t-clock clk\n"
             "stream\tm_axis\ttransmitter\t-with {tlast}\t-clock clk\n"
@@ -1573,16 +1656,13 @@ class FactsWiring(unittest.TestCase):
                 self.assertRefused(self.HEAD + text, message)
 
 
-class FactsUnstated(unittest.TestCase):
+class Unstated(TopFiles):
     """A guard the format cannot state, listed with its parameters and source lines."""
 
-    TOP = Facts.TOP
-    read = Facts.read
-    assertRefused = Facts.assertRefused
     HEAD = "param\tC\t{int unsigned}\nparam\tPE\t{int unsigned}\ncase\tbase\t{C {8} PE {4}}\n"
 
     def test_statements(self):
-        f = self.read(
+        f, _ = self.read(
             self.HEAD + "unstated\trelation\t{C PE}\t{top.sv:7}\t{C is a multiple of PE}\n"
             "unstated\telement\t{C}\t{a/b.sv:9 top.sv:2}\t{each element is above zero}\n"
         )
@@ -1614,13 +1694,10 @@ class FactsUnstated(unittest.TestCase):
                 self.assertRefused(self.HEAD + text, message)
 
 
-class FactsResetEdges(unittest.TestCase):
+class ResetEdges(TopFiles):
     """How long a top must be held in reset: its line, the rule it names and what
     `reset_edges()` answers for a binding."""
 
-    TOP = Facts.TOP
-    read = Facts.read
-    assertRefused = Facts.assertRefused
     HEAD = "param\tW\t{int unsigned}\nparam\tP\tbit\t-default\ncase\tbase\t{W {8}}\n"
     RULE = """\
         def reset_edges(binding):
@@ -1631,24 +1708,25 @@ class FactsResetEdges(unittest.TestCase):
     IP = "component\ttop_ip\tv:l:top:1.0\n"
 
     def answer(self, text: str, binding: dict, rule: str = RULE) -> "abc_reader.ResetEdges":
-        """What `reset_edges()` answers for a binding of the top whose facts are the
-        head and `text`, its rule `rule.py`; nothing is written beside it."""
-        files = {**self.TOP, "g/top.facts": self.HEAD + text, "g/rule.py": rule}
+        """What `reset_edges()` answers for a binding of the top whose interface is
+        the head's and `text`, its rule `rule.py`; nothing is written beside it."""
+        interface, _ = planted(self.HEAD + text)
+        files = {**self.TOP, "g/top.interface": interface, "g/rule.py": rule}
         with Tree(files) as root:
             try:
                 return abc_reader.reset_edges("g/top", binding)
             finally:
                 self.assertEqual(
                     sorted(p.name for p in (root / "g").iterdir()),
-                    ["rule.py", "top.abc", "top.facts"],
+                    ["rule.py", "top.abc", "top.interface"],
                 )
 
     def test_statement(self):
-        f = self.read(self.HEAD + "reset_edges\t2\t-known measured\t{top.sv: two\n\tstages}\n")
+        f, _ = self.read(self.HEAD + "reset_edges\t2\t-known measured\t{top.sv: two\n\tstages}\n")
         self.assertEqual(
             f.reset_edges, abc_reader.ResetEdges(2, "measured", "top.sv: two stages", 4)
         )
-        self.assertIsNone(self.read(self.HEAD).reset_edges)
+        self.assertIsNone(self.read(self.HEAD)[0].reset_edges)
 
     def test_a_number_answers_for_every_binding(self):
         found = self.answer("reset_edges 1 -known read {top.sv: x}\n", {"W": 3})
@@ -1665,7 +1743,7 @@ class FactsResetEdges(unittest.TestCase):
         line = "reset_edges -rule rule.py {x}\n"
         fixed = "def reset_edges(binding):\n    return %s\n"
         for binding, rule, message in [
-            ({"W": 1, "V": 2}, self.RULE, "top.facts:4: reset_edges: V is no stated parameter"),
+            ({"W": 1, "V": 2}, self.RULE, "top.interface:4: reset_edges: V is no stated parameter"),
             ({"W": -1}, self.RULE, "reset_edges: W -1 is no value of int unsigned"),
             ({"P": 1}, self.RULE, "the binding omits W, which has no default"),
             ({"W": 7}, self.RULE, "reset_edges: rule.py: no W of 7"),
@@ -1682,7 +1760,7 @@ class FactsResetEdges(unittest.TestCase):
     def test_a_top_that_states_none_is_refused(self):
         with self.assertRaises(abc_reader.Refusal) as caught:
             self.answer("", {"W": 1})
-        self.assertIn("top.facts: states no reset_edges", str(caught.exception))
+        self.assertIn("top.interface: states no reset_edges", str(caught.exception))
 
     def test_refusals(self):
         for text, message in [
@@ -1707,22 +1785,26 @@ class FactsResetEdges(unittest.TestCase):
                 self.assertRefused(self.HEAD + text, message)
         with self.assertRaises(abc_reader.NotFound) as caught:
             self.read(self.HEAD + "reset_edges -rule r.py {x}\n")
-        self.assertIn("top.facts:4: reset_edges: -rule r.py: ", str(caught.exception))
+        self.assertIn("top.interface:4: reset_edges: -rule r.py: ", str(caught.exception))
 
     def test_a_packaged_ip_states_its_reset_alone(self):
         line = "reset_edges 1 -known read {x}\n"
-        with Tree({"g/top.abc": self.IP, "g/top.facts": line}) as root:
-            f = abc_reader.facts("g/top")
-            self.assertEqual((f.cases, f.params, f.declarations, f.clockless), ((), (), (), False))
+        with Tree({"g/top.abc": self.IP, "g/top.interface": line}) as root:
+            f, held = abc_reader.interface("g/top"), abc_reader.cases("g/top")
+            self.assertEqual((f.params, f.declarations, f.clockless), ((), (), False))
+            self.assertEqual((held.all, held.views), ((), ()))
             self.assertEqual(abc_reader.reset_edges("g/top", {"SIG": 1}).edges, 1)
             self.assertEqual(abc_reader.component("g/top"), (root / "g/top_ip", "v:l:top:1.0"))
+            (root / "g/top.cases").write_text("case base {}\n")
+            with self.assertRaisesRegex(abc_reader.Refusal, "top.cases: a packaged IP has no case"):
+                abc_reader.cases("g/top")
         # another module's IP in its closure makes it none
         files = {"g/ip.abc": self.IP.replace(":top:", ":ip:"), "g/top.abc": "import ip\n"}
-        with Tree({**files, "g/top.facts": line}) as root:
+        with Tree({**files, "g/top.interface": line}) as root:
             self.assertIsNone(abc_reader.component("g/top"))
             with self.assertRaises(abc_reader.Refusal) as caught:
-                abc_reader.facts("g/top")
-            self.assertEqual(str(caught.exception), f"{root / 'g/top.facts'}: no case")
+                abc_reader.interface("g/top")
+            self.assertEqual(str(caught.exception), f"{root / 'g/top.interface'}: states no pin")
 
     def test_a_packaged_ip_that_states_more_is_refused(self):
         rule = {"g/rule.py": textwrap.dedent(self.RULE)}
@@ -1734,25 +1816,21 @@ class FactsResetEdges(unittest.TestCase):
         ):
             with (
                 self.subTest(text=text),
-                Tree({"g/top.abc": self.IP, "g/top.facts": text, **rule}),
+                Tree({"g/top.abc": self.IP, "g/top.interface": text, **rule}),
                 self.assertRaises(abc_reader.Refusal) as caught,
             ):
-                abc_reader.facts("g/top")
-            self.assertIn("no case: the facts of a packaged IP state", str(caught.exception))
+                abc_reader.interface("g/top")
+            self.assertIn("the interface of a packaged IP states a number", str(caught.exception))
 
 
-class FactsClockless(unittest.TestCase):
+class Clockless(TopFiles):
     """A top without a clock line is clockless: its streams and pins name no clock,
     and it declares no reset, no bus and no -clock."""
 
-    TOP = Facts.TOP
-    read = Facts.read
-    assertReads = Facts.assertReads
-    assertRefused = Facts.assertRefused
     CASE = "param\tW\t{int unsigned}\ncase\tbase\t{W {8}}\n"
 
     def test_streams_and_pins(self):
-        f = self.assertReads(
+        f, _ = self.assertReads(
             self.CASE + "stream\ts_axis\treceiver\nstream\tm_axis\ttransmitter\n"
             "pin\tival\tin\t-tie {0}\npin\tfval\tout\n"
         )
@@ -1767,10 +1845,10 @@ class FactsClockless(unittest.TestCase):
             ),
         )
         self.assertTrue(f.clockless)
-        self.assertFalse(self.read(self.CASE + "clock\tap_clk\n").clockless)
+        self.assertFalse(self.read(self.CASE + "clock\tap_clk\n")[0].clockless)
 
     def test_a_clocked_top_defaults_its_lines_to_ap_clk(self):
-        f = self.read(self.CASE + "stream\ts_axis\treceiver\nclock\tap_clk\n")
+        f, _ = self.read(self.CASE + "stream\ts_axis\treceiver\nclock\tap_clk\n")
         self.assertEqual(f.declarations[0].clock, "ap_clk")
 
     def test_registered_lines_refused(self):
@@ -1791,16 +1869,14 @@ class FactsClockless(unittest.TestCase):
                 self.assertRefused(self.CASE + text, message)
 
 
-class FactsWithoutOptions(unittest.TestCase):
+class CaseWithoutOptions(TopFiles):
     """A case of a top whose closure declares none states none."""
 
-    TOP = Facts.TOP
-    read = Facts.read
-    assertRefused = Facts.assertRefused
-
     def test_none(self):
-        f = self.read("param\tW\t{int unsigned}\ncase\ta\t{W {1}}\ncase\tb\t{W {1}}\t-options {}\n")
-        self.assertEqual([c.options for c in f.cases], [(), ()])
+        _, cases = self.read(
+            "param\tW\t{int unsigned}\ncase\ta\t{W {1}}\ncase\tb\t{W {1}}\t-options {}\n"
+        )
+        self.assertEqual([c.options for c in cases.all], [(), ()])
 
     def test_a_name_refused(self):
         self.assertRefused(

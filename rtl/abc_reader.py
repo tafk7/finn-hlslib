@@ -43,25 +43,30 @@ stands, each once. A build sources none of them.
 files by name: the tool finds a bare name beside the source (VHDL file I/O) or
 among the synthesis sources (listed, Verilog `$readmem`).
 
-`facts()` reads the facts of a canonical top, `<top>.facts` beside its .abc in the
-.abc's command syntax, read by a parser of its own: the parameters an instantiator
-may bind (`param`), the ties between them at named values (`tie`), every pin, by a
-line per clock, reset, stream and bus and one per side-band pin (`clock`, `reset`,
-`stream`, `axilite`, `aximm`, `pin`), the cases at which the tools elaborate the top
-(`case`), the width mismatches inside it that are intended (`mismatch`), the guards
-of the top the format cannot state (`unstated`) and how long it must be held in reset
-(`reset_edges`). `unused()` gives the value of each input nothing drives, as those lines
-state it; `reset_edges()` the edges a binding needs under reset. A packaged IP, whose
-component file states its pins, has a facts file of its `reset_edges` line alone. A
-braced word is taken verbatim; a case's values are name and braced-value pairs, each a SystemVerilog literal
-(`literal()`, `render()`). Where the top's closure declares options, each case states
-its selection, `-options {...}` or inherited by `-from`. A case with `-refused` (and
-`-mentions <NAME>`) or `-lacks {<unit> ...}` is one the tools must refuse, the one change
-from its accepted parent `-from` names: one parameter moved, or an option withheld,
-each tool of its `-tools` in each of its views. A top without a `clock` line is
-declared clockless: its streams and pins name no clock, and it has no reset, bus or
-`-clock`. Builds do not read them; `./run_tests.sh facts <group>/<top>` witnesses them
-with the tools.
+`interface()` reads the interface of a canonical top, `<top>.interface` beside its .abc:
+what whoever instantiates it binds, connects and waits for. In the .abc's command syntax,
+read by a parser of its own, it states the parameters an instantiator may bind (`param`),
+every pin, by a line per clock, reset, stream and bus and one per side-band pin (`clock`,
+`reset`, `stream`, `axilite`, `aximm`, `pin`), the guards of the top the format cannot
+state (`unstated`) and how long it must be held in reset (`reset_edges`). A top without a
+`clock` line is declared clockless: its streams and pins name no clock, and it has no
+reset, bus or `-clock`. A packaged IP, whose component file states its pins, has an
+interface file of its `reset_edges` line alone. `unused()` gives the value of each input
+nothing drives, as those lines state it; `reset_edges()` the edges a binding needs under
+reset.
+
+`cases()` reads what the check holds that interface to, `<top>.cases` beside it, in the
+same syntax: the cases at which the tools elaborate the top (`case`), the ties between its
+parameters at named values (`tie`) and the width mismatches inside it that are intended
+(`mismatch`). A case's values are name and braced-value pairs, each a SystemVerilog
+literal (`literal()`, `render()`); a braced word is taken verbatim. Where the top's closure
+declares options, each case states its selection, `-options {...}` or inherited by
+`-from`. A case with `-refused` (and `-mentions <NAME>`) or `-lacks {<unit> ...}` is one the
+tools must refuse, the one change from its accepted parent `-from` names: one parameter
+moved, or an option withheld, each tool of its `-tools` in each of its views. A top has an
+accepted case in each of its views, a packaged IP no case and no such file.
+`./run_tests.sh interface <group>/<top>` witnesses both files with the tools. No build and
+no instantiator reads the cases.
 
 The reader refuses a description with a `Refusal` (a missing file with `NotFound`),
 whose message names the file and line, the module or the argument at fault; the
@@ -81,7 +86,7 @@ import argparse
 import os
 import re
 import sys
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import ClassVar
@@ -126,8 +131,8 @@ class Refusal(ValueError):
 
 
 class NotFound(FileNotFoundError):
-    """A file a description names, or a module's .abc or facts file, that does not
-    exist, in a message naming it: what the command line prints alone."""
+    """A file a description names, or a module's .abc, interface or cases file, that
+    does not exist, in a message naming it: what the command line prints alone."""
 
 
 @dataclass(frozen=True)
@@ -361,10 +366,8 @@ def _read(abc: Path, closure: _Closure, top: bool) -> None:
         elif cmd == "config":
             if frame.top:
                 closure.configs[args[0]] = args[1]  # the testbench generics
-        elif cmd in _FACTS_DIRECTIVES:
-            raise Refusal(f"{where}: {cmd} is a directive of a .facts file, not of an .abc")
         elif cmd not in _TEST_DIRECTIVES:
-            raise Refusal(f"{where}: unknown directive {cmd}")
+            raise Refusal(f"{where}: {_misplaced(cmd, abc, _DIRECTIVES)}")
     # a module's procedures follow those of everything it imports, wherever it
     # declares them, as its sources follow theirs
     for path in frame.procedures:
@@ -450,7 +453,15 @@ def configs(module: str) -> dict[str, str]:
     return _closure(module).configs
 
 
-# Facts: the checked tables of a canonical top, `<top>.facts` beside its .abc
+def views(module: str) -> tuple[str, ...]:
+    """The views `module` has: simulation alone where every HDL source of its closure is
+    simulation-only, else both."""
+    hdl = [s for s in sources(module) if s.kind != "xdc"]
+    return ("simulation",) if hdl and all(s.simulation_only for s in hdl) else VIEWS
+
+
+# What is stated of a canonical top beside its .abc: its interface, `<top>.interface`, and
+# the cases of its check, `<top>.cases`
 
 #: the types a top's parameter is declared with (`untyped`: declared without one)
 TYPES = ("int unsigned", "int", "bit", "logic", "shortreal", "string", "untyped")
@@ -458,19 +469,13 @@ _INTEGRAL = ("int unsigned", "int", "bit", "logic")
 #: the range of each integral type of fixed width
 _RANGES = {"int unsigned": (0, 2**32 - 1), "int": (-(2**31), 2**31 - 1)}
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
-_FACTS_DIRECTIVES = {
-    "param",
-    "tie",
-    "clock",
-    "reset",
-    "stream",
-    "axilite",
-    "aximm",
-    "pin",
-    "case",
-    "mismatch",
-    "unstated",
-    "reset_edges",
+#: the directives that declare pins of a top
+_DECLARING = ("clock", "reset", "stream", "axilite", "aximm", "pin")
+#: the directives of each of a top's files, by its suffix
+_DIRECTIVES = {
+    ".abc": _ABC_DIRECTIVES,
+    ".interface": {"param", *_DECLARING, "unstated", "reset_edges"},
+    ".cases": {"case", "tie", "mismatch"},
 }
 #: the clock a pin is synchronous to where its line names none, in a top with a clock
 CLOCK = "ap_clk"
@@ -735,8 +740,8 @@ class ResetEdges:
     """How long a top must be held in reset (`reset_edges`): the least number of rising
     edges in a row of its clock that must see its reset active before what it holds is
     what it holds after any longer reset, how the number is `known` (one of `KNOWN`) and
-    why. Where the number depends on the binding, `rule` is the script beside the facts
-    that gives it, and `edges` and `known` are None until `reset_edges()` answers for a
+    why. Where the number depends on the binding, `rule` is the script beside the
+    interface file that gives it, and `edges` and `known` are None until `reset_edges()` answers for a
     binding."""
 
     edges: int | None
@@ -747,49 +752,57 @@ class ResetEdges:
 
 
 @dataclass(frozen=True)
-class Facts:
-    """The facts file of a canonical top: its parameters, the lines that declare its
-    pins (in the file's order), its cases, its intended width mismatches, its ties, the
-    guards it leaves unstated and how long it must be held in reset, where it says so. A
-    packaged IP's states its reset alone: it has no case, and its component file states
-    its pins."""
+class Interface:
+    """The interface of a canonical top: its parameters, the lines that declare its pins (in
+    the file's order), the guards it leaves unstated and how long it must be held in reset,
+    where it says so. A packaged IP's states its reset alone: its component file states its
+    pins."""
 
     top: str
     path: Path
     params: tuple[Param, ...]
     declarations: tuple[Declaration, ...]
-    cases: tuple[Case, ...]
-    mismatches: tuple[Mismatch, ...]
-    ties: tuple[Tie, ...] = ()
     unstated: tuple[Unstated, ...] = ()
     reset_edges: ResetEdges | None = None
-
-    def case(self, name: str) -> Case | None:
-        """The case of that name, or None where the file states none."""
-        return next((c for c in self.cases if c.name == name), None)
 
     def param(self, name: str) -> Param | None:
         """The parameter of that name, or None where the file states none."""
         return next((p for p in self.params if p.name == name), None)
 
     @property
-    def accepted(self) -> tuple[Case, ...]:
-        """The cases the tools must accept, in the file's order."""
-        return tuple(c for c in self.cases if c.accepted)
-
-    @property
     def clockless(self) -> bool:
         """Whether the top has no clock: no line declares one, in a file that declares
         its pins (a packaged IP's does not)."""
-        return bool(self.cases) and not any(isinstance(d, Clock) for d in self.declarations)
+        return bool(self.declarations) and not any(isinstance(d, Clock) for d in self.declarations)
+
+
+@dataclass(frozen=True)
+class Cases:
+    """What the check holds a top's interface to, in the file's order: its cases, its ties
+    and its intended width mismatches. A packaged IP has none, and no file at `path`."""
+
+    top: str
+    path: Path
+    all: tuple[Case, ...] = ()
+    ties: tuple[Tie, ...] = ()
+    mismatches: tuple[Mismatch, ...] = ()
+
+    def case(self, name: str) -> Case | None:
+        """The case of that name, or None where the file states none."""
+        return next((c for c in self.all if c.name == name), None)
+
+    @property
+    def accepted(self) -> tuple[Case, ...]:
+        """The cases the tools must accept."""
+        return tuple(c for c in self.all if c.accepted)
 
     @property
     def views(self) -> tuple[str, ...]:
         """The views the cases are taken in."""
-        return tuple(v for v in VIEWS if any(v in c.views for c in self.cases))
+        return tuple(v for v in VIEWS if any(v in c.views for c in self.all))
 
 
-# The pins a facts file declares: each line expanded by its protocol
+# The pins an interface declares: each line expanded by its protocol
 
 #: an AXI stream's signals and their directions at a transmitter
 STREAM = {"tdata": "out", "tvalid": "out", "tready": "in", "tlast": "out", "tkeep": "out"}
@@ -835,7 +848,7 @@ _FLIP = {"in": "out", "out": "in"}
 
 @dataclass(frozen=True)
 class Expected:
-    """A pin as a line of the facts declares it: its direction, the width its protocol
+    """A pin as a line of the interface declares it: its direction, the width its protocol
     fixes (or the data pin whose bytes it counts), and the line (directive, name)."""
 
     direction: str
@@ -845,13 +858,13 @@ class Expected:
     line: int
 
 
-def declared_pins(facts: Facts) -> dict[str, Expected]:
-    """Every pin the facts' lines declare, each line expanded by its protocol. A pin two
+def declared_pins(stated: Interface) -> dict[str, Expected]:
+    """Every pin an interface declares, each line expanded by its protocol. A pin two
     lines declare, or a signal -absent names that its bus does not carry, is refused,
     naming the file and line."""
     out: dict[str, Expected] = {}
-    for d in facts.declarations:
-        key, where = (d.directive, d.named), f"{facts.path}:{d.line}: {d.directive} {d.named}"
+    for d in stated.declarations:
+        key, where = (d.directive, d.named), f"{stated.path}:{d.line}: {d.directive} {d.named}"
         pins: list[tuple[str, str, str]] = []  # (pin, direction, signal)
         if isinstance(d, (Clock, Reset)):
             pins.append((d.pin, "in", ""))
@@ -893,16 +906,16 @@ def declared_pins(facts: Facts) -> dict[str, Expected]:
 ONES = "ones"
 
 
-def unused(facts: Facts) -> dict[str, int | str]:
+def unused(stated: Interface) -> dict[str, int | str]:
     """What an instantiator gives each input nothing drives, by pin, as the pin's line
     states it: a `pin` its `-tie`; an unused receiver's signals 0; an unused
     transmitter's `tready` 1, so its data is dropped; and a bus no other end is
     connected to no transfer, asked or answered: 0 on every input but a write strobe,
     whose bits are all one (`ONES`). A clock, a reset and a `pin` line without `-tie`
     give none: whoever instantiates the top drives them."""
-    declared = declared_pins(facts)
+    declared = declared_pins(stated)
     out: dict[str, int | str] = {}
-    for d in facts.declarations:
+    for d in stated.declarations:
         if isinstance(d, Pin):
             if d.tie is not None:
                 out[d.name] = d.tie
@@ -918,7 +931,7 @@ def unused(facts: Facts) -> dict[str, int | str]:
     return out
 
 
-# The facts file's own syntax: commands of words, a braced word verbatim
+# The syntax of both files: commands of words, a braced word verbatim
 
 
 @dataclass(frozen=True)
@@ -932,7 +945,7 @@ class _Word:
 
 
 def _split(text: str, path: Path, line: int = 1, *, items: bool = False) -> list[list[_Word]]:
-    """A facts file's commands of words, or (`items`) a list's items as one command.
+    """A file's commands of words, or (`items`) a list's items as one command.
 
     A command ends at a newline outside braces (a `\\` before the newline continues
     it); words are separated by blanks outside braces. A braced word loses its outer
@@ -1405,7 +1418,7 @@ def _within(p: Param, value: Value, synthesis: bool) -> bool:
 
 def _declaration(cmd: str, words: list[_Word], line: int, path: Path) -> Declaration:
     """A line declaring pins: `clock`, `reset`, `stream`, `axilite`, `aximm` or `pin`.
-    Its clock is None where it names none: `facts()` makes it `CLOCK` in a top with a
+    Its clock is None where it names none: `interface()` makes it `CLOCK` in a top with a
     clock line."""
     where = f"{path}:{line}"
     head = [w.text for w in words[:2]]
@@ -1739,7 +1752,7 @@ def component(module: str) -> tuple[Path, str] | None:
 
 def _rule(path: Path) -> Callable[[Mapping[str, Value]], tuple[int, str, str]]:
     """The function of a `-rule` script, its `reset_edges(binding)`. The script runs from
-    its source, so that reading the facts writes nothing into the library."""
+    its source, so that reading an interface writes nothing into the library."""
     script = {"__name__": path.stem, "__file__": str(path)}
     exec(compile(path.read_bytes(), str(path), "exec"), script)
     rule = script.get("reset_edges")
@@ -1752,11 +1765,11 @@ def reset_edges(module: str, binding: Mapping[str, Value]) -> ResetEdges:
     """How long the top `module` must be held in reset at a binding, its parameters'
     values by name (as `literal()` gives them): what its `reset_edges` line states, or
     what the line's rule answers for the binding, then as `edges`, `known` and `why`. A
-    parameter the binding leaves out takes the top's default. Refused where the facts
-    state no such line, where the rule's binding is none of the top's (a name it does not
+    parameter the binding leaves out takes the top's default. Refused where the
+    interface states no such line, where the rule's binding is none of the top's (a name it does not
     state, a value its type does not hold, a parameter left out that has no default), and
     where the rule refuses it."""
-    found = facts(module)
+    found = interface(module)
     stated = found.reset_edges
     if stated is None:
         raise Refusal(f"{found.path}: states no reset_edges")
@@ -1784,54 +1797,57 @@ def reset_edges(module: str, binding: Mapping[str, Value]) -> ResetEdges:
     return replace(stated, edges=edges, known=known, why=why)
 
 
-def facts(module: str) -> Facts:
-    """The facts of the canonical top `module` (`<group>/<top>`), from `<top>.facts`
+def _misplaced(cmd: str, path: Path, directives: Mapping[str, Collection[str]]) -> str:
+    """What is wrong with a directive a file of this suffix has not: another of the
+    module's files has it, or none."""
+    home = next((s for s, known in directives.items() if cmd in known), None)
+    if home is None:
+        return f"unknown directive {cmd}"
+    return f"{cmd} is a directive of {path.with_suffix(home).name}, not of {path.name}"
+
+
+def _commands(
+    path: Path, directives: Mapping[str, Collection[str]] = _DIRECTIVES
+) -> Iterator[tuple[str, list[_Word], int]]:
+    """The commands of a module's file, each its directive, its words and its line; one
+    that `directives` gives another suffix, or none, is refused."""
+    for head, *words in _split(path.read_text(), path):
+        if head.braced:
+            raise Refusal(f"{path}:{head.line}: a braced word where a directive begins")
+        if head.text not in directives[path.suffix]:
+            raise Refusal(f"{path}:{head.line}: {_misplaced(head.text, path, directives)}")
+        yield head.text, words, head.line
+
+
+def interface(module: str) -> Interface:
+    """The interface of the canonical top `module` (`<group>/<top>`), from `<top>.interface`
     beside its .abc. Values are SystemVerilog literals (`literal()`)."""
     abc = _abc_file((ROOT / module).resolve())
-    path = abc.with_suffix(".facts")
+    path = abc.with_suffix(".interface")
     if not path.is_file():
-        raise NotFound(f"{module}: no facts file {path}")
-    top = (module, options(module))
+        raise NotFound(f"{module}: no interface file {path}")
     params: list[Param] = []
     declarations: list[Declaration] = []
-    cases: dict[str, Case] = {}
-    mismatches: list[Mismatch] = []
-    ties: list[Tie] = []
     unstated: list[Unstated] = []
     held: ResetEdges | None = None
-    for command in _split(path.read_text(), path):
-        head, *words = command
-        cmd, line = head.text, head.line
+    for cmd, words, line in _commands(path):
         where = f"{path}:{line}"
-        if head.braced:
-            raise Refusal(f"{where}: a braced word where a directive begins")
         if cmd == "param":
             p = _param(words, line, path)
             if any(q.name == p.name for q in params):
                 raise Refusal(f"{where}: param {p.name} stated twice")
             params.append(p)
-        elif cmd in ("clock", "reset", "stream", "axilite", "aximm", "pin"):
+        elif cmd in _DECLARING:
             d = _declaration(cmd, words, line, path)
             if any((e.directive, e.named) == (d.directive, d.named) for e in declarations):
                 raise Refusal(f"{where}: {cmd} {d.named} declared twice")
             declarations.append(d)
-        elif cmd == "case":
-            c = _case(words, line, path, cases, top)
-            cases[c.name] = c
-        elif cmd == "mismatch":
-            mismatches.append(_mismatch(words, line, path))
-        elif cmd == "tie":
-            ties.append(_tie(words, line, path))
         elif cmd == "unstated":
             unstated.append(_unstated(words, line, path))
-        elif cmd == "reset_edges":
+        else:
             if held is not None:
                 raise Refusal(f"{where}: reset_edges stated twice")
             held = _reset_edges(words, line, path)
-        elif cmd in _ABC_DIRECTIVES:
-            raise Refusal(f"{where}: {cmd} is a directive of an .abc file, not of facts")
-        else:
-            raise Refusal(f"{where}: unknown facts directive {cmd}")
     names = {p.name for p in params}
     for p in params:
         where = f"{path}:{p.line}: param {p.name}"
@@ -1858,20 +1874,51 @@ def facts(module: str) -> Facts:
             d = declarations[i] = replace(d, clock=CLOCK)
         if d.clock not in clocks:
             raise Refusal(f"{at}: its clock {d.clock} is declared by no clock line")
-    if not cases:
-        if component(module) is None:
-            raise Refusal(f"{path}: no case")
-        others = (params, declarations, mismatches, ties, unstated)
-        if held is None or held.rule is not None or any(others):
+    for u in unstated:
+        for key in u.names:
+            if key not in names:
+                raise Refusal(f"{path}:{u.line}: unstated: {key} is no stated parameter")
+    found = Interface(abc.stem, path, tuple(params), tuple(declarations), tuple(unstated), held)
+    declared_pins(found)
+    if component(module) is not None:
+        if held is None or held.rule is not None or params or declarations or unstated:
             raise Refusal(
-                f"{path}: no case: the facts of a packaged IP state a number of reset_edges and"
+                f"{path}: the interface of a packaged IP states a number of reset_edges and"
                 " nothing else"
             )
-        return Facts(abc.stem, path, (), (), (), (), reset_edges=held)
-    for c in cases.values():
+    elif not declarations:
+        raise Refusal(f"{path}: states no pin")
+    return found
+
+
+def cases(module: str) -> Cases:
+    """What the check holds the interface of the top `module` to, from `<top>.cases` beside
+    `<top>.interface`, which is read first. Values are SystemVerilog literals
+    (`literal()`)."""
+    stated = interface(module)
+    path = stated.path.with_suffix(".cases")
+    if component(module) is not None:
+        if path.exists():
+            raise Refusal(f"{path}: a packaged IP has no case")
+        return Cases(stated.top, path)
+    if not path.is_file():
+        raise NotFound(f"{module}: no cases file {path}")
+    top = (module, options(module))
+    found: dict[str, Case] = {}
+    mismatches: list[Mismatch] = []
+    ties: list[Tie] = []
+    for cmd, words, line in _commands(path):
+        if cmd == "case":
+            c = _case(words, line, path, found, top)
+            found[c.name] = c
+        elif cmd == "mismatch":
+            mismatches.append(_mismatch(words, line, path))
+        else:
+            ties.append(_tie(words, line, path))
+    for c in found.values():
         where = f"{path}:{c.line}: case {c.name}"
         for key, value in c.parameters.items():
-            p = next((q for q in params if q.name == key), None)
+            p = stated.param(key)
             if p is None:
                 raise Refusal(f"{where}: {key} is no stated parameter")
             if not _of_type(p, value):
@@ -1879,19 +1926,22 @@ def facts(module: str) -> Facts:
             # a case the tools refuse may lie outside a domain: that may be why
             if c.accepted and not _within(p, value, "synthesis" in c.views):
                 raise Refusal(f"{where}: {key} {{{c.texts[key]}}} lies outside its stated domain")
-        for p in params:
+        for p in stated.params:
             if not p.default and p.name not in c.parameters:
                 raise Refusal(f"{where}: omits {p.name}, which has no default")
-        if c.mentions is not None and c.mentions not in names:
+        if c.mentions is not None and stated.param(c.mentions) is None:
             raise Refusal(f"{where}: -mentions {c.mentions}, which is no stated parameter")
-    first = next(c for c in cases.values() if c.accepted)
+    accepted = [c for c in found.values() if c.accepted]
+    for view in views(module):
+        if not any(view in c.views for c in accepted):
+            raise Refusal(f"{path}: no accepted case in the {view} view, which the top has")
     for tie in ties:
         where = f"{path}:{tie.line}: tie {tie.name}"
-        anchor = cases.get(tie.anchor) if tie.anchor is not None else first
+        anchor = found.get(tie.anchor) if tie.anchor is not None else accepted[0]
         if anchor is None or not anchor.accepted:
             raise Refusal(f"{where}: -from {tie.anchor}, which is no case the tools accept")
         for key, value in ((tie.name, tie.value), *tie.partners):
-            p = next((q for q in params if q.name == key), None)
+            p = stated.param(key)
             if p is None:
                 raise Refusal(f"{where}: {key} is no stated parameter")
             if not _of_type(p, value):
@@ -1906,23 +1956,7 @@ def facts(module: str) -> Facts:
                     f"{where}: {key} {{{tie.texts[key]}}} is case {anchor.name}'s own value: a"
                     " tie moves each of its parameters"
                 )
-    for u in unstated:
-        for key in u.names:
-            if key not in names:
-                raise Refusal(f"{path}:{u.line}: unstated: {key} is no stated parameter")
-    found = Facts(
-        abc.stem,
-        path,
-        tuple(params),
-        tuple(declarations),
-        tuple(cases.values()),
-        tuple(mismatches),
-        tuple(ties),
-        tuple(unstated),
-        held,
-    )
-    declared_pins(found)
-    return found
+    return Cases(stated.top, path, tuple(found.values()), tuple(ties), tuple(mismatches))
 
 
 def _main(argv: list[str]) -> None:

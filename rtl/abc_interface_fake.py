@@ -2,7 +2,7 @@
 # Copyright (C) Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 # @author	Thomas Keller <github@tafk.dev>
-"""Stand-ins for XSim and Vivado, for abc_facts_test.py: run as `xvlog`, `xvhdl`,
+"""Stand-ins for XSim and Vivado, for abc_interface_test.py: run as `xvlog`, `xvhdl`,
 `xelab`, `xsim` or `vivado` (its first argument), each prints what the tool prints for
 a top described by a model, a Python file `ABC_FAKE_MODEL` names, in the forms
 Vivado and XSim 2024.2 and 2026.1 print (`ABC_FAKE_RELEASE`, 2024.2 by default).
@@ -373,7 +373,7 @@ def xsim(argv: list[str]) -> int:
                     active = re.search(r"= (1'b[01]);", lines[i - 1]).group(1)
                     break
             print(m.bench(active))
-        print("ABC_FACTS_STEP")
+        print("ABC_INTERFACE_STEP")
         print(f'$finish called at time : 700 ns : File "{cwd / (name + ".sv")}" Line 9')
         return 0
     for data in snap["instances"].values():
@@ -425,12 +425,12 @@ def vivado(argv: list[str]) -> int:
     name, part = top.group(1), top.group(2)
     logged = [f"Command: synth_design -rtl -top {name} -part {part} -mode out_of_context"]
     if name.endswith("_reference_top"):
-        out = [banner, "OWN\tNAME\t<dut>", "OWN\tREF_NAME\t<abc_facts_reference>"]
+        out = [banner, "OWN\tNAME\t<dut>", "OWN\tREF_NAME\t<abc_interface_reference>"]
         log.write_text("\n".join([banner, *logged]) + "\n")
-        print("\n".join([*out, "ABC_FACTS_ACCEPTED"]))
+        print("\n".join([*out, "ABC_INTERFACE_ACCEPTED"]))
         return 0
     m = model()
-    sources = [f for f in files if not Path(f).name.startswith("abc_facts_")]
+    sources = [f for f in files if not Path(f).name.startswith("abc_interface_")]
     units = []
     for f in sources:
         if Path(f).is_file():
@@ -473,7 +473,7 @@ def vivado(argv: list[str]) -> int:
         logged.append(
             f"ERROR: [Synth 8-6156] failed synthesizing module '{name}' [{cwd / name}.sv:1]"
         )
-        out += [*logged, "ABC_FACTS_REFUSED"]
+        out += [*logged, "ABC_INTERFACE_REFUSED"]
     else:
         out += logged
         rows = [
@@ -499,7 +499,7 @@ def vivado(argv: list[str]) -> int:
             out += ["CENSUS\tCELL\t" + "\t".join(c) for c in cells]
             out += [f"CENSUS\tBLACKBOX\t{blackboxes}"] + [f"CENSUS\tLOOP\t{c}" for c in loops]
             out.append("CENSUS\tDONE")
-        out.append("ABC_FACTS_ACCEPTED")
+        out.append("ABC_INTERFACE_ACCEPTED")
     log.write_text("\n".join([banner, *logged]) + "\n")
     print("\n".join(out))
     return 0

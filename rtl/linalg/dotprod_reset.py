@@ -4,7 +4,7 @@
 #
 # @author	Thomas Keller <github@tafk.dev>
 """How long dotprod must be held in reset, the ``-rule`` of the ``reset_edges`` line of
-``dotprod.facts``: it depends on the core dotp_axi.sv selects at the binding.
+``dotprod.interface``: it depends on the core dotp_axi.sv selects at the binding.
 
 - The lane-sliced core (dotp.sv) asks for ``dotp_pkg::dotp_depth(SIMD)`` of its enabled
   edges under reset: its compressor trees have no reset and are flushed. Pumped, the

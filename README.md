@@ -55,6 +55,8 @@ kernel uses (including the `FINN_RESET` macro for releases before Vitis HLS 2025
 | &lt;kernel&gt;_top.sv | Top-level parametrization for synthesis validation |
 | &lt;kernel&gt;_tb.sv | Testbench |
 | &lt;kernel&gt;.abc | Build configuration: dependencies, testbench, top, test configurations |
+| &lt;kernel&gt;.interface | What an instantiator of a canonical top relies on (see below) |
+| &lt;kernel&gt;.cases | The cases at which the tools hold that interface (see below) |
 | &lt;kernel&gt;.xdc | Physical constraints |
 
 ### HLS file naming
@@ -66,7 +68,8 @@ kernel uses (including the `FINN_RESET` macro for releases before Vitis HLS 2025
 | &lt;kernel&gt;_top.cpp | Kernel top-level implementation |
 | &lt;kernel&gt;_tb.cpp | Testbench |
 | &lt;kernel&gt;.hbc | Test recipe and configurations |
-| &lt;kernel&gt;.facts | What an instantiator relies on and the header does not state (see below) |
+| &lt;kernel&gt;.interface | What an instantiator relies on and the header does not state (see below) |
+| &lt;kernel&gt;.cases | The uses at which the compiler and Vitis HLS hold it (see below) |
 
 ## Canonical AXI tops
 
@@ -172,7 +175,7 @@ projects go to `build/rtl/<group>/<module>[@<config>].vivado/`, kept logs (`KEEP
 ./run_tests.sh sim linalg               # the test targets of a group
 ./run_tests.sh sim                      # all test targets, sim mode
 ./run_tests.sh files infra/fifo_axi     # the project's files, no simulation or synthesis
-./run_tests.sh facts infra/fifo_axi     # the top's facts file held to XSim and Vivado
+./run_tests.sh interface infra/fifo_axi # the top's interface held to XSim and Vivado
 ```
 
 The `files` mode takes every module: it builds the project as the other modes do, with its
@@ -245,15 +248,19 @@ selection is checked before it is read: a string is no selection. The command li
 reader's own refusals alone, each naming the file and line or the module at fault, and any other
 error with its traceback. `python3 rtl/abc_reader_test.py` tests the reader, without Vivado.
 
-#### Facts of a canonical top
+#### Interface of a canonical top
 
-A canonical top that tools instantiate states, in `<top>.facts` beside its `.abc`, what an
-instantiator relies on and the HDL states only to a tool: each parameter it may bind, the values
-it accepts and the ties between them, every pin, the cases at which the tools elaborate it, the
-width mismatches inside it that are intended, the guards of its closure the format cannot
-state, and how long it must be held in reset. Builds do not read it; FINN reads it as the library's contract.
+A canonical top that tools instantiate states, in `<top>.interface` beside its `.abc`, what an
+instantiator relies on and the HDL states only to a tool: each parameter it may bind and the
+values it accepts, every pin, the guards of its closure the format cannot state, and how long it
+must be held in reset. Builds do not read it; FINN reads it as the library's contract.
 
-The file has the `.abc`'s commands, read by a parser of the reader's own. A command ends at a
+`<top>.cases` beside it states what that interface is held to, as the top's testbench states its
+tests: the cases at which the tools elaborate the top, ties between its parameters at named
+values, and the width mismatches inside it that are intended. The check alone reads it
+(`./run_tests.sh interface`, below).
+
+Both files have the `.abc`'s commands, read by a parser of the reader's own. A command ends at a
 newline outside braces (`\` before the newline continues it), its words are separated by blanks
 outside braces, and `#` starts a comment where a command starts. A braced word loses its outer
 braces and keeps everything inside verbatim; braces balance inside it, and a `"` is an ordinary
@@ -263,33 +270,41 @@ once. A case's values and its `-widths` are name and braced-value pairs, `{DEPTH
 `8'hff`, `1.5`, `"block"`, `'{1, 2}`, `'{'{1.0, 2.0}}`: quotes stay part of it, so an untyped
 parameter's `"1"` and `1` differ, and a value or extent with blanks is braced whole.
 
+The commands of `<top>.interface`:
+
 | Command | States |
 |---------|--------|
 | `param <NAME> <type> [<options>]` | A parameter an instantiator may bind (a localparam is not stated), of type `{int unsigned}`, `int`, `bit`, `logic`, `shortreal`, `string` or `untyped` (declared without one). `-packed {<extent> ...}`, `-dims {<extent> ...}`: a vector's packed and an array's unpacked extents, each a number, a parameter or an expression the tools evaluate. `-default`: the top gives it a default. The values it accepts, where fewer than its type holds: `-values {<v> ...}`; `-min <n>` and `-max <n>`, an integral scalar's bounds, either braced with a scope where one tool or the generator alone refuses beyond it (`-min {3 simulation}`, below); `-pow2`, the powers of two within `-min` (else 1) and `-max`; `-synthesis {<v> ...}`, those synthesis accepts, where fewer still (a simulation-only value). `-opens file\|prefix -missing ignored\|refused`: the value is the name, or the beginning of the names, of files the top opens when elaborated, and the top elaborates without a missing one or refuses it. |
-| `tie <NAME> {<v>} -with {<NAME> {<v>} ...} [-from <case>]` | At the case `-from` names (the first case otherwise), the top accepts `NAME` at `<v>` with the partners at theirs, refuses it there alone, and, with two partners or more, refuses each partner left at the case's value: the relation between them, witnessed at one tuple. Every value differs from the case's and lies in its parameter's stated domain; `{<v> <scope>}` scopes the refusals (below) |
 | `clock <pin>` | A clock: a 1-bit input |
 | `reset <pin> [-clock <pin>] [-active low\|high]` | A reset: a 1-bit input, active low (as `ap_rst_n`) unless `-active high`, synchronous to its clock |
 | `stream <prefix> receiver\|transmitter [-pins {<signal> <pin> ...}] [-with {tlast tkeep}] [-clock <pin>]` | An AXI stream: `<prefix>_tdata` and `_tvalid` (inputs of a receiver, outputs of a transmitter) and `_tready` (the other way), with `_tlast` (1 bit) and `_tkeep` (a bit per byte of `tdata`) in `tdata`'s direction; `-pins` names the pin of each signal where they are not so named (`-pins {tdata idat tvalid ivld tready irdy}`), every signal of the stream once |
 | `axilite [-prefix <prefix>] [-absent {<SIGNAL> ...}] [-clock <pin>]` | An AXI-Lite subordinate: the specification's 19 signals after `s_axilite_` (or `<prefix>_`), with their directions and fixed widths (`*VALID`, `*READY` 1, `*PROT` 3, `*RESP` 2, `WSTRB` a bit per byte of `WDATA`), less those `-absent` names |
 | `aximm <name> [-prefix <prefix>] [-read\|-write] [-absent {<SIGNAL> ...}] [-clock <pin>]` | An AXI4 manager after `m_axi_<name>_` (or `<prefix>_`): its read channels, its write channels, or both, with the signals the library's managers carry (`ID`, `ADDR`, `LEN` 8, `SIZE` 3, `BURST` 2, `LOCK` 1, `CACHE` 4, `PROT` 3, `VALID`, `READY` on `AW` and `AR`; `DATA`, `STRB`, `LAST`, `VALID`, `READY` on `W`; `ID`, `RESP` 2, `VALID`, `READY` on `B`; `ID`, `DATA`, `RESP`, `LAST`, `VALID`, `READY` on `R`), less those `-absent` names |
 | `pin <name> in\|out [-clock <pin>] [-tie {<v>}]` | A side-band pin, the clock it is synchronous to and, for an input, the value an unused one is tied to |
-| `case <name> {<NAME> {<v>} ...} [<options>]` | Values at which the tools elaborate the top, every parameter without a default among them. `-from <case>` starts from an earlier case's values, views, part, `-generate` and options; `-omit {<NAME> ...}` drops values. `-views {synthesis simulation}` (both by default), `-part <part>` (the library's default part otherwise), `-widths {<pin> {<bits>} ...}`, pin widths the case expects, `-generate {<command>}`, below, and `-options {<name> ...}`, the options of the top's closure the case takes (`{}`: none), which a top whose closure declares options requires of each case, given or inherited by `-from`. A case the tools must refuse is one change from the accepted case `-from` names, refused by each tool of `-tools {xsim vivado}` (both by default) in each of its views (Vivado the synthesis view alone): `-refused`, one parameter moved, its value braced with a scope where one tool or the generator alone refuses it (`{FABRIC_DEPTH {3 generator}}`, below), and with `-mentions <NAME>` each refusal's message mentions the parameter; or `-lacks {<unit> ...}`, the parent's values with `-options` withholding an option, refused for want of exactly those units. `-from` does not carry a refusal |
-| `mismatch <module> <port> {<file>:<line> ...} <reason>` | A connection inside the top to `<module>`'s `<port>` whose ends differ in width, at those sites, intended for the reason given |
 | `unstated element\|relation {<NAME> ...} {<file>:<line> ...} <text>` | A guard of the top's closure the format cannot state (over an array's elements, or a relation between parameters, such as divisibility or order), the parameters it bears on, the lines that enforce it and what it requires |
 | `reset_edges <n> -known measured\|read\|library {<why>}` | How long the top must be held in reset: the least number of rising edges in a row of its clock that must see its reset active before what it holds is what it holds after any longer reset. How the number is known: by simulating the module held for as many, by reading its source against them, or from the source's own statement. It names no pin, so a top without a reset may state it |
-| `reset_edges -rule <script>.py {<why>}` | The same where the number depends on the binding: the script beside the facts file whose function `reset_edges(binding)`, given the binding's values by name, returns the number, how it is known and why, or refuses the binding with a `ValueError` |
+| `reset_edges -rule <script>.py {<why>}` | The same where the number depends on the binding: the script beside the file whose function `reset_edges(binding)`, given the binding's values by name, returns the number, how it is known and why, or refuses the binding with a `ValueError` |
+
+The commands of `<top>.cases`:
+
+| Command | States |
+|---------|--------|
+| `case <name> {<NAME> {<v>} ...} [<options>]` | Values at which the tools elaborate the top, every parameter without a default among them. `-from <case>` starts from an earlier case's values, views, part, `-generate` and options; `-omit {<NAME> ...}` drops values. `-views {synthesis simulation}` (both by default), `-part <part>` (the library's default part otherwise), `-widths {<pin> {<bits>} ...}`, pin widths the case expects, `-generate {<command>}`, below, and `-options {<name> ...}`, the options of the top's closure the case takes (`{}`: none), which a top whose closure declares options requires of each case, given or inherited by `-from`. A case the tools must refuse is one change from the accepted case `-from` names, refused by each tool of `-tools {xsim vivado}` (both by default) in each of its views (Vivado the synthesis view alone): `-refused`, one parameter moved, its value braced with a scope where one tool or the generator alone refuses it (`{FABRIC_DEPTH {3 generator}}`, below), and with `-mentions <NAME>` each refusal's message mentions the parameter; or `-lacks {<unit> ...}`, the parent's values with `-options` withholding an option, refused for want of exactly those units. `-from` does not carry a refusal |
+| `tie <NAME> {<v>} -with {<NAME> {<v>} ...} [-from <case>]` | At the case `-from` names (the first case otherwise), the top accepts `NAME` at `<v>` with the partners at theirs, refuses it there alone, and, with two partners or more, refuses each partner left at the case's value: the relation between them, witnessed at one tuple. Every value differs from the case's and lies in its parameter's stated domain; `{<v> <scope>}` scopes the refusals (below) |
+| `mismatch <module> <port> {<file>:<line> ...} <reason>` | A connection inside the top to `<module>`'s `<port>` whose ends differ in width, at those sites, intended for the reason given |
 
 Every pin of the top belongs to one line. The lines also state what an instantiator gives an input
-nothing drives, which `abc_reader.unused(facts)` returns by pin: a `pin` its `-tie`; an unused
+nothing drives, which `abc_reader.unused(interface)` returns by pin: a `pin` its `-tie`; an unused
 receiver's `tdata`, `tvalid`, `tlast` and `tkeep` 0, an unused transmitter's `tready` 1; and every
 input of an unconnected bus 0, but its write strobe all ones. A clock, a reset and a `pin` without
 `-tie` have none.
 
-`abc_reader.reset_edges("<group>/<top>", binding)` answers how long the top must be held in reset
-at a binding, for either form: `edges`, `known` and `why`. It refuses a top whose facts state no
+`abc_reader.reset_edges("<group>/<top>", binding)` answers how long the top must be held in reset at
+a binding, for either form: `edges`, `known` and `why`. It refuses a top whose interface states no
 such line, and a rule's binding that is none of the top's. A packaged IP (an `.abc` whose
-`component` is the top itself) has its parameters and pins in its component file: its facts file,
-where it has one, holds a `reset_edges` line with a number and nothing else.
+`component` is the top itself) has its parameters and pins in its component file: its interface
+file, where it has one, holds a `reset_edges` line with a number and nothing else, and it has no
+cases.
 
 A `-clock` (`ap_clk` where a line names none) names a pin a `clock` line declares. A top without
 a `clock` line is declared clockless, as a combinational one is: its `stream` and `pin` lines name
@@ -323,25 +338,27 @@ point the generator prepared and the tools accepted contradicts it; one the tool
 it incomplete (the RTL refuses it: state it unscoped). The accepted sides take no scope, and for an
 instantiator the bound holds either way: `-min {3 simulation}` is `-min 3`.
 
-`abc_reader.facts("<group>/<top>")` returns them. The reader refuses a build directive in a
-facts file, a facts directive in an `.abc`, a facts file that contradicts itself (a case the
-tools accept outside a stated domain, a case without a parameter that has no default, a
-`-clock` no `clock` line declares, a reset or a bus in a clockless top, two lines declaring one
-pin; a bound or a member its type cannot hold, as `-min -1` on an unsigned parameter, and an empty
-`-values {}`; a refused case that is not one change from an accepted parent, `-mentions` without
-`-refused` or naming a parameter not stated, or beside a generator scope, `-lacks` that moves a
-value or selects no proper subset of its parent's options; a tie whose value is not its
-parameter's type, equals its case's or moves a parameter outside its stated domain; a scope after
-any other value; an `unstated` line naming a parameter not stated), and malformed text (braces that
-do not balance, a value without its braces, an option without its `-`, a based literal whose
-digits its base does not have or whose value its width does not hold, as `1'b2` or `2'd4`), each
-naming the file and line. A based literal keeps its width and signedness: `4'shf` is -1.
+`abc_reader.interface("<group>/<top>")` returns the interface and
+`abc_reader.cases("<group>/<top>")` the cases, which it holds to the interface. The reader refuses a
+directive that belongs in another of the top's files, naming that file, and an interface or cases
+that contradict themselves or each other (a top that declares no pin; a view of the top without a
+case the tools accept; a case the tools accept outside a stated domain, a case without a parameter
+that has no default, a `-clock` no `clock` line declares, a reset or a bus in a clockless top, two
+lines declaring one pin; a bound or a member its type cannot hold, as `-min -1` on an unsigned
+parameter, and an empty `-values {}`; a refused case that is not one change from an accepted parent,
+`-mentions` without `-refused` or naming a parameter not stated, or beside a generator scope,
+`-lacks` that moves a value or selects no proper subset of its parent's options; a tie whose value
+is not its parameter's type, equals its case's or moves a parameter outside its stated domain; a
+scope after any other value; an `unstated` line naming a parameter not stated), and malformed text
+(braces that do not balance, a value without its braces, an option without its `-`, a based literal
+whose digits its base does not have or whose value its width does not hold, as `1'b2` or `2'd4`),
+each naming the file and line. A based literal keeps its width and signedness: `4'shf` is -1.
 
-`./run_tests.sh facts <group>/<top>` (every top with a facts file, without a target) holds the
-file to the tools: the runner runs `rtl/abc_facts.py` in `build/rtl/`, each tool in a process of
-its own. **The check witnesses statements; it does not prove domains.** Each side of each
-statement (the lower and the upper bound of a domain, each member of a set, a tie together and
-alone) has one status:
+`./run_tests.sh interface <group>/<top>` (every top with an interface file, without a target) holds
+the interface to the tools at its cases: the runner runs `rtl/abc_interface.py` in `build/rtl/`,
+each tool in a process of its own. **The check witnesses statements; it does not prove domains.**
+Each side of each statement (the lower and the upper bound of a domain, each member of a set, a tie
+together and alone) has one status:
 
 - **witnessed**: every elaboration the side requires exists and bears it out;
 - **contradicted**: an elaboration's outcome is the opposite of the side's while its control,
@@ -349,41 +366,41 @@ alone) has one status:
 - **incomplete**: the run could not decide (an elaboration missing, a timeout, an abort, an
   error not on the check's list of design errors, a control not accepted, a pair that differs in
   more than the statement);
-- **unverified**: stated wiring the tools do not check (which pins form a stream and which
-  signal each carries, the clock a pin, a stream or a bus is synchronous to, the ties of an
-  unused one) and how long the top must be held in reset (a rule's answer at each accepted case;
-  a case it refuses is contradicted), resting on the file read against the source;
-- **unstated**: a guard the file lists as one the format cannot state, an RTL guard at a line of
-  the closure or a generator constraint at a line of a case's `-generate` script;
-- **not claimed**: a side the file does not state; **type limit**: a set that covers its type,
+- **unverified**: stated wiring the tools do not check (which pins form a stream and which signal
+  each carries, the clock a pin, a stream or a bus is synchronous to, the ties of an unused one) and
+  how long the top must be held in reset (a rule's answer at each accepted case; a case it refuses
+  is contradicted), resting on the interface read against the source;
+- **unstated**: a guard the interface lists as one the format cannot state, an RTL guard at a line
+  of the closure or a generator constraint at a line of a case's `-generate` script;
+- **not claimed**: a side the interface does not state; **type limit**: a set that covers its type,
   with no value outside it.
 
-A run passes when no side is contradicted, the facts file is read and the check completes; a side
+A run passes when no side is contradicted, both files are read and the check completes; a side
 unverified on one release is not witnessed over several. An incomplete side does not fail the run:
-the run could not decide it, which is no evidence against the file. It is counted and listed, and
-an instantiator reads it as not stated, relying on nothing the run left undecided; `--strict` makes
-it fail the run too, for a file that is to have none. So `-min 2 -max 4` witnessed means 2 and 4
-were accepted and 1 and 5 refused, each beside an accepted control: nothing about 3. A witnessed
-refusal shows the tuple was refused at its point, not which check refused it: the report says
-"refused at", and a file that needs the check named states `-mentions`. A bound's endpoint is
+the run could not decide it, which is no evidence against the interface. It is counted and listed,
+and an instantiator reads it as not stated, relying on nothing the run left undecided; `--strict`
+makes it fail the run too, for an interface that is to have none. So `-min 2 -max 4` witnessed means
+2 and 4 were accepted and 1 and 5 refused, each beside an accepted control: nothing about 3. A
+witnessed refusal shows the tuple was refused at its point, not which check refused it: the report
+says "refused at", and a case that needs the check named states `-mentions`. A bound's endpoint is
 always elaborated; where its outsider lies beyond the type (`-min 0` on an unsigned parameter), the
 side says nothing lies there.
 
 **Outcomes.** Each elaboration is typed from the tools' texts: *accepted* (it completed with no
-error, no critical warning no fact accounts for, and read back the values it was bound to),
+error, no critical warning no line accounts for, and read back the values it was bound to),
 *refused* (every error a design error on the check's list, `DESIGN_ERRORS`, which grows only by a
 reviewed change with a transcript that shows the new id rejecting HDL, or one that follows such an
 error and counts only beside it, `CONSEQUENTIAL`: a module whose elaboration failed, and Vivado's
-unresolved conditions and types in what the failure left), *missing units* (every
-error a unit not found: `Synth 8-439`, `8-5826`, `VRFC 10-2063`, `10-2987`), *preparation
-refused* (above) or *incomplete* (anything else: a capacity or licence error, an abort, a crash, a
-signal, a design error beside a missing unit or a critical warning no fact accounts for, a unit
-line whose unit is not named, an error in a phase before elaboration). An ordinary display line is never a refusal: at XSim's step, an event is an `Error: `,
-`Fatal: ` or `Failure: ` line (a SystemVerilog `$error` or `$fatal`, a VHDL assertion of severity
-`error` or `failure`) immediately followed by XSim's report line naming a file of the closure; a
-VHDL `failure` ends the step. Vivado's RTL elaboration reports no VHDL assertion, and neither tool
-reports the assertions of a function evaluated at elaboration (a constant's initial value), so
-a check written so refuses in XSim alone, or nowhere.
+unresolved conditions and types in what the failure left), *missing units* (every error a unit not
+found: `Synth 8-439`, `8-5826`, `VRFC 10-2063`, `10-2987`), *preparation refused* (above) or
+*incomplete* (anything else: a capacity or licence error, an abort, a crash, a signal, a design
+error beside a missing unit or a critical warning no line accounts for, a unit line whose unit is
+not named, an error in a phase before elaboration). An ordinary display line is never a refusal: at
+XSim's step, an event is an `Error: `, `Fatal: ` or `Failure: ` line (a SystemVerilog `$error` or
+`$fatal`, a VHDL assertion of severity `error` or `failure`) immediately followed by XSim's report
+line naming a file of the closure; a VHDL `failure` ends the step. Vivado's RTL elaboration reports
+no VHDL assertion, and neither tool reports the assertions of a function evaluated at elaboration (a
+constant's initial value), so a check written so refuses in XSim alone, or nowhere.
 
 **The evidence record.** A verdict is drawn only from a complete record of its point: the cell's
 own tool ran there (XSim's `xelab`, Vivado), every phase's exit status is known with no signal and
@@ -401,7 +418,7 @@ values; a statement moves only its own. An array whose extents name a moved para
 `-generate` with its own binding. XSim analyses a view's sources once per selection and set of
 generated sources and, per point, elaborates a wrapper holding the top once as `dut` (`xelab
 --debug typical`), lists its pins and parameters and runs a step that reads what the listing does
-not state exactly and prints the marker `ABC_FACTS_STEP`; Vivado's RTL elaboration reads a
+not state exactly and prints the marker `ABC_INTERFACE_STEP`; Vivado's RTL elaboration reads a
 reference design with no parameters, then each point in a process of its own (a reference that
 fails leaves every Vivado reading incomplete). XSim witnesses in simulation, Vivado in synthesis.
 
@@ -431,17 +448,16 @@ refused without its file, by Vivado naming it (`Synth 8-4445`, `8-3302`), from t
 synthesis case whose `-generate` writes the file it names, with and without only that file.
 
 **Pins and wiring.** Each pin the tools list belongs to a line, and every pin a line expands to is
-listed with its direction and the protocol's width; each `-widths` holds; Vivado reads the pins
-XSim reads (the pin shape). Which pins form a stream, which signal each carries and the ties of
-an unused one, and the clock each line is synchronous to, are unverified. A reset's level is
-attested where a transmitter's valid shows it, the one output whose reset effect the file states
-(a side-band output may rightly be high in reset), by a bench in XSim built from the first
-simulation case's reading (a case not read leaves the level incomplete): the reset asserted at its
-stated level for four cycles and released; receivers valid with zero data and transmitters not
-ready until a transmitter's valid rises, 64 cycles at most; the reset asserted again across two
-edges and held for 16, every valid to clear, and released, a valid to rise again within 64. A
-valid held through the stated reset contradicts the level; no transmitter, or none whose valid
-rises, leaves it unverified.
+listed with its direction and the protocol's width; each `-widths` holds; Vivado reads the pins XSim
+reads (the pin shape). Which pins form a stream, which signal each carries and the ties of an unused
+one, and the clock each line is synchronous to, are unverified. A reset's level is attested where a
+transmitter's valid shows it, the one output whose reset effect the interface states (a side-band
+output may rightly be high in reset), by a bench in XSim built from the first simulation case's
+reading (a case not read leaves the level incomplete): the reset asserted at its stated level for
+four cycles and released; receivers valid with zero data and transmitters not ready until a
+transmitter's valid rises, 64 cycles at most; the reset asserted again across two edges and held for
+16, every valid to clear, and released, a valid to rise again within 64. A valid held through the
+stated reset contradicts the level; no transmitter, or none whose valid rises, leaves it unverified.
 
 **Clockless tops.** A top declared clockless is witnessed by a census of each synthesis case's
 design in Vivado's RTL elaboration: every leaf cell a gate, an operator, a multiplexer, a bit
@@ -450,33 +466,34 @@ element (`RTL_REGISTER`,
 `RTL_MEMORY`, a register primitive, a sequential cell) and no combinational loop through the
 leaves' nets; a black box or an unclassified cell leaves it incomplete.
 
-**Packaged IPs.** A facts file of a `reset_edges` line alone takes no tool: the check reads the
+**Packaged IPs.** An interface of a `reset_edges` line alone takes no tool: the check reads the
 reset interface and its active level from the IP's component file, reports them beside the line,
 and is contradicted where the component has no reset interface. Its record names no release, so
 `merge` joins none of them.
 
 **Records.** The check prints one `Error:` line per side contradicted, one `Incomplete:` line per
-side incomplete (an `Error:` line under `--strict`), an `abc: facts` line per elaboration and per
-side, and last a line counting the sides by status. It keeps them in `facts.log`, every reading in
-`readings.json`, every statement's sides with their witnesses, each witness's point (tool, release,
-view, part, options, binding, generated products), outcome and control (a side the readings decide,
-a case's readings, a declaration, a pin shape, names the readings it stands on), in
+side incomplete (an `Error:` line under `--strict`), an `abc: interface` line per elaboration and
+per side, and last a line counting the sides by status. It keeps them in `interface.log`, every
+reading in `readings.json`, every statement's sides with their witnesses, each witness's point
+(tool, release, view, part, options, binding, generated products), outcome and control (a side the
+readings decide, a case's readings, a declaration, a pin shape, names the readings it stands on), in
 `statements.json`, and the unique elaborations with their tool invocations and the sides that read
 each in `manifest.json`, with every tool's transcript in `logs/`, under
-`build/rtl/<group>/<top>.facts/`. `statements.json` names the top, the digests of the facts file and
-of the checker, the run (`ABC_FACTS_RUN` where set) and its release, and keeps each elaboration's
-evidence record. `abc_facts.py merge <out.json> <statements.json> ...` joins runs of one top, facts
-file and checker, each a distinct run of its own release, each side taking the worst of its statuses
+`build/rtl/<group>/<top>.interface/`. `statements.json` names the top, the digests of the interface,
+of the cases and of the checker, the run (`ABC_INTERFACE_RUN` where set) and its release, says of
+each statement which of the two files it stands in, and keeps each elaboration's evidence record.
+`abc_interface.py merge <out.json> <statements.json> ...` joins runs of one top, interface, cases
+and checker, each a distinct run of its own release, each side taking the worst of its statuses
 (contradicted, then incomplete, then unverified, then the rest), so one release's pass never cancels
 the other's refusal; it refuses records it cannot join, and always writes its output. The check
-exits 1 where a side is contradicted, the facts file is refused or the check does not complete (a
-tool cannot start, saying why), and 2 on a usage error; `merge` exits 1 where a merged side is
+exits 1 where a side is contradicted, a file is refused or the check does not complete (a tool
+cannot start, saying why), and 2 on a usage error; `merge` exits 1 where a merged side is
 contradicted or the records cannot be joined. An incomplete side makes either exit 1 only under
-`abc_facts.py check --strict` or `merge --strict`; each record keeps the rule it was judged under
-(`strict`) and its verdict (`passed`). `./run_tests.sh facts` takes the check's exit status, without
-`--strict`, as the test's, its `Incomplete:` lines in its output. `python3 rtl/abc_facts_test.py`
-tests the check on tools that answer from a model (`rtl/abc_facts_fake.py`), one test for each case
-a side's status must take.
+`abc_interface.py check --strict` or `merge --strict`; each record keeps the rule it was judged
+under (`strict`) and its verdict (`passed`). `./run_tests.sh interface` takes the check's exit
+status, without `--strict`, as the test's, its `Incomplete:` lines in its output.
+`python3 rtl/abc_interface_test.py` tests the check on tools that answer from a model
+(`rtl/abc_interface_fake.py`), one test for each case a side's status must take.
 
 The regression of `clk2x_domain`'s procedures runs as a standalone Vivado block-design test.
 From the repository root, with Vivado on `PATH`:
@@ -532,18 +549,21 @@ Kernels include each other relative to `hls/` (`#include "tensor.hpp"`,
 A stage that passes leaves a line in `build/hls/<group>/<kernel>[_<config>].passed`: the stage,
 the Vitis HLS release and the digest of the sources it ran on.
 
-#### Facts of an HLS kernel
+#### Interface of an HLS kernel
 
 A tool that writes C++ which instantiates a kernel (the FINN compiler) reads what the kernel
 takes from two places. The header states its template's parameters with their order, kinds and
 defaults, the overloads of `execute()` with their operands' types, and whether the class has the
-state `rst`. `<header>.facts` beside it states what C++ does not: how the values of a parameter
+state `rst`. `<header>.interface` beside it states what C++ does not: how the values of a parameter
 pack group, which operands an overload reads from and writes to, what a reset clears, and the
 values or types a use must give although they have a default. It repeats nothing the header
 states, and is refused where it names what the header has not or leaves out what it has.
 
-The file has the `.abc`'s commands (see [Facts of a canonical top](#facts-of-a-canonical-top) for
-their syntax). A `class` line begins a kernel, a `type` line a name a kernel takes; the lines
+`<header>.cases` beside it states the uses at which the compiler and Vitis HLS hold that interface.
+
+Both files have the `.abc`'s commands (see
+[Interface of a canonical top](#interface-of-a-canonical-top) for their syntax). In
+`<header>.interface` a `class` line begins a kernel, a `type` line a name a kernel takes; the lines
 after it are its own.
 
 | Command | States |
@@ -556,30 +576,36 @@ after it are its own.
 | `initialized <member> {<what>}` | An object is defined with an aggregate initializer, which begins with this member |
 | `reset {<what it clears>}`, `stateless {<why>}` | The class has `rst`, which `FINN_RESET` clears, or holds no state |
 | `execute <name> ?-reads <ops>? ?-writes <ops>? ?-takes <ops>? ?-where {<op> {<type>} ...}? {<what>}` | An overload of `execute()` and what it does with each operand; `-where` tells it from one whose operands have the same names, by the types the header gives them |
+
+In `<header>.cases` a `class` line names a kernel of the interface; the cases after it are its own.
+
+| Command | States |
+|---------|--------|
+| `class <Name>` | The kernel the cases after it use |
 | `case <name> -bind {<P> {<value>} ...} -calls <overload> {<op> {<type>} ...} ?-init {<text>}?` | A use the compiler accepts, and the overload it selects; every overload has one |
 | `case <name> -from <case> <one change> -refused {<why>}` | A use the compiler refuses: an accepted case with one parameter (`-bind`), one operand (`-operands`) or its initializer changed |
 
-`hls/hbc_reader.py` reads both. `kernel("Crop")` returns a kernel's description,
-`specialization(kernel, values)` its type from values by the parameters' names, and
-`overload(kernel, values, operands)` the overload that operands of given types select. Both refuse
-a name the class has not, one missing, a value of another kind, a pack of another shape, and
-operands that select no overload or two. A template default a type leaves out is the default it has;
-where neither the headers nor the vendor's types state one, the operands are refused as the
-compiler's to decide. A type the class computes (`typename F::output_t`) a scan of the header cannot
-tell: it is left to the compiler. `included(header)` lists the headers of the library that one
-brings with it. `python3 hls/hbc_reader.py` prints what every described kernel takes.
+`hls/hbc_reader.py` reads the header with both files. `kernel("Crop")` returns a kernel's
+description, `specialization(kernel, values)` its type from values by the parameters' names, and
+`overload(kernel, values, operands)` the overload that operands of given types select. Both refuse a
+name the class has not, one missing, a value of another kind, a pack of another shape, and operands
+that select no overload or two. A template default a type leaves out is the default it has; where
+neither the headers nor the vendor's types state one, the operands are refused as the compiler's to
+decide. A type the class computes (`typename F::output_t`) a scan of the header cannot tell: it is
+left to the compiler. `included(header)` lists the headers of the library that one brings with it.
+`python3 hls/hbc_reader.py` prints what every described kernel takes.
 
-`./run_tests.sh facts <group>/<header>` (every header with facts, without a target) holds the
-file to the tools. Each case is compiled with the host compiler against the Vitis HLS headers: an
-accepted one compiles and calls the overload it names, which the check reads back from the object
-file; a refused one does not. For each overload Vitis HLS then synthesizes a top whose arguments
-are the operands themselves, and the direction its report gives each argument, and the one of each
-stream's `TDATA` port, are those the facts state. `python3 hls/hbc_facts.py report build/hls/report`
-lists every overload with what witnesses it: its compiled cases, its synthesized directions, and
-the simulations and resets of the tests that call it, by the compiler's word (a co-simulation
-runs the top alone, a C simulation what its testbench calls too), where a run of the same sources
-passed. What has no witness is printed as untested. The reset of the RTL is witnessed by no test
-here, since a co-simulation cannot reset a top mid-stream.
+`./run_tests.sh interface <group>/<header>` (every header with an interface file, without a target)
+holds the interface to the tools at its cases. Each case is compiled with the host compiler against
+the Vitis HLS headers: an accepted one compiles and calls the overload it names, which the check
+reads back from the object file; a refused one does not. For each overload Vitis HLS then
+synthesizes a top whose arguments are the operands themselves, and the direction its report gives
+each argument, and the one of each stream's `TDATA` port, are those the interface states.
+`python3 hls/hbc_interface.py report build/hls/report` lists every overload with what witnesses it:
+its compiled cases, its synthesized directions, and the simulations and resets of the tests that call
+it, by the compiler's word (a co-simulation runs the top alone, a C simulation what its testbench
+calls too), where a run of the same sources passed. What has no witness is printed as untested. The
+reset of the RTL is witnessed by no test here, since a co-simulation cannot reset a top mid-stream.
 
 ### Shells: the SBC flow
 
@@ -610,7 +636,7 @@ block design (`bd`) or a bitstream (`impl`). Results are kept by release, mode a
 ## Developer setup
 
 Install the pre-commit hooks (whitespace, EOF, shellcheck, ruff, the tests of `abc_reader.py`,
-`abc_facts.py`, `hbc_reader.py` and `hbc_facts.py`) once:
+`abc_interface.py`, `hbc_reader.py` and `hbc_interface.py`) once:
 
 ```bash
 pip install pre-commit && pre-commit install

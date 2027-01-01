@@ -11,7 +11,7 @@
 - The fabric dot products and the INT8 core need one edge, and each is selected where
   dotp_axi.sv selects it, on both sides of each of its conditions.
 - The defaults of the parameters a binding may leave out are those of dotprod.sv.
-- The facts file names the rule, and the reader gives its answers.
+- The interface names the rule, and the reader gives its answers.
 """
 
 import re
@@ -105,9 +105,9 @@ class Core(unittest.TestCase):
                 self.assertEqual(found, [str(value)])
 
 
-class Facts(unittest.TestCase):
+class TheInterface(unittest.TestCase):
     def test_the_reader_gives_the_rules_answer(self):
-        self.assertEqual(abc_reader.facts("linalg/dotprod").reset_edges.rule, Path(dr.__file__))
+        self.assertEqual(abc_reader.interface("linalg/dotprod").reset_edges.rule, Path(dr.__file__))
         needed = {"C": 8, "E": 8, "IH": 1, "IW": 1}
         found = abc_reader.reset_edges("linalg/dotprod", {**LANES, **needed})
         self.assertEqual(

@@ -7,7 +7,7 @@
 
 - ABC_GENERICS is read as a binding of literals, an array's blanks included, a
   string's blanks and a NAME= inside it included; each value is decoded as the
-  facts reader decodes a literal, so a based literal stages what its decimal does.
+  library's reader decodes one, so a based literal stages what its decimal does.
 - The compressor trees' cache holds the lane-sliced core's reductions for the
   family beside the DSP slice: the SIMD (halved where pumped) addends of each
   width up to the slice's accumulation path, unsigned, and the 2-bit signed ones;

@@ -2,13 +2,14 @@
 # Copyright (C) Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 # @author	Thomas Keller <github@tafk.dev>
-"""Tests of hbc_reader.py: on the library's own headers and facts, and on small ones written
-for a case. Standard library only, no compiler (hbc_facts.py holds the facts to one).
+"""Tests of hbc_reader.py: on the library's own headers and interfaces, and on small ones written
+for a case. Standard library only, no compiler (hbc_interface.py holds an interface to one).
 
 Usage: python3 hls/hbc_reader_test.py [-v]
 """
 
 import importlib.util
+import re
 import shutil
 import sys
 import tempfile
@@ -17,7 +18,7 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
-from typing import ClassVar
+from typing import Any, ClassVar
 
 HERE = Path(__file__).resolve().parent
 
@@ -44,12 +45,24 @@ BEATS = f"hls::stream<{BYTES}>"
 class TheLibrary(unittest.TestCase):
     """The descriptions of the library's own headers."""
 
-    def test_every_facts_file_is_read(self) -> None:
+    def test_every_interface_is_read_with_its_cases(self) -> None:
         headers = reader.headers()
         self.assertEqual(len(headers), 19)
-        kernels = [k.name for h in headers for k in reader.facts(h).kernels]
+        kernels = [k.name for h in headers for k in reader.interface(h).kernels]
         self.assertEqual(len(kernels), len(set(kernels)))
         self.assertEqual(len(kernels), 27)
+        self.assertEqual({c.kernel for h in headers for c in reader.cases(h)}, set(kernels))
+
+    def test_no_file_stands_alone(self) -> None:
+        "A file under a name no reader knows would be read by nothing and missed by no one."
+        found = {
+            suffix: sorted(
+                str(p.relative_to(HERE).with_suffix("")) for p in HERE.rglob("*" + suffix)
+            )
+            for suffix in (".facts", ".interface", ".cases")
+        }
+        self.assertEqual(found[".facts"], [], "the name before the file was split")
+        self.assertEqual(found[".cases"], found[".interface"])
 
     def test_the_template_parameters_are_the_headers(self) -> None:
         crop = reader.kernel("Crop")
@@ -90,8 +103,8 @@ class TheLibrary(unittest.TestCase):
         self.assertEqual(reader.kernel("Thresholding").initialized, "mem")
         self.assertIsNone(reader.kernel("Crop").initialized)
 
-    def test_a_name_no_facts_describe(self) -> None:
-        with self.assertRaisesRegex(FileNotFoundError, "finn::DWC: no facts file describes it"):
+    def test_a_name_no_interface_describes(self) -> None:
+        with self.assertRaisesRegex(FileNotFoundError, "finn::DWC: no interface file describes it"):
             reader.kernel("DWC")
 
 
@@ -324,7 +337,7 @@ public:
 };
 }
 """
-FACTS = """\
+TEXT = """\
 class Kern {a kernel}
 	reset {n}
 	execute run -reads src -writes dst {}
@@ -333,8 +346,19 @@ class Kern {a kernel}
 """
 
 
+def plant(header: Path, text: str) -> None:
+    """The interface and the cases beside a header of one class, from a text of both: its case
+    lines go to the cases, under the class, and every other line to the interface."""
+    lines = text.splitlines(keepends=True)
+    cases = [line for line in lines if line.split()[0] == "case"]
+    named = [" ".join(line.split()[:2]) + "\n" for line in lines if line.startswith("class")]
+    header.with_suffix(".interface").write_text("".join(n for n in lines if n not in cases))
+    header.with_suffix(".cases").write_text("".join([*named[:1], *cases]))
+
+
 class Refusals(unittest.TestCase):
-    """A facts file that does not fit its header, or that states a thing twice or not at all."""
+    """An interface that does not fit its header or cases that do not fit it, or that state a
+    thing twice or not at all."""
 
     def setUp(self) -> None:
         scratch = tempfile.TemporaryDirectory()
@@ -345,33 +369,35 @@ class Refusals(unittest.TestCase):
         shutil.copy(HERE / "hbc_reader.py", self.root / "hls")
         shutil.copy(HERE.parent / "rtl" / "abc_reader.py", self.root / "rtl")
 
-    def read(self, facts: str = FACTS, header: str = HEADER) -> object:
-        (self.root / "hls" / "shape" / "kern.hpp").write_text(textwrap.dedent(header))
-        (self.root / "hls" / "shape" / "kern.facts").write_text(facts)
-        return load(self.root).facts("shape/kern")
+    def read(self, text: str = TEXT, header: str = HEADER) -> tuple[Any, Any]:
+        self.kern = self.root / "hls" / "shape" / "kern.hpp"
+        self.kern.write_text(textwrap.dedent(header))
+        plant(self.kern, text)
+        found = load(self.root)
+        return found.interface("shape/kern"), found.cases("shape/kern")
 
     def test_the_tree_these_cases_change(self) -> None:
-        found = self.read()
-        (kernel,) = found.kernels  # type: ignore[attr-defined]
+        interface, cases = self.read()
+        (kernel,) = interface.kernels
         self.assertEqual([o.name for o in kernel.overloads[0].operands], ["src", "dst"])
-        self.assertEqual([c.refused for c in found.cases], [None, "T is a type"])  # type: ignore[attr-defined]
+        self.assertEqual([c.refused for c in cases], [None, "T is a type"])
         self.assertFalse(list(self.root.rglob("__pycache__")))
 
-    def test_the_facts(self) -> None:
+    def test_the_two_files(self) -> None:
         def without(line: str) -> str:
-            return "".join(f"{text}\n" for text in FACTS.splitlines() if line not in text)
+            return "".join(f"{text}\n" for text in TEXT.splitlines() if line not in text)
 
         def instead(old: str, new: str) -> Callable[[], str]:
-            self.assertIn(old, FACTS)
-            return lambda: FACTS.replace(old, new)
+            self.assertIn(old, TEXT)
+            return lambda: TEXT.replace(old, new)
 
-        for name, facts, message in [
+        for name, text, message in [
             (
                 "a class of no such name",
                 instead("class Kern", "class Kerr"),
                 "declares no such name",
             ),
-            ("a class twice", lambda: FACTS + "class Kern {again}\n", "stated twice"),
+            ("a class twice", lambda: TEXT + "class Kern {again}\n", "stated twice"),
             ("a class as a type", lambda: "type Kern {a type}\n", "a class has a public execute"),
             ("no line of its state", lambda: without("reset"), "reset or stateless"),
             ("a state denied", instead("reset {n}", "stateless {n}"), "declares Kern::rst"),
@@ -401,7 +427,53 @@ class Refusals(unittest.TestCase):
             ),
         ]:
             with self.subTest(name), self.assertRaisesRegex((ValueError, OSError), message):
-                self.read(facts())
+                self.read(text())
+
+    def test_a_directive_in_the_wrong_file(self) -> None:
+        self.read()
+        interface, cases = (self.kern.with_suffix(s) for s in (".interface", ".cases"))
+        for path, line, message in [
+            (
+                interface,
+                "case three -from one",
+                "case is a directive of kern.cases, not of kern.int",
+            ),
+            (interface, "cases three", "unknown directive cases"),
+            (cases, "reset {n}", "reset is a directive of kern.interface, not of kern.cases"),
+            (cases, "type Fmt", "type is a directive of kern.interface, not of kern.cases"),
+        ]:
+            whole = path.read_text()
+            path.write_text(whole + line + "\n")
+            at = f"{path}:{len(whole.splitlines()) + 1}: {message}"
+            with self.subTest(line), self.assertRaisesRegex(ValueError, re.escape(at)):
+                load(self.root).cases("shape/kern")
+            path.write_text(whole)
+
+    def test_the_cases_under_their_classes(self) -> None:
+        self.read()
+        cases = self.kern.with_suffix(".cases")
+        whole = cases.read_text()
+        for text, message in [
+            (whole.replace("class Kern\n", ""), "case: before the first class"),
+            (whole.replace("class Kern\n", "class Kern {a kernel}\n"), "class <Name>"),
+            (whole.replace("class Kern", "class Kerr"), "kern.interface states no such class"),
+            (whole + "class Kern\n", "class Kern: stated twice"),
+            ("", "class Kern: every overload has a case"),
+        ]:
+            cases.write_text(text)
+            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                load(self.root).cases("shape/kern")
+
+    def test_the_interface_is_read_without_the_cases(self) -> None:
+        "Whoever writes C++ that uses a kernel needs no case of its check, nor is stopped by one."
+        self.read()
+        cases = self.kern.with_suffix(".cases")
+        cases.write_text("case\n")
+        self.assertEqual(load(self.root).kernel("Kern").name, "Kern")
+        cases.unlink()
+        self.assertEqual(load(self.root).kernel("Kern").name, "Kern")
+        with self.assertRaisesRegex(FileNotFoundError, "no cases file"):
+            load(self.root).cases("shape/kern")
 
     def test_what_comes_first_is_a_string_or_a_comment(self) -> None:
         for text, left in [
@@ -414,7 +486,7 @@ class Refusals(unittest.TestCase):
 
     def test_a_default_of_the_librarys_own(self) -> None:
         "The defaults of a described class are its header's, one of them of another parameter."
-        self.read(FACTS + "type Fmt {a type}\n", HEADER.replace("/** execute", """\
+        self.read(TEXT + "type Fmt {a type}\n", HEADER.replace("/** execute", """\
 template<unsigned  N, unsigned  M = N, bool  B = false> struct Fmt { };
 /** execute"""))  # fmt: skip
         found = load(self.root)
@@ -446,8 +518,8 @@ template<unsigned  N, unsigned  M = N, bool  B = false> struct Fmt { };
             self.read(header=two)
 
     def test_a_missing_file(self) -> None:
-        with self.assertRaisesRegex(FileNotFoundError, "no facts file"):
-            load(self.root).facts("shape/kern")
+        with self.assertRaisesRegex(FileNotFoundError, "no interface file"):
+            load(self.root).cases("shape/kern")
 
 
 if __name__ == "__main__":

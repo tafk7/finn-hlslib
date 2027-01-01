@@ -18,10 +18,10 @@ shopt -s nullglob globstar
 ((${MAX_WORKERS:=6}))
 
 # Choose between simulating testbench or synthesis validation, listing the
-# project's files, or checking a top's facts
+# project's files, or checking a top's interface
 mode=sim
 case "$1" in
-sim|postsim|synth|impl|time|files|facts)
+sim|postsim|synth|impl|time|files|interface)
 	mode="$1";
 	shift
 	;;
@@ -59,16 +59,15 @@ function run_test {
 	if [ "$KEEP_LOG" -gt 0 ]; then log=(-log "${1}_$mode.log"); fi
 	mkdir -p "$bld/$(dirname "$1")"
 
-	if [ "$mode" = facts ]; then
+	if [ "$mode" = interface ]; then
 		# Each tool runs in a process of its own, its transcript in the check's work
-		# directory <group>/<top>.facts, the whole report in its facts.log. The
-		# check's exit status is the test's (1 where a side is contradicted, the
-		# facts file is refused or a tool did not start; an incomplete side is
-		# listed, not failing), never a count of lines; its Error and Incomplete
-		# lines, anything it did not print as a side or a note, and its summary
-		# reach this output
-		(cd "$bld" && "$ABC_PYTHON" "$src/abc_facts.py" check "$1" "$1.facts") 2>&1 \
-			| awk '!/^abc: facts / || /^abc: facts [^ ]+: (parts? |the check did not complete)/'
+		# directory <group>/<top>.interface, the whole report in its interface.log.
+		# The check's exit status is the test's (1 where a side is contradicted, a
+		# file is refused or a tool did not start; an incomplete side is listed, not
+		# failing), never a count of lines; its Error and Incomplete lines, anything
+		# it did not print as a side or a note, and its summary reach this output
+		(cd "$bld" && "$ABC_PYTHON" "$src/abc_interface.py" check "$1" "$1.interface") 2>&1 \
+			| awk '!/^abc: interface / || /^abc: interface [^ ]+: (parts? |the check did not complete)/'
 		exit "${PIPESTATUS[0]}"
 	fi
 
@@ -81,20 +80,20 @@ function run_test {
 
 # Whether an .abc file is a test target of the mode: discovery skips modules that
 # only provide sources for others (named explicitly, they still report the gap);
-# every module has files, and a top with a .facts file beside its .abc has facts
+# every module has files, and a canonical top a .interface file beside its .abc
 function accept_spec {
 	case "$mode" in
 	files)  true ;;
-	facts)  [ -f "${1%.abc}.facts" ] ;;
+	interface)  [ -f "${1%.abc}.interface" ] ;;
 	sim)  grep -qE '^[[:space:]]*setup_tb[[:space:]]' "$1" ;;
 	postsim)  grep -qE '^[[:space:]]*setup_(netlist_)?tb[[:space:]]' "$1" && grep -qE '^[[:space:]]*setup_top[[:space:]]' "$1" ;;
 	*)  grep -qE '^[[:space:]]*setup_top[[:space:]]' "$1" ;;
 	esac
 }
 
-# Named configurations of an .abc file (the facts of a top state their own cases)
+# Named configurations of an .abc file (an interface is checked at its .cases file's cases)
 function list_configs {
-	if [ "$mode" = facts ]; then return; fi
+	if [ "$mode" = interface ]; then return; fi
 	sed -nE 's/^[[:space:]]*config[[:space:]]+([^[:space:]]+).*/\1/p' "$1"
 }
 

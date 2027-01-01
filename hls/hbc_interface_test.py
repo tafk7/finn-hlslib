@@ -2,12 +2,12 @@
 # Copyright (C) Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 # @author	Thomas Keller <github@tafk.dev>
-"""Tests of hbc_facts.py: what it reads of the compiler's and the tool's outputs, and that a
-facts file which says otherwise than they do fails the check. Vitis HLS is a script here that
+"""Tests of hbc_interface.py: what it reads of the compiler's and the tool's outputs, and that an
+interface or a case which says otherwise than they do fails the check. Vitis HLS is a script here that
 answers with a report written for a case. The cases that compile need g++ and the Vitis HLS
 headers (HLS_INCLUDE, or include/ beside vitis-run) and are skipped without them.
 
-Usage: python3 hls/hbc_facts_test.py [-v]
+Usage: python3 hls/hbc_interface_test.py [-v]
 """
 
 import json
@@ -25,7 +25,8 @@ HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
 
-import hbc_facts as check  # noqa: E402
+import hbc_interface as check  # noqa: E402
+from hbc_reader_test import plant  # noqa: E402
 
 
 def _headers() -> str | None:
@@ -93,10 +94,10 @@ class Resolved(unittest.TestCase):
                     name = f"{kernel}<ap_int<4>, ap_int<8> >({weights}, {source}, {sums})"
                     self.assertEqual(check.called(name), ("Dotp", f"{own}_{lanes}"))
 
-    def test_a_class_no_facts_describe(self) -> None:
+    def test_a_class_no_interface_describes(self) -> None:
         self.assertIsNone(check.called("finn::DWC<int, 1u, 2u>::execute(hls::stream<int, 0>&)"))
 
-    def test_an_overload_the_facts_have_not(self) -> None:
+    def test_an_overload_the_interface_has_not(self) -> None:
         with self.assertRaisesRegex(ValueError, "is 0 of finn::Move's overloads"):
             check.called("void finn::Move::execute<int>(hls::stream<int, 0>&, int)")
 
@@ -166,7 +167,7 @@ public:
 };
 }
 """
-FACTS = """\
+TEXT = """\
 class Kern {a kernel}
 	reset {n}
 	execute stream -reads src -writes dst -where {src {hls::stream<T>}} {}
@@ -205,7 +206,7 @@ int main() {
 
 @unittest.skipIf(HEADERS is None, "no g++ or no Vitis HLS headers")
 class Checked(unittest.TestCase):
-    """The check of a small library's facts, and of facts that say otherwise."""
+    """The check of a small library's interface, and of one that says otherwise."""
 
     TOOL: ClassVar[str] = """\
 #!/bin/bash
@@ -220,7 +221,7 @@ echo "RELEASE 2025.2"
         self.root = Path(scratch.name)
         (self.root / "hls" / "shape").mkdir(parents=True)
         (self.root / "rtl").mkdir()
-        for name in ("hbc_reader.py", "hbc_facts.py", *(p.name for p in HERE.glob("*.hpp"))):
+        for name in ("hbc_reader.py", "hbc_interface.py", *(p.name for p in HERE.glob("*.hpp"))):
             shutil.copy(HERE / name, self.root / "hls")
         shutil.copy(HERE.parent / "rtl" / "abc_reader.py", self.root / "rtl")
         (self.root / "hls" / "shape" / "kern.hpp").write_text(HEADER)
@@ -231,10 +232,10 @@ echo "RELEASE 2025.2"
         tool.write_text(self.TOOL)
         tool.chmod(0o755)
 
-    def run_check(self, facts: str, *options: str) -> tuple[int, str]:
-        (self.root / "hls" / "shape" / "kern.facts").write_text(facts)
+    def run_check(self, text: str, *options: str) -> tuple[int, str]:
+        plant(self.root / "hls" / "shape" / "kern.hpp", text)
         ran = subprocess.run(
-            [sys.executable, "-B", str(self.root / "hls" / "hbc_facts.py"), "check", *options]
+            [sys.executable, "-B", str(self.root / "hls" / "hbc_interface.py"), "check", *options]
             + ["shape/kern", str(self.root / "work")],
             env={
                 **os.environ,
@@ -247,8 +248,8 @@ echo "RELEASE 2025.2"
         )
         return ran.returncode, ran.stdout + ran.stderr
 
-    def test_facts_that_hold(self) -> None:
-        status, text = self.run_check(FACTS)
+    def test_an_interface_that_holds(self) -> None:
+        status, text = self.run_check(TEXT)
         self.assertEqual((status, "Error" in text), (0, False), text)
         self.assertIn("2 cases accepted and 2 refused, 1 of them by the reader", text)
         self.assertIn("2 of 2 overloads synthesized; 0 faults", text)
@@ -256,7 +257,7 @@ echo "RELEASE 2025.2"
         self.assertEqual([t["release"] for t in record["tops"]], ["2025.2", "2025.2"])
         self.assertFalse(list(self.root.rglob("__pycache__")))
 
-    def test_planted_facts(self) -> None:
+    def test_planted_cases(self) -> None:
         for name, old, new, message in [
             (
                 "a case of the other overload",
@@ -279,20 +280,20 @@ echo "RELEASE 2025.2"
             ),
         ]:
             with self.subTest(name):
-                self.assertIn(old, FACTS)
-                status, text = self.run_check(FACTS.replace(old, new, 1), "--no-tool")
+                self.assertIn(old, TEXT)
+                status, text = self.run_check(TEXT.replace(old, new, 1), "--no-tool")
                 self.assertEqual(status, 1, text)
                 self.assertIn(message, text)
 
     def test_planted_directions(self) -> None:
-        """The facts say the stream is read; the tool's report and its port say each of them
+        """The interface says the stream is read; the tool's report and its port say each of them
         otherwise in turn."""
         for file, old, new, message in [
             (
                 "csynth.rpt",
                 "| src      | in ",
                 "| src      | out",
-                "src: the facts say in, Vitis HLS",
+                "src: the interface says in, Vitis HLS",
             ),
             ("top_csynth.xml", "src_TDATA</name><Dir>in", "src_TDATA</name><Dir>out", "the ports"),
             ("top_csynth.xml", "src_TDATA", "arc_TDATA", "have no TDATA"),
@@ -302,7 +303,7 @@ echo "RELEASE 2025.2"
                 whole = path.read_text()
                 self.assertIn(old, whole)
                 path.write_text(whole.replace(old, new))
-                status, text = self.run_check(FACTS)
+                status, text = self.run_check(TEXT)
                 path.write_text(whole)
                 self.assertEqual(status, 1, text)
                 self.assertIn(message, text)
@@ -315,13 +316,13 @@ echo "RELEASE 2025.2"
         )
         for way, status, message in [
             ("in", 0, "2 of 2 overloads synthesized; 0 faults"),
-            ("out", 1, "src: the facts say in, the ports {'src_r_TDATA': 'out'}"),
+            ("out", 1, "src: the interface says in, the ports {'src_r_TDATA': 'out'}"),
         ]:
             with self.subTest(way):
                 (self.root / "top_csynth.xml").write_text(
                     PORTS.replace("src_TDATA</name><Dir>in", f"src_r_TDATA</name><Dir>{way}")
                 )
-                found, text = self.run_check(FACTS)
+                found, text = self.run_check(TEXT)
                 self.assertEqual(found, status, text)
                 self.assertIn(message, text)
 
@@ -338,7 +339,7 @@ echo "RELEASE 2025.2"
 
         def ask(command: str, *rest: str) -> str:
             return subprocess.run(
-                [sys.executable, "-B", str(self.root / "hls" / "hbc_facts.py"), command, *rest],
+                [sys.executable, "-B", str(self.root / "hls" / "hbc_interface.py"), command, *rest],
                 env=environment, capture_output=True, text=True, check=True,
             ).stdout  # fmt: skip
 
@@ -347,7 +348,7 @@ echo "RELEASE 2025.2"
             cells = [re.split(r"\s{2,}", line) for line in lines]
             return first, {c[1]: c[2:] for c in cells if c[0] == "Kern"}
 
-        (shape / "kern.facts").write_text(FACTS)
+        plant(shape / "kern.hpp", TEXT)
         _, found = rows()
         nothing = ["untested", "untested"]
         self.assertEqual(
@@ -357,9 +358,9 @@ echo "RELEASE 2025.2"
             found["memory"], [*nothing, "not run", "untested", "not run", "untested", "shape/kern"]
         )
 
-        self.run_check(FACTS)
-        (build / "kern.facts").mkdir(parents=True)
-        shutil.copy(self.root / "work" / "record.json", build / "kern.facts")
+        self.run_check(TEXT)
+        (build / "kern.interface").mkdir(parents=True)
+        shutil.copy(self.root / "work" / "record.json", build / "kern.interface")
         passed = "".join(
             f"{stage} 2025.2 {ask('digest').strip()}\n" for stage in ("csim", "csynth", "cosim")
         )

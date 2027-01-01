@@ -5,9 +5,9 @@
 # @author	Thomas Keller <github@tafk.dev>
 """Generator of the schedule caches a dotprod binding names.
 
-Run by a case's ``-generate`` in ``dotprod.facts``: it reads the binding from
+Run by a case's ``-generate`` in ``dotprod.cases``: it reads the binding from
 ABC_GENERICS, each parameter as ``NAME=<SystemVerilog literal>``, decoded as the
-facts reader decodes a literal (``abc_reader.literal``: ``4``, ``32'h4`` and
+library's reader decodes one (``abc_reader.literal``: ``4``, ``32'h4`` and
 ``1'b1`` alike), and writes the caches its CACHE and FABRIC_CACHE name:
 
 - with COMPRESSOR set and a CACHE, the compressor trees' cache
@@ -20,8 +20,8 @@ facts reader decodes a literal (``abc_reader.literal``: ``4``, ``32'h4`` and
   compress_dotp in dotp_axi (dense or per channel).
 
 A cache whose generic is missing or empty is not written. Each index records the
-binding it was generated for (``abc_reader.binding_record``), which the facts
-checker requires to be the point's own. The compressor trees' record makes their
+binding it was generated for (``abc_reader.binding_record``), which the
+interface check requires to be the point's own. The compressor trees' record makes their
 index strict: add_multi_comp fails on a key it lacks instead of computing the
 schedule; compress_dotp fails on a key its index lacks, recorded or not.
 

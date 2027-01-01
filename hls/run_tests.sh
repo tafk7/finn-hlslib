@@ -13,10 +13,10 @@ shopt -s nullglob globstar
 # Limit the number of parallel worker processes for simulation.
 ((${MAX_WORKERS:=9}))
 
-# Choose between running the kernels' tests and checking the facts of their headers
+# Choose between running the kernels' tests and checking the interfaces of their headers
 mode='test'
-if [ "$1" = facts ]; then
-	mode=facts
+if [ "$1" = interface ]; then
+	mode=interface
 	shift
 fi
 
@@ -33,8 +33,9 @@ source ../scripts/run_tests.sh
 src=$(pwd)
 bld=../build/hls
 
-# The digest of the sources a run is made of, for the records it leaves (hbc_facts.py)
-HBC_SOURCES=$(python3 -B hbc_facts.py digest)
+# The digest of the sources a run is made of, for the records it leaves
+# (hbc_interface.py)
+HBC_SOURCES=$(python3 -B hbc_interface.py digest)
 export  HBC_SOURCES
 
 # Test Execution Recipe invoking Vitis HLS: a test is <spec>[@<config>]; the
@@ -42,8 +43,8 @@ export  HBC_SOURCES
 # "ERROR:" lines if vitis-run exits successfully.
 function run_test {
 	local  log=/dev/null cfg=
-	if [ "$mode" = facts ]; then
-		python3 -B "$src/hbc_facts.py" check "$1" "$bld/$1.facts"
+	if [ "$mode" = interface ]; then
+		python3 -B "$src/hbc_interface.py" check "$1" "$bld/$1.interface"
 		exit
 	fi
 	if [ "$KEEP_LOG" -gt 0 ]; then log="$bld/${1}.log"; fi
@@ -58,13 +59,13 @@ function run_test {
 
 # Named configurations of an .hbc file
 function list_configs {
-	if [ "$mode" = facts ]; then return; fi
+	if [ "$mode" = interface ]; then return; fi
 	sed -nE 's/.*run_test[[:space:]].*-config[[:space:]]+([^[:space:]]+).*/\1/p' "$1"
 }
 
 # Discover and execute tests in this script's location
-if [ "$mode" = facts ]; then
-	run_tests_by_extension facts "$@"
+if [ "$mode" = interface ]; then
+	run_tests_by_extension interface "$@"
 else
 	run_tests_by_extension hbc "$@"
 fi

@@ -1,6 +1,6 @@
 # Copyright Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
-"""Prepare a fetcher facts point with a byte-addressed AXI data bus.
+"""Prepare a point of a fetcher's cases, with a byte-addressed AXI data bus.
 
 The RTL checks positive powers of two but does not reject sub-byte buses.
 This preparation enforces the generator-scoped lower side of DATA_BITS.

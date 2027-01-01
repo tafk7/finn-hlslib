@@ -27,7 +27,7 @@
 #
 # A stage that passes adds "<stage> <release> <HBC_SOURCES>" to <kernel>_<config>.passed
 # beside the project, HBC_SOURCES the digest of the sources run_tests.sh takes. With HBC_LIST
-# set, run_test runs nothing and prints its options instead (hbc_facts.py reads them).
+# set, run_test runs nothing and prints its options instead (hbc_interface.py reads them).
 #############################################################################
 set hbc_root [file normalize [file dirname [info script]]]
 

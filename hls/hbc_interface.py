@@ -2,10 +2,11 @@
 # Copyright (C) Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 # @author	Thomas Keller <github@tafk.dev>
-"""The facts check of the HLS kernels: a header's facts file (`<header>.facts`, read by
-hbc_reader.facts()) held to the host compiler and to Vitis HLS, and the report of what
-witnesses each kernel's overloads. `./run_tests.sh facts <group>/<header>` runs `check` in the
-build tree, its work directory `<group>/<header>.facts`.
+"""The interface check of the HLS kernels: a header's interface (`<header>.interface`, read by
+hbc_reader.interface()) held to the host compiler and to Vitis HLS at its cases
+(`<header>.cases`, read by hbc_reader.cases()), and the report of what witnesses each kernel's
+overloads. `./run_tests.sh interface <group>/<header>` runs `check` in the build tree, its work
+directory `<group>/<header>.interface`.
 
 `check` compiles each case with the host compiler against the Vitis HLS headers:
 
@@ -14,14 +15,14 @@ build tree, its work directory `<group>/<header>.facts`.
   overload the case names, which is the one `overload()` selects;
 - a refused case: it does not compile. Where the reader refuses it too, the check says so; a
   case the reader refuses and the compiler accepts fails;
-- of each kernel, `finn::reset_csim()` compiles where the facts state what a reset clears, and
-  does not where they call it stateless.
+- of each kernel, `finn::reset_csim()` compiles where the interface states what a reset clears,
+  and does not where it calls it stateless.
 
 Then Vitis HLS synthesizes one top per overload, whose arguments are the operands themselves,
 of the first case that selects it: the direction its report gives each argument, and that of
-each stream's TDATA port, are the ones the facts state. `--no-tool` leaves this out.
+each stream's TDATA port, are the ones the interface states. `--no-tool` leaves this out.
 
-`report` lists every overload that has facts, each with what witnesses it: its compiled cases,
+`report` lists every overload an interface states, each with what witnesses it: its compiled cases,
 its synthesized directions, and the tests that call it. Which those are the compiler says: each
 configuration of each .hbc file is compiled, and the `execute()` calls of its top read back, and
 for its C simulation those of its testbench, which may run other kernels than the top's. A stage
@@ -31,9 +32,9 @@ has no witness is printed as untested.
 A record states the release and the digest of the sources it was made of; `report` leaves out
 one of other sources and says so.
 
-Usage: hbc_facts.py check [--no-tool] <group>/<header> <work>
-       hbc_facts.py report <work>
-       hbc_facts.py digest
+Usage: hbc_interface.py check [--no-tool] <group>/<header> <work>
+       hbc_interface.py report <work>
+       hbc_interface.py digest
        (HLS_INCLUDE: the Vitis HLS headers, include/ beside vitis-run where it is not set)
 """
 
@@ -62,8 +63,9 @@ PART, CLOCK = "xczu3eg-sbva484-1-i", "5"
 JOBS = int(os.environ.get("MAX_WORKERS", "4"))
 
 
-#: what a test run is made of
+#: what a test run is made of, and a check of an interface
 SOURCES = (".hpp", ".cpp", ".h", ".hbc", ".tcl")
+CHECKED = (*SOURCES, ".interface", ".cases")
 
 
 def digest(suffixes: Sequence[str] = SOURCES) -> str:
@@ -172,8 +174,8 @@ def _angle(text: str, at: int) -> int:
 
 
 def called(function: str) -> tuple[str, str] | None:
-    """The kernel and the overload, as the facts name them, that a demangled `execute()` is;
-    None where no facts describe its class."""
+    """The kernel and the overload, as the interface names them, that a demangled `execute()` is;
+    None where no interface describes its class."""
     name, given, operands = _parts(function)
     try:
         kernel = reader.kernel(name)
@@ -313,7 +315,7 @@ def source(kernel: Any, case: Any, spelled: str, function: str, pragmas: Iterabl
 
 
 def check_case(kernel: Any, case: Any, work: Path) -> dict[str, Any]:
-    "A case held to the compiler: its record, with `faults`, what contradicts the facts."
+    "A case held to the compiler: its record, with `faults`, what contradicts the files."
     record: dict[str, Any] = {"kernel": kernel.name, "case": case.name, "faults": []}
     faults = record["faults"]
     refusal, selected, spelled = None, None, _written(kernel, case.binding)
@@ -358,7 +360,7 @@ def check_reset(kernel: Any, case: Any, work: Path) -> dict[str, Any]:
     faults = []
     if (error is None) != (kernel.reset is not None):
         said = "stateless" if kernel.reset is None else f"reset {{{kernel.reset}}}"
-        faults.append(f"the facts say {said}; reset_csim(): {error or 'compiles'}")
+        faults.append(f"the interface says {said}; reset_csim(): {error or 'compiles'}")
     return {"kernel": kernel.name, "reset": kernel.reset, "compiler": error, "faults": faults}
 
 
@@ -368,7 +370,7 @@ def check_reset(kernel: Any, case: Any, work: Path) -> dict[str, Any]:
 
 def directions(kernel: Any, form: Any, case: Any, work: Path) -> dict[str, Any]:
     """The interface Vitis HLS gives a top whose arguments are an overload's operands, held to
-    the directions the facts state."""
+    the directions the interface states."""
     record: dict[str, Any] = {
         "kernel": kernel.name, "overload": form.name, "case": case.name, "faults": []
     }  # fmt: skip
@@ -422,13 +424,13 @@ def directions(kernel: Any, form: Any, case: Any, work: Path) -> dict[str, Any]:
         stated = "inout" if o.reads and o.writes else "out" if o.writes else "in"
         given = record["arguments"].get(name)
         if given != stated:
-            faults.append(f"{name}: the facts say {stated}, Vitis HLS's report {given}")
+            faults.append(f"{name}: the interface says {stated}, Vitis HLS's report {given}")
         if o.carried in ("stream", "streams"):
             names = [f"{port}_TDATA" for port in record["interfaces"].get(name, [])]
             pins = {p: record["tdata"][p] for p in names if p in record["tdata"]}
             if not pins or len(pins) != len(names) or set(pins.values()) != {stated}:
                 faults.append(
-                    f"{name}: the facts say {stated}, the ports {pins or 'have no TDATA'}"
+                    f"{name}: the interface says {stated}, the ports {pins or 'have no TDATA'}"
                 )
     return record
 
@@ -469,28 +471,26 @@ def tdata(report: str) -> dict[str, str]:
 
 def check(header: str, work: Path, tool: bool) -> int:
     try:
-        facts = reader.facts(header)
+        kernels, uses = reader.interface(header).kernels, reader.cases(header)
     except (reader.Refusal, reader.NotFound) as refusal:
         print(f"Error: {refusal}")
         return 1
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
-    kernels = {k.name: k for k in facts.kernels}
+    named = {k.name: k for k in kernels}
     first: dict[tuple[str, str], Any] = {}
-    for c in facts.cases:
+    for c in uses:
         if c.calls is not None:
             first.setdefault((c.kernel, c.calls), c)
     with ThreadPoolExecutor(JOBS) as pool:
-        cases = list(pool.map(lambda c: check_case(kernels[c.kernel], c, work), facts.cases))
+        cases = list(pool.map(lambda c: check_case(named[c.kernel], c, work), uses))
         resets = list(
-            pool.map(
-                lambda k: check_reset(k, first[k.name, k.overloads[0].name], work), facts.kernels
-            )
+            pool.map(lambda k: check_reset(k, first[k.name, k.overloads[0].name], work), kernels)
         )
     tops = [
         directions(k, form, first[k.name, form.name], work)
-        for k in facts.kernels
+        for k in kernels
         for form in k.overloads
         if tool
     ]
@@ -505,7 +505,7 @@ def check(header: str, work: Path, tool: bool) -> int:
         json.dumps(
             {
                 "header": header,
-                "sources": digest((*SOURCES, ".facts")),
+                "sources": digest(CHECKED),
                 "cases": cases,
                 "resets": resets,
                 "tops": tops,
@@ -516,9 +516,9 @@ def check(header: str, work: Path, tool: bool) -> int:
     )
     refused = [c for c in cases if "refused" in c]
     print(
-        f"hbc: facts {header}: {len(cases) - len(refused)} cases accepted and {len(refused)} refused,"
+        f"hbc: interface {header}: {len(cases) - len(refused)} cases accepted and {len(refused)} refused,"
         f" {sum(c['reader'] is not None for c in refused)} of them by the reader;"
-        f" {len(tops)} of {sum(len(k.overloads) for k in facts.kernels)} overloads synthesized;"
+        f" {len(tops)} of {sum(len(k.overloads) for k in kernels)} overloads synthesized;"
         f" {faults} faults"
     )
     return 1 if faults else 0
@@ -601,17 +601,17 @@ def _words(text: str) -> list[str]:
 
 def report(work: Path) -> int:
     work.mkdir(parents=True, exist_ok=True)
-    now = digest((*SOURCES, ".facts"))
+    now = digest(CHECKED)
     with ThreadPoolExecutor(JOBS) as pool:
         found = list(pool.map(lambda t: _tested(t, work), tests()))
     rows, other = [], set()
     for header in reader.headers():
-        path = BUILD / f"{header}.facts" / "record.json"
+        path = BUILD / f"{header}.interface" / "record.json"
         record = json.loads(path.read_text()) if path.is_file() else None
         if record is not None and record["sources"] != now:
             other.add(header)
             record = None
-        for kernel in reader.facts(header).kernels:
+        for kernel in reader.interface(header).kernels:
             for form in kernel.overloads:
                 rows.append(_row(kernel, form, record, found))
     none = ("untested", "not run", "other sources")
@@ -693,7 +693,7 @@ def _row(kernel: Any, form: Any, record: Any, found: Sequence[dict[str, Any]]) -
 def _main(argv: Sequence[str]) -> int:
     assert __doc__ is not None
     parser = argparse.ArgumentParser(
-        prog="hbc_facts.py", usage=__doc__.split("Usage: ")[1].rstrip()
+        prog="hbc_interface.py", usage=__doc__.split("Usage: ")[1].rstrip()
     )
     parser.add_argument("command", choices=("check", "report", "digest"))
     parser.add_argument("--no-tool", action="store_true")

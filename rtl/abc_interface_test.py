@@ -2,13 +2,13 @@
 # Copyright (C) Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 # @author	Thomas Keller <github@tafk.dev>
-"""Tests of abc_facts.py without the tools: its readings of the tools' texts (as
+"""Tests of abc_interface.py without the tools: its readings of the tools' texts (as
 XSim and Vivado 2024.2 and 2026.1 print them), the outcomes it types from them, the
-canonical pins, the type table, the comparison of readings with a facts file, and
-the check run whole on tools that answer from a model (abc_facts_fake.py), one case
+canonical pins, the type table, the comparison of readings with an interface, and
+the check run whole on tools that answer from a model (abc_interface_fake.py), one case
 each of what a side's status must be.
 
-Usage: python3 rtl/abc_facts_test.py [-v]
+Usage: python3 rtl/abc_interface_test.py [-v]
 """
 
 import contextlib
@@ -28,17 +28,19 @@ from typing import ClassVar
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
-_spec = importlib.util.spec_from_file_location("abc_facts", HERE / "abc_facts.py")
-abc_facts = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(abc_facts)
-reader = abc_facts.reader
+_spec = importlib.util.spec_from_file_location("abc_interface", HERE / "abc_interface.py")
+abc_interface = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(abc_interface)
+reader = abc_interface.reader
+
+from abc_reader_test import planted  # noqa: E402 - beside this file, as the check is
 
 
 class Texts(unittest.TestCase):
     """The tools' texts, as XSim and Vivado 2024.2 print them."""
 
     def test_described(self):
-        parse = abc_facts.parse_described
+        parse = abc_interface.parse_described
         self.assertEqual(parse("    Port(IN): {a[3:0]}"), ("a", "in", ((3, 0),)))
         self.assertEqual(parse("    Port(OUT): {b}"), ("b", "out", ()))
         self.assertEqual(parse("    Parameter: {U[31:0]}"), ("U", None, ((31, 0),)))
@@ -47,34 +49,34 @@ class Texts(unittest.TestCase):
             parse("    Variable: {Mem[0:3][7:0]}")
 
     def test_values(self):
-        self.assertEqual(abc_facts.split_value("'{1,2},'{3,4}"), (("1", "2"), ("3", "4")))
-        self.assertEqual(abc_facts.split_value("01011010"), "01011010")
-        self.assertEqual(abc_facts.string_of("3:616263"), "abc")
-        self.assertEqual(abc_facts.string_of("0:00"), "")
-        self.assertEqual(abc_facts.untyped_of("32'h6175746f", "auto"), "auto")
-        self.assertEqual(abc_facts.untyped_of("8'h00", " "), "")
-        self.assertEqual(abc_facts.untyped_of("8'h20", " "), " ")
-        self.assertEqual(abc_facts.untyped_of("32'h00000003", "3"), 3)
-        self.assertEqual(abc_facts.untyped_of("32'hffffffff", "-1"), -1)
+        self.assertEqual(abc_interface.split_value("'{1,2},'{3,4}"), (("1", "2"), ("3", "4")))
+        self.assertEqual(abc_interface.split_value("01011010"), "01011010")
+        self.assertEqual(abc_interface.string_of("3:616263"), "abc")
+        self.assertEqual(abc_interface.string_of("0:00"), "")
+        self.assertEqual(abc_interface.untyped_of("32'h6175746f", "auto"), "auto")
+        self.assertEqual(abc_interface.untyped_of("8'h00", " "), "")
+        self.assertEqual(abc_interface.untyped_of("8'h20", " "), " ")
+        self.assertEqual(abc_interface.untyped_of("32'h00000003", "3"), 3)
+        self.assertEqual(abc_interface.untyped_of("32'hffffffff", "-1"), -1)
 
     def test_vivado_rows(self):
         rows = "OWN\tNAME\t<r>\nOWN\tRAM_STYLE\t<>\nTYPE\td\tProperty  Type    Read-only  Value\nTYPE\td\tNAME      string  true       c\nTYPE\td\tRAM_STYLE string  false      auto\nVALUE\td\tRAM_STYLE\t<auto>\nTYPE\td\tU         string  false      32'b00000000000000000000000000000100\nTYPE\td\tY         int     false      3\nVALUE\td\tNAME\t<c>\nVALUE\td\tU\t<32'b00000000000000000000000000000100>\nVALUE\td\tY\t<3>\nPIN\td\tclk\tIN\t\t1\nPIN\td\tdat[0]\tOUT\tdat\t2\nPIN\td\tdat[1]\tOUT\tdat\t2"
-        properties, pins = abc_facts.vivado_rows(rows, ["d"])["d"]
+        properties, pins = abc_interface.vivado_rows(rows, ["d"])["d"]
         self.assertEqual(
             properties, {"U": ("string", "32'b00000000000000000000000000000100"), "Y": ("int", "3")}
         )
-        properties, _ = abc_facts.vivado_rows(rows, ["d"], ["U", "RAM_STYLE"])["d"]
+        properties, _ = abc_interface.vivado_rows(rows, ["d"], ["U", "RAM_STYLE"])["d"]
         self.assertEqual(properties["RAM_STYLE"], ("string", "auto"))
-        self.assertEqual(pins["clk"], abc_facts.Pin("clk", "in", ()))
+        self.assertEqual(pins["clk"], abc_interface.Pin("clk", "in", ()))
         self.assertEqual(pins["dat"].width, 2)
 
     def test_messages_by_design(self):
         log = "Command: synth_design -rtl -top a -part p\nCRITICAL WARNING: [Synth 8-4445] could not open $readmem data file 'x_threshs_0_0.dat'; please make sure the file is added\nCommand: synth_design -rtl -top b -part p\nERROR: [Synth 8-6058] Synth Error: refused [f.sv:3]"
-        found = abc_facts.designs_of(log)
+        found = abc_interface.designs_of(log)
         self.assertEqual(
-            abc_facts.unopened_in(found["a"][0]), [("Synth 8-4445", "x_threshs_0_0.dat")]
+            abc_interface.unopened_in(found["a"][0]), [("Synth 8-4445", "x_threshs_0_0.dat")]
         )
-        self.assertTrue(abc_facts.SEVERE.match(found["b"][0]))
+        self.assertTrue(abc_interface.SEVERE.match(found["b"][0]))
 
 
 class Outcomes(unittest.TestCase):
@@ -94,7 +96,7 @@ class Outcomes(unittest.TestCase):
         ),
         (
             (
-                "ERROR: [VRFC 10-8279] $fatal : abc_facts_e0001.dut.u: A of 2 is above 1"
+                "ERROR: [VRFC 10-8279] $fatal : abc_interface_e0001.dut.u: A of 2 is above 1"
                 " [/r/sv_fatal.sv:3]"
             ),
             ": A of 2 is above 1",
@@ -115,29 +117,29 @@ class Outcomes(unittest.TestCase):
     def test_events_and_payloads(self):
         for line, payload in self.CHECKS:
             with self.subTest(line=line):
-                (event,) = abc_facts.elaboration_events(line, self.FILES, True)
+                (event,) = abc_interface.elaboration_events(line, self.FILES, True)
                 self.assertEqual(event.payload, payload)
-                (event,) = abc_facts.elaboration_events(line, self.FILES, False)
+                (event,) = abc_interface.elaboration_events(line, self.FILES, False)
                 self.assertIsNone(event.payload)
         step = (
-            "Error: abc_facts_e0001.dut: A of 2 is above 1\n"
-            "Time: 0 ps  Iteration: 0  Process: /abc_facts_e0001/dut/Initial10_0  Scope:"
-            " abc_facts_e0001.dut  File: /r/sv_error.sv Line: 13\n"
+            "Error: abc_interface_e0001.dut: A of 2 is above 1\n"
+            "Time: 0 ps  Iteration: 0  Process: /abc_interface_e0001/dut/Initial10_0  Scope:"
+            " abc_interface_e0001.dut  File: /r/sv_error.sv Line: 13\n"
             "Error: P diagnostic reporting is enabled.\n"
             "Fatal: elsewhere\n"
             "Time: 0 ps  Iteration: 0  Process: /x  Scope: x  File: /other.sv Line: 1\n"
         )
-        events = abc_facts.step_events(step, self.FILES, True)
+        events = abc_interface.step_events(step, self.FILES, True)
         self.assertEqual([(e.form, e.payload) for e in events], [("Error:", ": A of 2 is above 1")])
         # a VHDL assertion's report line names neither scope nor line (2024.2, 2026.1)
         vhdl = (
             "Failure: add_multi_comp: no schedule in the strict index\n"
-            "Time: 0 ps  Iteration: 0  Process: /abc_facts_e0001/dut/u/line__136  File:"
+            "Time: 0 ps  Iteration: 0  Process: /abc_interface_e0001/dut/u/line__136  File:"
             " /r/sv_error.sv\n"
             "Note: Error: a note\n"
             "Time: 0 ps  Iteration: 0  Process: /w/dut/line__30  File: /r/sv_error.sv\n"
         )
-        events = abc_facts.step_events(vhdl, self.FILES, True)
+        events = abc_interface.step_events(vhdl, self.FILES, True)
         self.assertEqual(
             [(e.form, e.payload) for e in events],
             [("Failure:", "add_multi_comp: no schedule in the strict index")],
@@ -147,11 +149,11 @@ class Outcomes(unittest.TestCase):
         failed = "ERROR: [Synth 8-6156] failed synthesizing module 'top' [/r/top.sv:1]"
         for line, _ in self.CHECKS:
             with self.subTest(line=line):
-                errors = abc_facts.error_lines(f"{failed}\n{line}\n")
-                self.assertEqual(abc_facts.judged(errors)[0], "refused")
+                errors = abc_interface.error_lines(f"{failed}\n{line}\n")
+                self.assertEqual(abc_interface.judged(errors)[0], "refused")
         for line in self.MISSING:
             with self.subTest(line=line):
-                kind, _, units = abc_facts.judged(abc_facts.error_lines(line))
+                kind, _, units = abc_interface.judged(abc_interface.error_lines(line))
                 self.assertEqual((kind, units), ("missing", frozenset({"nowhere"})))
         for text in (
             self.CHECKS[0][0] + "\nFATAL_ERROR: Vivado crashed",
@@ -162,7 +164,9 @@ class Outcomes(unittest.TestCase):
             "",
         ):
             with self.subTest(text=text):
-                self.assertEqual(abc_facts.judged(abc_facts.error_lines(text))[0], "incomplete")
+                self.assertEqual(
+                    abc_interface.judged(abc_interface.error_lines(text))[0], "incomplete"
+                )
 
     def test_errors_that_follow(self):
         # Vivado's transcripts of the dot product: a missing index (8-3302) and a
@@ -188,41 +192,41 @@ class Outcomes(unittest.TestCase):
             (unresolved, "incomplete"),
         ):
             with self.subTest(text=text):
-                self.assertEqual(abc_facts.judged(abc_facts.error_lines(text))[0], kind)
+                self.assertEqual(abc_interface.judged(abc_interface.error_lines(text))[0], kind)
 
     def test_census_of_a_bit_select(self):
         # int_to_fp32's variable bit select, a cell of the group RTL_SPECIAL
         rows = "CENSUS\tCELL\tdut/man_i\tRTL_BSEL\tRTL_SPECIAL\t0\n"
-        c = abc_facts.census_of(rows + "CENSUS\tCELL\tdut/x_i\tRTL_XYZ\tRTL_SPECIAL\t0\n")
+        c = abc_interface.census_of(rows + "CENSUS\tCELL\tdut/x_i\tRTL_XYZ\tRTL_SPECIAL\t0\n")
         self.assertEqual(c.combinational, ["dut/man_i (RTL_BSEL, RTL_SPECIAL)"])
         self.assertEqual(c.unclassified, ["dut/x_i (RTL_XYZ, RTL_SPECIAL)"])
 
     def test_mentioned(self):
-        self.assertTrue(abc_facts.mentioned("P", "Q is zero (P selects this component)."))
-        self.assertFalse(abc_facts.mentioned("P", "Payload is invalid."))
-        self.assertFalse(abc_facts.mentioned("D", "WIN_D of 3"))
-        self.assertFalse(abc_facts.mentioned("WIN_D", "D of 3 is below 4."))
+        self.assertTrue(abc_interface.mentioned("P", "Q is zero (P selects this component)."))
+        self.assertFalse(abc_interface.mentioned("P", "Payload is invalid."))
+        self.assertFalse(abc_interface.mentioned("D", "WIN_D of 3"))
+        self.assertFalse(abc_interface.mentioned("WIN_D", "D of 3 is below 4."))
 
     def test_release(self):
-        self.assertEqual(abc_facts.release_of("****** Vivado v2026.1 (64-bit)"), "2026.1")
-        self.assertEqual(abc_facts.release_of("Vivado Simulator v2024.2.0"), "2024.2")
-        self.assertIsNone(abc_facts.release_of("nothing"))
+        self.assertEqual(abc_interface.release_of("****** Vivado v2026.1 (64-bit)"), "2026.1")
+        self.assertEqual(abc_interface.release_of("Vivado Simulator v2024.2.0"), "2024.2")
+        self.assertIsNone(abc_interface.release_of("nothing"))
 
     def test_declared_units(self):
         with tempfile.TemporaryDirectory() as d:
             sv, vhdl = Path(d) / "a.sv", Path(d) / "b.vhdl"
             sv.write_text("package p;\nendpackage\nmodule fifo_gauge #(int W)();\nendmodule\n")
             vhdl.write_text("entity Gauge_E is\nend entity;\n")
-            self.assertEqual(abc_facts.declared_units(sv), {"p", "fifo_gauge"})
-            self.assertEqual(abc_facts.declared_units(vhdl), {"gauge_e"})
+            self.assertEqual(abc_interface.declared_units(sv), {"p", "fifo_gauge"})
+            self.assertEqual(abc_interface.declared_units(vhdl), {"gauge_e"})
 
 
 class Pins(unittest.TestCase):
-    """Each line of the facts expands to the pins its protocol names."""
+    """Each line of the interface expands to the pins its protocol names."""
 
     def declared(self, text: str) -> dict:
         with Tree(text + "case\tbase\t{}\n") as root:
-            return reader.declared_pins(reader.facts("g/top")), root
+            return reader.declared_pins(reader.interface("g/top")), root
 
     def test_expansion(self):
         got, _ = self.declared(
@@ -314,8 +318,8 @@ class Types(unittest.TestCase):
     def candidates(self, r):
         out = []
         for t in reader.TYPES:
-            w = abc_facts.element_type(r["typename"])[1] if t in ("bit", "logic") else ()
-            if abc_facts.typed(t, w, r):
+            w = abc_interface.element_type(r["typename"])[1] if t in ("bit", "logic") else ()
+            if abc_interface.typed(t, w, r):
                 out.append(t)
         return out
 
@@ -361,33 +365,44 @@ class Types(unittest.TestCase):
     def test_bit_vector_with_its_top_bit_set(self):
         # an int's top bit is its sign: Vivado's -2 is the bit [31:0] value 32'hffff_fffe
         p = reader.Param("V", "bit", 1, packed=("32",))
-        c = abc_facts.Constant("V", "1" * 31 + "0", ((31, 0),), "-2", "int", True, None, 0xFFFFFFFE)
-        self.assertEqual(abc_facts.vivado_elements(p, c), [0xFFFFFFFE])
+        c = abc_interface.Constant(
+            "V", "1" * 31 + "0", ((31, 0),), "-2", "int", True, None, 0xFFFFFFFE
+        )
+        self.assertEqual(abc_interface.vivado_elements(p, c), [0xFFFFFFFE])
         self.assertEqual(
-            abc_facts.vivado_elements(p, replace(c, vivado="4294967294")), [0xFFFFFFFE]
+            abc_interface.vivado_elements(p, replace(c, vivado="4294967294")), [0xFFFFFFFE]
         )
 
     def test_bit_vector_int_it_cannot_hold(self):
         # a decimal the vector cannot hold is no value of it, not one taken modulo
         # its width: 16 and -18 are no bit [3:0] value, -2 is 4'b1110
         p = reader.Param("V", "bit", 1, packed=("4",))
-        c = abc_facts.Constant("V", "0000", ((3, 0),), "16", "int", True, None, 0)
-        self.assertIsNone(abc_facts.vivado_elements(p, c))
-        self.assertIsNone(abc_facts.vivado_elements(p, replace(c, vivado="-18")))
-        self.assertEqual(abc_facts.vivado_elements(p, replace(c, vivado="-2")), [14])
+        c = abc_interface.Constant("V", "0000", ((3, 0),), "16", "int", True, None, 0)
+        self.assertIsNone(abc_interface.vivado_elements(p, c))
+        self.assertIsNone(abc_interface.vivado_elements(p, replace(c, vivado="-18")))
+        self.assertEqual(abc_interface.vivado_elements(p, replace(c, vivado="-2")), [14])
         # a 1-element array of scalar bits has no packed range: 2 stays 2, which no
         # element reads
         a = reader.Param("A", "bit", 1, dims=("1",))
-        c = abc_facts.Constant("A", "0", ((0, 0),), "2", "int", True, None, (0,))
-        self.assertEqual(abc_facts.vivado_elements(a, c), [2])
+        c = abc_interface.Constant("A", "0", ((0, 0),), "2", "int", True, None, (0,))
+        self.assertEqual(abc_interface.vivado_elements(a, c), [2])
+
+
+def plant(root: Path, text: str) -> None:
+    """The interface and the cases of the top of a tree, from a text of both; no cases file
+    where it states none."""
+    interface, cases = planted(text)
+    (root / "g/top.interface").write_text(interface)
+    if cases.strip():
+        (root / "g/top.cases").write_text(cases)
 
 
 class Tree:
-    """A temporary rtl/ tree with a top's .abc and .facts, as the reader's root, and
-    other files of the group `g` as given."""
+    """A temporary rtl/ tree with a top's .abc and the two files of a text of its interface
+    and cases (`planted`), as the reader's root, and other files of the group `g` as given."""
 
-    def __init__(self, facts: str, abc: str = "read_sv top.sv\n", **files: str):
-        self.facts = facts
+    def __init__(self, text: str, abc: str = "read_sv top.sv\n", **files: str):
+        self.text = text
         self.abc = abc
         self.files = files
 
@@ -397,7 +412,7 @@ class Tree:
         (root / "g").mkdir()
         (root / "g/top.abc").write_text(self.abc)
         (root / "g/top.sv").write_text("")
-        (root / "g/top.facts").write_text(textwrap.dedent(self.facts))
+        plant(root, self.text)
         for name, text in self.files.items():
             (root / "g" / name.replace("_", ".", 1)).write_text(text)
         self._root = mock.patch.object(reader, "ROOT", root)
@@ -409,7 +424,7 @@ class Tree:
         self._dir.cleanup()
 
 
-FACTS = """\
+TEXT = """\
 param\tW\t{int unsigned}
 param\tS\tuntyped\t-default
 clock\tap_clk
@@ -419,10 +434,12 @@ case\tbase\t{W {8}}\t-widths {s_axis_tdata {8}}
 """
 
 
-def inventory(case: str, view: str, w: int = 8, value: int = 8, **change) -> "abc_facts.Inventory":
+def inventory(
+    case: str, view: str, w: int = 8, value: int = 8, **change
+) -> "abc_interface.Inventory":
     """The readings of a top `top #(int unsigned W, parameter S = "")` with ports
     ap_clk, s_axis_tdata[W-1:0], s_axis_tvalid, s_axis_tready, count[31:0]."""
-    Pin, Constant = abc_facts.Pin, abc_facts.Constant
+    Pin, Constant = abc_interface.Pin, abc_interface.Constant
     pins = {
         "ap_clk": Pin("ap_clk", "in", ()),
         "s_axis_tdata": Pin("s_axis_tdata", "in", ((w - 1, 0),)),
@@ -432,7 +449,7 @@ def inventory(case: str, view: str, w: int = 8, value: int = 8, **change) -> "ab
     }
     pins.update(change.pop("pins", {}))
     pins = {n: p for n, p in pins.items() if p is not None}
-    inv = abc_facts.Inventory(case, view, view, pins=pins)
+    inv = abc_interface.Inventory(case, view, view, pins=pins)
     inv.constants = {
         "W": Constant("W", str(value), ((31, 0),), given=True, value=value),
         "S": Constant("S", " ", ((7, 0),), exact="8'h00", value=""),
@@ -449,66 +466,66 @@ def inventory(case: str, view: str, w: int = 8, value: int = 8, **change) -> "ab
 
 
 class Compare(unittest.TestCase):
-    """The readings against the facts, both ways: one Error line per contradicted fact,
+    """The readings against the interface, both ways: one Error line per contradicted line,
     whatever the number of cases and views that show it."""
 
-    def check(self, facts: str, **change) -> list[str]:
-        with Tree(facts) as root:
-            check = abc_facts.Check("g/top", root / "work")
+    def check(self, text: str, **change) -> list[str]:
+        with Tree(text) as root:
+            check = abc_interface.Check("g/top", root / "work")
             groups = {}
             for view in ("synthesis", "simulation"):
-                cases = list(check.facts.cases)
+                cases = list(check.cases.all)
                 groups[view] = cases
                 check.inventories[view] = {c.name: inventory(c.name, view, **change) for c in cases}
             check.compare(groups)
             check.check_types()
-            return check.faults.report(check.facts)
+            return check.faults.report(check.interface, check.cases)
 
     def test_clean(self):
-        self.assertEqual(self.check(FACTS), [])
+        self.assertEqual(self.check(TEXT), [])
 
     def test_summary(self):
-        with Tree(FACTS) as root:
-            check = abc_facts.Check("g/top", root / "work")
+        with Tree(TEXT) as root:
+            check = abc_interface.Check("g/top", root / "work")
             check.inventories = {"synthesis": {"base": inventory("base", "synthesis")}}
             check.faults.add(("param", "W"), "x", 1)
-            check.statements.append(abc_facts.Statement("param", "param W", 1))
+            check.statements.append(abc_interface.Statement("param", "param W", 1))
             check.evaluate()
             report = check.finish()
-            log = (root / "work" / "facts.log").read_text().splitlines()
+            log = (root / "work" / "interface.log").read_text().splitlines()
         self.assertEqual(
             report[-1],
-            "abc: facts top: part xcvc1902-vsva2197-2MP-e-S, 0 readings attempted of 1 accepted"
+            "abc: interface top: part xcvc1902-vsva2197-2MP-e-S, 0 readings attempted of 1 accepted"
             " case, 0 read; 5 pins and 2 parameters compared in 1 XSim reading (synthesis and"
             " simulation), 0 elaborations: 1 side, 1 contradicted",
         )
         self.assertEqual(log, report)
 
     def test_pin_direction(self):
-        errors = self.check(FACTS.replace("count\tout", "count\tin"))
+        errors = self.check(TEXT.replace("count\tout", "count\tin"))
         self.assertEqual(len(errors), 1, errors)
         self.assertRegex(
             errors[0],
-            r"^Error: g/top.facts:5: top pin count: count is an output in .*, not an input",
+            r"^Error: g/top.interface:5: top pin count: count is an output in .*, not an input",
         )
 
     def test_pin_undeclared(self):
-        errors = self.check(FACTS.replace("pin\tcount\tout\n", ""))
+        errors = self.check(TEXT.replace("pin\tcount\tout\n", ""))
         self.assertEqual(len(errors), 1, errors)
         self.assertRegex(
-            errors[0], r"^Error: g/top.facts: top pin count: a pin of the top in .* that no"
+            errors[0], r"^Error: g/top.interface: top pin count: a pin of the top in .* that no"
         )
 
     def test_pin_absent(self):
-        errors = self.check(FACTS, pins={"count": None})
+        errors = self.check(TEXT, pins={"count": None})
         self.assertEqual(len(errors), 1, errors)
         self.assertIn(
-            "g/top.facts:5: top pin count: declares count, which the top lacks", errors[0]
+            "g/top.interface:5: top pin count: declares count, which the top lacks", errors[0]
         )
 
     def test_canonical_pins_added(self):
         # pins in the convention's names are declared like any other
-        Pin = abc_facts.Pin
+        Pin = abc_interface.Pin
         added = {
             "ap_clk2x": Pin("ap_clk2x", "in", ()),
             "s_axis_bogus_tdata": Pin("s_axis_bogus_tdata", "in", ((7, 0),)),
@@ -516,16 +533,16 @@ class Compare(unittest.TestCase):
             "s_axis_bogus_tready": Pin("s_axis_bogus_tready", "out", ()),
             "s_axilite_AWPROT": Pin("s_axilite_AWPROT", "in", ((2, 0),)),
         }
-        errors = self.check(FACTS, pins=added)
+        errors = self.check(TEXT, pins=added)
         self.assertEqual(
             sorted(e.split(": a pin of the top")[0] for e in errors),
-            [f"Error: g/top.facts: top pin {n}" for n in sorted(added)],
+            [f"Error: g/top.interface: top pin {n}" for n in sorted(added)],
         )
 
     def test_canonical_pins_dropped_or_renamed(self):
-        Pin = abc_facts.Pin
+        Pin = abc_interface.Pin
         errors = self.check(
-            FACTS.replace("clock\tap_clk\n", "clock\tap_clk\nreset\tap_rst_n\n"),
+            TEXT.replace("clock\tap_clk\n", "clock\tap_clk\nreset\tap_rst_n\n"),
             pins={
                 "s_axis_tdata": None,
                 "s_axis_tvalid": None,
@@ -535,27 +552,27 @@ class Compare(unittest.TestCase):
         )
         self.assertEqual(len(errors), 3, errors)
         renamed, reset, stream = sorted(errors, key=lambda e: e.split(": ")[2])
-        self.assertIn("g/top.facts: top pin s_axis_renamed_tdata: a pin of the top", renamed)
-        self.assertIn("g/top.facts:4: top reset ap_rst_n: declares ap_rst_n, which", reset)
-        self.assertIn("g/top.facts:5: top stream s_axis: declares s_axis_tdata, which", stream)
+        self.assertIn("g/top.interface: top pin s_axis_renamed_tdata: a pin of the top", renamed)
+        self.assertIn("g/top.interface:4: top reset ap_rst_n: declares ap_rst_n, which", reset)
+        self.assertIn("g/top.interface:5: top stream s_axis: declares s_axis_tdata, which", stream)
         self.assertIn("; declares s_axis_tvalid, which", stream)
 
     def test_stream_every_pin(self):
-        errors = self.check(FACTS, pins={"s_axis_tdata": None, "s_axis_tready": None})
+        errors = self.check(TEXT, pins={"s_axis_tdata": None, "s_axis_tready": None})
         self.assertEqual(len(errors), 1, errors)
         self.assertRegex(
             errors[0],
-            r"g/top.facts:4: top stream s_axis: declares s_axis_tdata, which the top lacks .*;"
+            r"g/top.interface:4: top stream s_axis: declares s_axis_tdata, which the top lacks .*;"
             r" declares s_axis_tready, which the top lacks",
         )
 
     def test_stream_direction(self):
-        errors = self.check(FACTS.replace("s_axis\treceiver", "s_axis\ttransmitter"))
+        errors = self.check(TEXT.replace("s_axis\treceiver", "s_axis\ttransmitter"))
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("top stream s_axis: s_axis_tdata is an input", errors[0])
 
     def test_bus_prefix(self):
-        Pin = abc_facts.Pin
+        Pin = abc_interface.Pin
         lite = {
             f"s_axi_{s}": Pin(f"s_axi_{s}", d, ((4, 0),) if s.endswith("ADDR") else ())
             for s, d in reader.AXILITE.items()
@@ -566,11 +583,11 @@ class Compare(unittest.TestCase):
         lite["s_axi_WSTRB"] = Pin("s_axi_WSTRB", "in", ((3, 0),))
         lite["s_axi_BRESP"] = Pin("s_axi_BRESP", "out", ((1, 0),))
         lite["s_axi_RRESP"] = Pin("s_axi_RRESP", "out", ((1, 0),))
-        stated = FACTS.replace(
+        stated = TEXT.replace(
             "pin\tcount", "axilite\t-prefix s_axi\t-absent {AWPROT ARPROT}\npin\tcount"
         )
         self.assertEqual(self.check(stated, pins=lite), [])
-        errors = self.check(FACTS, pins=lite)
+        errors = self.check(TEXT, pins=lite)
         self.assertEqual(len(errors), 17, errors)
         narrow = dict(lite, s_axi_WSTRB=Pin("s_axi_WSTRB", "in", ((1, 0),)))
         errors = self.check(stated, pins=narrow)
@@ -578,35 +595,35 @@ class Compare(unittest.TestCase):
         self.assertIn("top axilite s_axi: s_axi_WSTRB is 2 bits", errors[0])
 
     def test_protocol_width(self):
-        wide = abc_facts.Pin("s_axis_tvalid", "in", ((1, 0),))
-        errors = self.check(FACTS, pins={"s_axis_tvalid": wide})
+        wide = abc_interface.Pin("s_axis_tvalid", "in", ((1, 0),))
+        errors = self.check(TEXT, pins={"s_axis_tvalid": wide})
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("top stream s_axis: s_axis_tvalid is 2 bits wide", errors[0])
 
     def test_case_width(self):
-        errors = self.check(FACTS.replace("s_axis_tdata {8}", "s_axis_tdata {16}"))
+        errors = self.check(TEXT.replace("s_axis_tdata {8}", "s_axis_tdata {16}"))
         self.assertEqual(len(errors), 1, errors)
-        self.assertRegex(errors[0], r"g/top.facts:6: top case base: s_axis_tdata is 8 bits wide")
+        self.assertRegex(errors[0], r"g/top.cases:6: top case base: s_axis_tdata is 8 bits wide")
 
     def test_tie(self):
-        go = {"go": abc_facts.Pin("go", "in", ((1, 0),))}
-        stated = FACTS + "pin\tgo\tin\t-tie {3}\n"
+        go = {"go": abc_interface.Pin("go", "in", ((1, 0),))}
+        stated = TEXT + "pin\tgo\tin\t-tie {3}\n"
         self.assertEqual(self.check(stated, pins=go), [])
         errors = self.check(stated.replace("{3}", "{4}"), pins=go)
         self.assertEqual(len(errors), 1, errors)
-        self.assertIn("g/top.facts:7: top pin go: its tie 4 does not fit its 2 bits", errors[0])
+        self.assertIn("g/top.interface:7: top pin go: its tie 4 does not fit its 2 bits", errors[0])
 
     def test_type(self):
-        errors = self.check(FACTS.replace("W\t{int unsigned}", "W\tint"))
+        errors = self.check(TEXT.replace("W\t{int unsigned}", "W\tint"))
         self.assertEqual(len(errors), 1, errors)
         self.assertRegex(
             errors[0],
-            r"g/top.facts:1: top param W: stated int, but the tools' readings leave int unsigned",
+            r"g/top.interface:1: top param W: stated int, but the tools' readings leave int unsigned",
         )
 
     def test_parameter_absent(self):
         errors = self.check(
-            FACTS.replace(
+            TEXT.replace(
                 "param\tS\tuntyped\t-default\n",
                 "param\tS\tuntyped\t-default\nparam\tV\tbit\t-default\n",
             )
@@ -615,24 +632,24 @@ class Compare(unittest.TestCase):
         self.assertIn("top param V: no parameter of the top", errors[0])
 
     def test_value_read_back(self):
-        errors = self.check(FACTS, value=9)
+        errors = self.check(TEXT, value=9)
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("top case base: W reads 9", errors[0])
 
     def test_vivado_against_xsim(self):
-        with Tree(FACTS) as root:
-            check = abc_facts.Check("g/top", root / "work")
+        with Tree(TEXT) as root:
+            check = abc_interface.Check("g/top", root / "work")
             inv = inventory("base", "synthesis")
             inv.constants["W"].vivado = "32'b00000000000000000000000000001001"
             check.inventories = {"synthesis": {"base": inv}}
-            check.compare({"synthesis": list(check.facts.cases)})
-            errors = check.faults.report(check.facts)
+            check.compare({"synthesis": list(check.cases.all)})
+            errors = check.faults.report(check.interface, check.cases)
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("top param W: Vivado reads", errors[0])
 
 
 #: a top with a logic array C of K + 1 rows of two 4-bit elements, and the case's value
-ARRAY = FACTS.replace(
+ARRAY = TEXT.replace(
     "pin\tcount\tout\n",
     "pin\tcount\tout\nparam\tK\t{int unsigned}\t-default\n"
     "param\tC\tlogic\t-packed {4}\t-dims {{1 + K} 2}\n",
@@ -652,14 +669,14 @@ class Arrays(unittest.TestCase):
     decimal, the simulation's readout in binary, and Vivado reads it as one sized binary,
     its first element first; each element and each extent is compared in both tools."""
 
-    def inventory(self, case: str, view: str, vivado: str) -> "abc_facts.Inventory":
+    def inventory(self, case: str, view: str, vivado: str) -> "abc_interface.Inventory":
         inv = inventory(case, view)
-        Constant = abc_facts.Constant
+        Constant = abc_interface.Constant
         inv.constants["K"] = Constant("K", "1", ((31, 0),), given=True, value=1)
         ranges = ((0, 1), (0, 1), (3, 0))
         exact = (("0011", "0101"), ("0000", "1111"))
         p = reader.Param("C", "logic", 4, packed=("4",), dims=("1 + K", "2"))
-        value = abc_facts.shaped(abc_facts.typed_value(p, C_LISTED, exact), ranges[:2])
+        value = abc_interface.shaped(abc_interface.typed_value(p, C_LISTED, exact), ranges[:2])
         inv.constants["C"] = Constant("C", C_LISTED, ranges, given=True, exact=exact, value=value)
         inv.typenames.update({"K": "int", "C": "logic[3:0]$[0:1][0:1]"})
         inv.signed.update({"K": False, "C": False})
@@ -669,22 +686,22 @@ class Arrays(unittest.TestCase):
             inv.constants["C"].vivado, inv.constants["C"].vivado_type = vivado, "string"
         return inv
 
-    def check(self, facts: str = ARRAY, vivado: str = "16'b0011010100001111") -> list[str]:
-        with Tree(facts) as root:
-            check = abc_facts.Check("g/top", root / "work")
-            groups = {view: list(check.facts.cases) for view in ("synthesis", "simulation")}
+    def check(self, text: str = ARRAY, vivado: str = "16'b0011010100001111") -> list[str]:
+        with Tree(text) as root:
+            check = abc_interface.Check("g/top", root / "work")
+            groups = {view: list(check.cases.all) for view in ("synthesis", "simulation")}
             check.inventories = {
                 view: {c.name: self.inventory(c.name, view, vivado) for c in cases}
                 for view, cases in groups.items()
             }
             check.compare(groups)
             check.check_types()
-            return check.faults.report(check.facts)
+            return check.faults.report(check.interface, check.cases)
 
     def test_read_out_in_binary(self):
         with Tree(ARRAY) as root:
-            facts = abc_facts.Check("g/top", root / "work").facts
-        body = "\n".join(abc_facts.readout(facts))
+            interface = abc_interface.Check("g/top", root / "work").interface
+        body = "\n".join(abc_interface.readout(interface))
         self.assertIn(
             'foreach (dut.C[i0, i1]) $display("READ\\tBITS\\tC\\t%0d,%0d\\t%b"'
             ", i0, i1, dut.C[i0][i1]);",
@@ -693,17 +710,19 @@ class Arrays(unittest.TestCase):
 
     def test_readings_by_element(self):
         with Tree(ARRAY) as root:
-            facts = abc_facts.Check("g/top", root / "work").facts
-        inv = abc_facts.Inventory("base", "simulation", "simulation")
+            interface = abc_interface.Check("g/top", root / "work").interface
+        inv = abc_interface.Inventory("base", "simulation", "simulation")
         rows = C_ROWS + [["TYPENAME", n, "<>"] for n in ("W", "S", "K", "C")]
-        self.assertIsNone(abc_facts.readings(facts, rows, inv))
-        read = inv.constants.get("C", abc_facts.Constant("C"))
+        self.assertIsNone(abc_interface.readings(interface, rows, inv))
+        read = inv.constants.get("C", abc_interface.Constant("C"))
         self.assertEqual(read.exact, (("0011", "0101"), ("0000", "1111")))
 
     def test_value_from_the_bits(self):
         p = reader.Param("C", "logic", 4, packed=("4",), dims=("1 + K", "2"))
         exact = (("0011", "0101"), ("0000", "1x1z"))
-        self.assertEqual(abc_facts.typed_value(p, "'{3,5},'{0,10}", exact), ((3, 5), (0, "1x1z")))
+        self.assertEqual(
+            abc_interface.typed_value(p, "'{3,5},'{0,10}", exact), ((3, 5), (0, "1x1z"))
+        )
 
     def test_clean(self):
         self.assertEqual(self.check(), [])
@@ -718,7 +737,7 @@ class Arrays(unittest.TestCase):
         errors = self.check(ARRAY.replace("-dims {{1 + K} 2}", "-dims {{1 + K} 3}"))
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("top param C: XSim reads ranges [(0, 1), (0, 1), (3, 0)]", errors[0])
-        self.assertIn("the facts say [(0, 1), (0, 2)]", errors[0])
+        self.assertIn("the interface says [(0, 1), (0, 2)]", errors[0])
 
     def test_vivado_extent(self):
         errors = self.check(vivado="12'b001101010000")
@@ -749,7 +768,7 @@ class Clockless(unittest.TestCase):
     belongs to a line, and a clock pin is none of a clockless top's."""
 
     def check(self, pins: dict) -> list[str]:
-        Pin = abc_facts.Pin
+        Pin = abc_interface.Pin
         listed = {
             "s_axis_tdata": Pin("s_axis_tdata", "in", ((7, 0),)),
             "s_axis_tvalid": Pin("s_axis_tvalid", "in", ()),
@@ -761,7 +780,7 @@ class Clockless(unittest.TestCase):
         } | pins
         with Tree(CLOCKLESS) as root:
             try:
-                check = abc_facts.Check("g/top", root / "work")
+                check = abc_interface.Check("g/top", root / "work")
             except reader.Refusal as refusal:
                 return [f"Error: {refusal}"]
             for view in ("synthesis", "simulation"):
@@ -771,14 +790,14 @@ class Clockless(unittest.TestCase):
                 if inv.vivado_pins is not None:
                     inv.vivado_pins = dict(inv.pins)
                 check.inventories[view] = {"base": inv}
-            check.compare({v: list(check.facts.cases) for v in check.inventories})
-            return check.faults.report(check.facts)
+            check.compare({v: list(check.cases.all) for v in check.inventories})
+            return check.faults.report(check.interface, check.cases)
 
     def test_clean(self):
         self.assertEqual(self.check({}), [])
 
     def test_a_clock_pin_belongs_to_no_line(self):
-        errors = self.check({"ap_clk": abc_facts.Pin("ap_clk", "in", ())})
+        errors = self.check({"ap_clk": abc_interface.Pin("ap_clk", "in", ())})
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("top pin ap_clk: a pin of the top in", errors[0])
 
@@ -787,66 +806,71 @@ class Main(unittest.TestCase):
     def test_incomplete(self):
         # a tool that cannot be started leaves the check incomplete: no Error line, and
         # an exit status that is not 0
-        with Tree(FACTS) as root:
+        with Tree(TEXT) as root:
             out = io.StringIO()
             with (
                 mock.patch.object(
-                    abc_facts.subprocess, "run", side_effect=FileNotFoundError("xvlog")
+                    abc_interface.subprocess, "run", side_effect=FileNotFoundError("xvlog")
                 ),
                 contextlib.redirect_stdout(out),
             ):
-                status = abc_facts.main(["check", "g/top", str(root / "work")])
-            log = (root / "work" / "facts.log").read_text().splitlines()
+                status = abc_interface.main(["check", "g/top", str(root / "work")])
+            log = (root / "work" / "interface.log").read_text().splitlines()
         self.assertEqual(status, 1)
         self.assertNotRegex(out.getvalue(), r"(?mi)^(error|fatal): ")
-        self.assertIn("abc: facts top: the check did not complete: ", out.getvalue())
-        self.assertTrue(log[-1].startswith("abc: facts top: the check did not complete: "))
+        self.assertIn("abc: interface top: the check did not complete: ", out.getvalue())
+        self.assertTrue(log[-1].startswith("abc: interface top: the check did not complete: "))
 
     def test_refused_file_kept_in_its_log(self):
-        # a facts file the reader refuses: its one Error line, naming the file and line,
-        # goes to the output and to facts.log, where it is kept, and the check fails
-        with Tree(FACTS.replace("{W {8}}", "{W=8}")) as root:
+        # a file the reader refuses: its one Error line, naming the file and line,
+        # goes to the output and to interface.log, where it is kept, and the check fails
+        with Tree(TEXT.replace("{W {8}}", "{W=8}")) as root:
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                status = abc_facts.main(["check", "g/top", str(root / "work")])
-            log = root / "work" / "facts.log"
+                status = abc_interface.main(["check", "g/top", str(root / "work")])
+            log = root / "work" / "interface.log"
             kept = log.read_text().splitlines() if log.is_file() else []
         self.assertEqual(status, 1)
         printed = out.getvalue().splitlines()
         self.assertEqual(len(printed), 1)
         self.assertRegex(
-            printed[0], r"^Error: facts of g/top: .*top\.facts:\d+: case base: \{W=8\}"
+            printed[0], r"^Error: interface of g/top: .*top\.cases:\d+: case base: \{W=8\}"
         )
         self.assertEqual(kept, printed)
 
     def test_an_unexpected_error_keeps_its_traceback(self):
-        # only the reader's refusals of a facts file are printed alone
-        with Tree(FACTS) as root:
+        # only the reader's refusals of a file are printed alone
+        with Tree(TEXT) as root:
             unexpected = ValueError("from a helper")
             with (
-                mock.patch.object(reader, "facts", side_effect=unexpected),
+                mock.patch.object(reader, "interface", side_effect=unexpected),
                 self.assertRaises(ValueError) as raised,
             ):
-                abc_facts.main(["check", "g/top", str(root / "work")])
+                abc_interface.main(["check", "g/top", str(root / "work")])
         self.assertIs(raised.exception, unexpected)
 
-    def test_one_line_per_fact(self):
-        faults = abc_facts.Faults()
+    def test_one_line_per_line_contradicted(self):
+        faults = abc_interface.Faults()
         faults.add(("param", "R"), "a", 3)
         faults.add(("param", "R"), "b")
         faults.add(("param", "R"), "a")
         faults.add(("pin", "x"), "c")
-        facts = reader.Facts("t", Path("/x/t.facts"), (), (), (), ())
+        faults.add(("case", "base"), "d", 4)
+        interface = reader.Interface("t", Path("/x/t.interface"), (), ())
         self.assertEqual(
-            faults.report(facts),
-            ["Error: /x/t.facts:3: t param R: a; b", "Error: /x/t.facts: t pin x: c"],
+            faults.report(interface, reader.Cases("t", Path("/x/t.cases"))),
+            [
+                "Error: /x/t.interface:3: t param R: a; b",
+                "Error: /x/t.interface: t pin x: c",
+                "Error: /x/t.cases:4: t case base: d",
+            ],
         )
 
 
 # ---------------------------------------------------------------------------
-# The check run whole, the tools replaced by abc_facts_fake.py
+# The check run whole, the tools replaced by abc_interface_fake.py
 
-FAKE = HERE / "abc_facts_fake.py"
+FAKE = HERE / "abc_interface_fake.py"
 
 #: a model's common part: a top with a clock and one output, its source `top.sv`
 MODEL = """\
@@ -862,7 +886,7 @@ def census(p):
 
 
 """
-#: the facts of those pins
+#: the lines of those pins
 PINS = "clock\tap_clk\npin\ty\tout\n"
 
 
@@ -925,20 +949,20 @@ class Result:
 
 
 class Fake:
-    """Tools that answer from a model (abc_facts_fake.py): a temporary rtl/ tree with a
-    top's .abc, sources and .facts as the reader's root, the tools on PATH."""
+    """Tools that answer from a model (abc_interface_fake.py): a temporary rtl/ tree with a
+    top's .abc, sources, interface and cases as the reader's root, the tools on PATH."""
 
     def __init__(
         self,
-        facts: str,
+        text: str,
         model: str,
         abc: str = "read_sv top.sv\n",
         release: str = "2024.2",
         strict: bool = False,
         **files: str,
     ):
-        self.facts, self.model, self.abc, self.release, self.files = (
-            facts,
+        self.text, self.model, self.abc, self.release, self.files = (
+            text,
             model,
             abc,
             release,
@@ -958,7 +982,7 @@ class Fake:
                 path.chmod(0o755)
             (root / "g/top.abc").write_text(self.abc)
             (root / "g/top.sv").write_text("module top;\nendmodule\n")
-            (root / "g/top.facts").write_text(textwrap.dedent(self.facts))
+            plant(root, self.text)
             for name, text in self.files.items():
                 path = root / "g" / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -969,7 +993,7 @@ class Fake:
                 "PATH": f"{tools}{os.pathsep}{os.environ.get('PATH', '')}",
                 "ABC_FAKE_MODEL": str(model),
                 "ABC_FAKE_RELEASE": self.release,
-                "ABC_FACTS_JOBS": "4",
+                "ABC_INTERFACE_JOBS": "4",
             }
             work = root / "work"
             out = io.StringIO()
@@ -980,7 +1004,7 @@ class Fake:
                 contextlib.redirect_stdout(out),
             ):
                 try:
-                    status = abc_facts.main(
+                    status = abc_interface.main(
                         ["check", *(["--strict"] if self.strict else []), "g/top", str(work)]
                     )
                 except Exception as error:  # noqa: BLE001 - kept for the test to assert on
@@ -1001,8 +1025,8 @@ class Fake:
             )
 
 
-def check(facts: str, model: str, **kw) -> Result:
-    return Fake(facts, model, **kw).run()
+def check(text: str, model: str, **kw) -> Result:
+    return Fake(text, model, **kw).run()
 
 
 #: a top that accepts W of 2, 4 and 8 alone
@@ -1107,11 +1131,11 @@ class Domains(unittest.TestCase):
                     return [("error", "W does not match the generated key.")]
                 return []
             """
-        facts = (
+        text = (
             PINS + "param\tW\t{int unsigned}\t-min 2 -max 2\n"
             "case\tbase\t{W {2}}\t-generate {@python@ @src@/gen.py}\n"
         )
-        r = check(facts, model, **{"gen.py": gen})
+        r = check(text, model, **{"gen.py": gen})
         self.assertTrue(r.errors)
         self.assertEqual(r.status_of("param W", "-min 2"), "contradicted")
         self.assertEqual(r.status_of("param W", "-max 2"), "contradicted")
@@ -1126,11 +1150,11 @@ class Domains(unittest.TestCase):
             def check(p, tool, view, units, sources):
                 return [("error", "Q is above 2.")] if p["Q"] > 2 else []
             """
-        facts = (
+        text = (
             PINS + "param\tP\t{int unsigned}\t-max 2\nparam\tQ\t{int unsigned}\t-default\n"
             "case\tbase\t{P {2}}\n"
         )
-        r = check(facts, model)
+        r = check(text, model)
         self.assertTrue(r.errors)
         self.assertEqual(r.status_of("param P", "-max 2"), "contradicted")
         self.assertEqual(r.bound("Q"), {"2"})
@@ -1151,11 +1175,11 @@ class Domains(unittest.TestCase):
                     return [("id", "VRFC 10-9564", "an assignment pattern of the wrong size")]
                 return [] if len(set(a)) == len(a) else [("error", "A has equal entries.")]
             """
-        facts = (
+        text = (
             PINS + "param\tD\t{int unsigned}\t-max 2\nparam\tA\t{int unsigned}\t-dims {D}\n"
             "case\tbase\t{D {2} A {'{1, 2}}}\n"
         )
-        r = check(facts, model)
+        r = check(text, model)
         self.assertTrue(r.incomplete)
         self.assertEqual(r.status_of("param D", "-max 2"), "incomplete")
         self.assertIn("'{default: 1}", r.bound("A"))
@@ -1244,11 +1268,11 @@ class Defaults(unittest.TestCase):
     """-synthesis, a default and its absence."""
 
     def test_synthesis_value_refused_in_simulation_too(self):
-        facts = (
+        text = (
             PINS + "param\tP\tbit\t-default -synthesis {0}\nparam\tQ\tbit\t-default\n"
             "case\tbase\t{P {0} Q {0}}\n"
         )
-        r = check(facts, EITHER)
+        r = check(text, EITHER)
         self.assertTrue(r.errors)
         self.assertEqual(r.status_of("param P", "-synthesis {0}"), "contradicted")
 
@@ -1290,7 +1314,7 @@ PARAMS = {"C": ("int unsigned", None), "PE": ("int unsigned", None), "R": ("stri
 def check(p, tool, view, units, sources):
     return [] if p["C"] % p["PE"] == 0 else [("error", "C is no multiple of PE.")]
 """
-TIE_FACTS = (
+TIE_TEXT = (
     PINS
     + "param\tC\t{int unsigned}\nparam\tPE\t{int unsigned}\nparam\tR\tstring\t-default\n"
     + "case\tbase\t{C {8} PE {4}}\n"
@@ -1301,22 +1325,29 @@ class Ties(unittest.TestCase):
     """A tie from its anchor: together accepted, alone refused, each partner needed."""
 
     def test_a_true_tie(self):
-        r = check(TIE_FACTS + "tie\tC\t{6}\t-with {PE {3}}\t-from base\n", MULTIPLE)
+        r = check(TIE_TEXT + "tie\tC\t{6}\t-with {PE {3}}\t-from base\n", MULTIPLE)
         self.assertEqual(r.errors, [])
         self.assertEqual(r.status_of("tie C {6}", "together"), "witnessed")
         self.assertEqual(r.status_of("tie C {6}", "alone"), "witnessed")
 
     def test_alone_accepted(self):
         # thresholding's C 16 with PE 8: C 16 is a multiple of PE 4 as well
-        r = check(TIE_FACTS + "tie\tC\t{16}\t-with {PE {8}}\t-from base\n", MULTIPLE)
+        r = check(TIE_TEXT + "tie\tC\t{16}\t-with {PE {8}}\t-from base\n", MULTIPLE)
         self.assertEqual(r.status_of("tie C {16}", "alone"), "contradicted")
+        # the line is the cases file's, as a bound's is the interface's
+        self.assertEqual(len(r.errors), 1, r.errors)
+        self.assertRegex(r.errors[0], r"^Error: .*top\.cases:7: top tie C \{16\}: alone contradict")
+        files = {s["kind"]: s["file"] for s in r.statements["statements"]}
+        self.assertEqual(
+            (files["tie"], files["case"], files["param"]), ("cases", "cases", "interface")
+        )
 
     def test_a_wrong_partner(self):
-        r = check(TIE_FACTS + 'tie\tC\t{6}\t-with {R {"b"}}\t-from base\n', MULTIPLE)
+        r = check(TIE_TEXT + 'tie\tC\t{6}\t-with {R {"b"}}\t-from base\n', MULTIPLE)
         self.assertEqual(r.status_of("tie C {6}", "together"), "contradicted")
 
     def test_a_partner_not_needed(self):
-        r = check(TIE_FACTS + 'tie\tC\t{6}\t-with {PE {3} R {"b"}}\t-from base\n', MULTIPLE)
+        r = check(TIE_TEXT + 'tie\tC\t{6}\t-with {PE {3} R {"b"}}\t-from base\n', MULTIPLE)
         self.assertEqual(r.status_of("tie C {6}", "together"), "witnessed")
         self.assertEqual(r.status_of("tie C {6}", "single omissions"), "contradicted")
 
@@ -1335,7 +1366,7 @@ def check(p, tool, view, units, sources):
 """
 
 
-def refused_facts(name: str = "V", mentions: str = "") -> str:
+def refused_text(name: str = "V", mentions: str = "") -> str:
     return (
         PINS + f"param\t{name}\t{{int unsigned}}\t-default\nparam\tW\t{{int unsigned}}\t-default\n"
         f"case\tok\t{{{name} {{0}}}}\n"
@@ -1351,19 +1382,19 @@ class Mentions(unittest.TestCase):
 
     ABC = "read_sv top.sv\nread_sv W.sv\n"
 
-    def run_check(self, facts: str, model: str, **files: str) -> Result:
+    def run_check(self, text: str, model: str, **files: str) -> Result:
         files = {"W.sv": "module W;\nendmodule\n", "P.sv": "module P;\nendmodule\n"} | files
         abc = "read_sv top.sv\nread_sv W.sv\nread_sv P.sv\n"
-        return check(facts, model, abc=abc, **files)
+        return check(text, model, abc=abc, **files)
 
     def test_the_parameter_named(self):
-        r = self.run_check(refused_facts(mentions="V"), refusing("%m: V must be zero."))
+        r = self.run_check(refused_text(mentions="V"), refusing("%m: V must be zero."))
         self.assertEqual(r.errors, [])
         self.assertEqual(r.status_of("case bad", "V {1} refused"), "witnessed")
         self.assertEqual(r.status_of("case bad", "mentions V"), "witnessed")
 
     def test_another_parameter_named_by_the_file_and_the_instance(self):
-        r = self.run_check(refused_facts(mentions="W"), refusing("%m: V must be zero."))
+        r = self.run_check(refused_text(mentions="W"), refusing("%m: V must be zero."))
         self.assertTrue(r.errors)
         self.assertEqual(r.status_of("case bad", "V {1} refused"), "witnessed")
         self.assertEqual(r.status_of("case bad", "mentions W"), "contradicted")
@@ -1371,7 +1402,7 @@ class Mentions(unittest.TestCase):
     def test_a_name_inside_a_word_or_a_location(self):
         # a location only: XSim's `File .../P.sv, line 4: $error : Payload is invalid.`
         model = refusing("Payload is invalid.", "error", "P").replace("W.sv", "P.sv")
-        r = self.run_check(refused_facts("P", mentions="P"), model)
+        r = self.run_check(refused_text("P", mentions="P"), model)
         self.assertTrue(r.errors)
         self.assertEqual(r.status_of("case bad", "P {1} refused"), "witnessed")
         self.assertEqual(r.status_of("case bad", "mentions P"), "contradicted")
@@ -1379,33 +1410,33 @@ class Mentions(unittest.TestCase):
     def test_a_display_line_is_no_refusal(self):
         # a display line: a line printed at the step that begins `Error:` is no event
         model = refusing("Error: P diagnostic reporting is enabled.", "display", "P")
-        r = self.run_check(refused_facts("P"), model)
+        r = self.run_check(refused_text("P"), model)
         self.assertTrue(r.errors)
         self.assertEqual(r.status_of("case bad", "P {1} refused"), "contradicted")
 
     def test_a_childs_message_that_mentions_it(self):
         model = refusing("Q is zero (P selects this component).", "error", "P")
-        r = self.run_check(refused_facts("P", mentions="P"), model)
+        r = self.run_check(refused_text("P", mentions="P"), model)
         self.assertEqual(r.status_of("case bad", "mentions P"), "witnessed")
 
     def test_the_childs_own_parameter(self):
         # the column buffer's depth: the child names its D, not WIN_D
         model = refusing("colbuf_window: D of 3 is below 4.", "error", "WIN_D")
-        r = self.run_check(refused_facts("WIN_D", mentions="WIN_D"), model)
+        r = self.run_check(refused_text("WIN_D", mentions="WIN_D"), model)
         self.assertTrue(r.errors)
         self.assertEqual(r.status_of("case bad", "mentions WIN_D"), "contradicted")
-        r = self.run_check(refused_facts("WIN_D"), model)
+        r = self.run_check(refused_text("WIN_D"), model)
         self.assertEqual(r.errors, [])
         self.assertEqual(r.status_of("case bad", "WIN_D {1} refused"), "witnessed")
 
     def test_an_initial_check_at_the_step(self):
-        r = self.run_check(refused_facts(mentions="V"), refusing("%m: V must be zero.", "initial"))
+        r = self.run_check(refused_text(mentions="V"), refusing("%m: V must be zero.", "initial"))
         self.assertEqual(r.errors, [])
         self.assertEqual(r.status_of("case bad", "mentions V"), "witnessed")
 
     def test_an_unknown_release_separates_no_payload(self):
         r = Fake(
-            refused_facts(mentions="V"),
+            refused_text(mentions="V"),
             refusing("V must be zero."),
             abc="read_sv top.sv\nread_sv W.sv\n",
             release="2027.1",
@@ -1450,18 +1481,18 @@ def check(p, tool, view, units, sources):
     def test_refused_at_the_step(self):
         for severity in ("failure", "error"):
             with self.subTest(severity=severity):
-                facts = (
+                text = (
                     PINS + "param\tV\t{int unsigned}\t-default\ncase\tok\t{V {0}}\n"
                     "case\tmiss\t{V {1}}\t-from ok\t-refused\t-mentions V\t-tools {xsim}\n"
                 )
-                r = check(facts, self.model(severity))
+                r = check(text, self.model(severity))
                 self.assertEqual(r.errors, [])
                 self.assertEqual(r.status_of("case miss", "mentions V"), "witnessed")
 
     def test_a_strict_index_missed(self):
         # a case that claims its cache, the index emptied: XSim refuses it
-        facts = PINS + "param\tV\t{int unsigned}\t-default\ncase\tcached\t{V {1}}\n"
-        r = check(facts, self.model("failure"))
+        text = PINS + "param\tV\t{int unsigned}\t-default\ncase\tcached\t{V {1}}\n"
+        r = check(text, self.model("failure"))
         self.assertTrue(r.errors)
         self.assertEqual(
             r.status_of("case cached", "accepted by XSim in simulation"), "contradicted"
@@ -1473,7 +1504,7 @@ class Lacks(unittest.TestCase):
     """-lacks: at the parent's binding, the parent accepted with the option and the case
     without it missing exactly the units named."""
 
-    def facts(self, units: str) -> str:
+    def text(self, units: str) -> str:
         return (
             PINS + "param\tW\t{int unsigned}\t-default\ncase\tbase\t{W {1}}\t-options {comp}\n"
             f"case\twithheld\t{{}}\t-from base\t-options {{}}\t-lacks {{{units}}}"
@@ -1481,13 +1512,13 @@ class Lacks(unittest.TestCase):
         )
 
     def test_the_unit_named(self):
-        r = check(self.facts("add_multi_comp"), lacking(), abc=LACKS_ABC, **LACKS_FILES)
+        r = check(self.text("add_multi_comp"), lacking(), abc=LACKS_ABC, **LACKS_FILES)
         self.assertEqual(r.errors, [])
         self.assertEqual(r.status_of("case withheld", "lacks add_multi_comp"), "witnessed")
 
     def test_another_unit_named(self):
         # compressor_withheld stated -lacks {compress_dotp}, missing add_multi_comp
-        r = check(self.facts("compress_dotp"), lacking(), abc=LACKS_ABC, **LACKS_FILES)
+        r = check(self.text("compress_dotp"), lacking(), abc=LACKS_ABC, **LACKS_FILES)
         self.assertTrue(r.errors)
         self.assertEqual(r.status_of("case withheld", "lacks compress_dotp"), "contradicted")
 
@@ -1498,7 +1529,7 @@ class Lacks(unittest.TestCase):
             **LACKS_FILES,
             "comp.sv": "module add_multi_comp;\nendmodule\nmodule compress_dotp;\nendmodule\n",
         }
-        r = check(self.facts("compress_dotp"), lacking(), abc=LACKS_ABC, **files)
+        r = check(self.text("compress_dotp"), lacking(), abc=LACKS_ABC, **files)
         self.assertTrue(r.errors)
         self.assertEqual(r.status_of("case withheld", "lacks compress_dotp"), "contradicted")
 
@@ -1509,7 +1540,7 @@ class Lacks(unittest.TestCase):
             **LACKS_FILES,
             "comp.sv": "module add_multi_comp;\nendmodule\nmodule compress_dotp;\nendmodule\n",
         }
-        r = check(self.facts("add_multi_comp compress_dotp"), lacking(), abc=LACKS_ABC, **files)
+        r = check(self.text("add_multi_comp compress_dotp"), lacking(), abc=LACKS_ABC, **files)
         self.assertTrue(r.incomplete)
         self.assertEqual(
             r.status_of("case withheld", "lacks add_multi_comp compress_dotp"), "incomplete"
@@ -1517,12 +1548,12 @@ class Lacks(unittest.TestCase):
 
     def test_another_error_beside_the_missing_unit(self):
         also = '[("id", "VRFC 10-2865", "an unbound port")]'
-        r = check(self.facts("add_multi_comp"), lacking(also), abc=LACKS_ABC, **LACKS_FILES)
+        r = check(self.text("add_multi_comp"), lacking(also), abc=LACKS_ABC, **LACKS_FILES)
         self.assertTrue(r.incomplete)
         self.assertEqual(r.status_of("case withheld", "lacks add_multi_comp"), "incomplete")
 
 
-CLOCKLESS_FACTS = (
+CLOCKLESS_TEXT = (
     "pin\ta\tin\npin\ty\tout\nparam\tW\t{int unsigned}\t-default\ncase\tbase\t{W {1}}\n"
 )
 
@@ -1550,30 +1581,30 @@ class Census(unittest.TestCase):
     no combinational loop."""
 
     def test_wires_and_gates(self):
-        r = check(CLOCKLESS_FACTS, clockless('[("y_i", "RTL_GATE", "RTL_GATE", "0")]'))
+        r = check(CLOCKLESS_TEXT, clockless('[("y_i", "RTL_GATE", "RTL_GATE", "0")]'))
         self.assertEqual(r.errors, [])
         self.assertEqual(r.status_of("no clock line", "census of case base"), "witnessed")
 
     def test_a_register(self):
         # passthru_axi registered on an input it calls ap_clk
-        r = check(CLOCKLESS_FACTS, clockless('[("q_reg", "RTL_REG", "RTL_REGISTER", "1")]'))
+        r = check(CLOCKLESS_TEXT, clockless('[("q_reg", "RTL_REG", "RTL_REGISTER", "1")]'))
         self.assertTrue(r.errors)
         self.assertEqual(r.status_of("no clock line", "census of case base"), "contradicted")
 
     def test_a_latch_of_cross_coupled_gates(self):
         cells = '[("n1", "RTL_NOR", "RTL_GATE", "0"), ("n2", "RTL_NOR", "RTL_GATE", "0")]'
-        r = check(CLOCKLESS_FACTS, clockless(cells, '["n1", "n2"]'))
+        r = check(CLOCKLESS_TEXT, clockless(cells, '["n1", "n2"]'))
         self.assertTrue(r.errors)
         self.assertEqual(r.status_of("no clock line", "census of case base"), "contradicted")
 
     def test_a_black_box(self):
-        r = check(CLOCKLESS_FACTS, clockless("[]", blackboxes=1))
+        r = check(CLOCKLESS_TEXT, clockless("[]", blackboxes=1))
         self.assertTrue(r.incomplete)
         self.assertEqual(r.status_of("no clock line", "census of case base"), "incomplete")
 
 
 #: a top with a stream in and out, its reset active high (a FIFO's `rst`)
-RESET_FACTS = """\
+RESET_TEXT = """\
 clock\tap_clk
 reset\tap_rst\t-active {}
 stream\ts_axis\treceiver
@@ -1614,24 +1645,24 @@ class Wiring(unittest.TestCase):
     """Stated wiring is reported unverified; a reset's level is attested by a bench."""
 
     def test_the_level_stated(self):
-        r = check(RESET_FACTS.format("high"), RESET_MODEL)
+        r = check(RESET_TEXT.format("high"), RESET_MODEL)
         self.assertEqual(r.errors, [])
         self.assertEqual(r.status_of("reset ap_rst", "-active high"), "witnessed")
         self.assertEqual(r.status_of("stream s_axis", "wiring"), "unverified")
         self.assertEqual(r.status_of("stream s_axis", "pin shape"), "witnessed")
 
     def test_the_other_level(self):
-        r = check(RESET_FACTS.format("low"), RESET_MODEL)
+        r = check(RESET_TEXT.format("low"), RESET_MODEL)
         self.assertEqual(r.status_of("reset ap_rst", "-active low"), "contradicted")
 
     def test_ready_pins_swapped(self):
         # two receivers' ready pins swapped keep every width and direction
-        facts = RESET_FACTS.format("high").replace(
+        text = RESET_TEXT.format("high").replace(
             "stream\ts_axis\treceiver",
             "stream\ts_axis\treceiver\t-pins {tdata s_axis_tdata tvalid s_axis_tvalid "
             "tready s_axis_tready}",
         )
-        r = check(facts, RESET_MODEL)
+        r = check(text, RESET_MODEL)
         self.assertEqual(r.status_of("stream s_axis", "pin shape"), "witnessed")
         self.assertEqual(r.status_of("stream s_axis", "wiring"), "unverified")
 
@@ -1655,11 +1686,11 @@ class Generated(unittest.TestCase):
         """
 
     def test_the_positive_case_refused(self):
-        facts = (
+        text = (
             PINS
             + "param\tDEPTH\t{int unsigned}\ncase\tfabric\t{DEPTH {1}}\t-generate {@python@ @src@/gen.py}\n"
         )
-        r = check(facts, self.MODEL, **{"gen.py": self.GEN})
+        r = check(text, self.MODEL, **{"gen.py": self.GEN})
         self.assertTrue(r.errors)
         self.assertEqual(
             r.status_of("case fabric", "accepted by XSim in synthesis"), "contradicted"
@@ -1668,12 +1699,12 @@ class Generated(unittest.TestCase):
     def test_no_tools_refusal_and_no_message(self):
         # the generator refused the binding before any tool ran: no tool's refusal,
         # and no message a tool printed
-        facts = (
+        text = (
             PINS + "param\tDEPTH\t{int unsigned}\n"
             "case\tfabric\t{DEPTH {4}}\t-generate {@python@ @src@/gen.py}\n"
             "case\tshallow\t{DEPTH {1}}\t-from fabric\t-refused\t-mentions DEPTH\n"
         )
-        r = check(facts, self.MODEL, **{"gen.py": self.GEN})
+        r = check(text, self.MODEL, **{"gen.py": self.GEN})
         self.assertEqual(r.status, 0)
         self.assertEqual(r.status_or("case shallow", "DEPTH {1} refused"), "incomplete")
         self.assertEqual(r.status_or("case shallow", "mentions DEPTH"), "incomplete")
@@ -1682,12 +1713,12 @@ class Generated(unittest.TestCase):
         )
 
     def test_scoped_to_the_generator(self):
-        facts = (
+        text = (
             PINS + "param\tDEPTH\t{int unsigned}\n"
             "case\tfabric\t{DEPTH {4}}\t-generate {@python@ @src@/gen.py}\n"
             "case\tshallow\t{DEPTH {1 generator}}\t-from fabric\t-refused\n"
         )
-        r = check(facts, self.MODEL, **{"gen.py": self.GEN})
+        r = check(text, self.MODEL, **{"gen.py": self.GEN})
         self.assertEqual(r.errors, [])
         side = r.status_or("case shallow", "DEPTH {1} refused (generator)")
         self.assertEqual(side, "witnessed")
@@ -1696,20 +1727,20 @@ class Generated(unittest.TestCase):
 
     def test_scoped_to_the_generator_but_prepared(self):
         # the generator prepared the binding and the tools accepted it
-        facts = (
+        text = (
             PINS + "param\tDEPTH\t{int unsigned}\n"
             "case\tfabric\t{DEPTH {4}}\t-generate {@python@ @src@/gen.py}\n"
             "case\tdeep\t{DEPTH {5 generator}}\t-from fabric\t-refused\n"
         )
-        r = check(facts, self.MODEL, **{"gen.py": self.GEN})
+        r = check(text, self.MODEL, **{"gen.py": self.GEN})
         self.assertEqual(r.status_or("case deep", "DEPTH {5} refused (generator)"), "contradicted")
 
     def test_a_crash_of_the_generator(self):
-        facts = (
+        text = (
             PINS + "param\tDEPTH\t{int unsigned}\n"
             "case\tfabric\t{DEPTH {4}}\t-generate {@python@ -c {raise SystemExit(3)}}\n"
         )
-        r = check(facts, self.MODEL)
+        r = check(text, self.MODEL)
         self.assertEqual(r.status_of("case fabric", "accepted by XSim in synthesis"), "incomplete")
 
 
@@ -1717,7 +1748,7 @@ class Strict(unittest.TestCase):
     """A strict index records the binding it was generated for: the point's own."""
 
     MODEL = Generated.MODEL
-    FACTS = PINS + (
+    TEXT = PINS + (
         "param\tDEPTH\t{int unsigned}\n"
         "case\tfabric\t{DEPTH {8}}\t-generate {@python@ @src@/gen.py}\n"
     )
@@ -1731,7 +1762,7 @@ class Strict(unittest.TestCase):
 
     def test_its_own_binding(self):
         r = check(
-            self.FACTS,
+            self.TEXT,
             self.MODEL,
             **{"gen.py": self.gen("' '.join(f'{k}={v}' for k, v in sorted(g.items()))")},
         )
@@ -1741,7 +1772,7 @@ class Strict(unittest.TestCase):
         self.assertEqual(r.statements["elaborations"][point]["recorded"], {"x.idx": "DEPTH=8"})
 
     def test_an_index_frozen_at_another_binding(self):
-        r = check(self.FACTS, self.MODEL, **{"gen.py": self.gen("'DEPTH=4'")})
+        r = check(self.TEXT, self.MODEL, **{"gen.py": self.gen("'DEPTH=4'")})
         self.assertTrue(r.incomplete)
         self.assertEqual(r.status_of("case fabric", "accepted by XSim in synthesis"), "incomplete")
 
@@ -1750,14 +1781,14 @@ class Unstated(unittest.TestCase):
     """A guard the format cannot state, listed with the lines that enforce it."""
 
     def test_listed(self):
-        facts = TIE_FACTS + "unstated\trelation\t{C PE}\t{top.sv:1}\t{C is a multiple of PE}\n"
-        r = check(facts, MULTIPLE)
+        text = TIE_TEXT + "unstated\trelation\t{C PE}\t{top.sv:1}\t{C is a multiple of PE}\n"
+        r = check(text, MULTIPLE)
         self.assertEqual(r.errors, [])
         self.assertEqual(r.status_of("unstated relation C PE", "listed"), "unstated")
 
     def test_a_site_that_is_none(self):
-        facts = TIE_FACTS + "unstated\trelation\t{C PE}\t{top.sv:9 other.sv:1}\t{C by PE}\n"
-        r = check(facts, MULTIPLE)
+        text = TIE_TEXT + "unstated\trelation\t{C PE}\t{top.sv:9 other.sv:1}\t{C by PE}\n"
+        r = check(text, MULTIPLE)
         self.assertEqual(r.status_of("unstated relation C PE", "listed"), "contradicted")
 
 
@@ -1779,7 +1810,7 @@ class ResetEdges(unittest.TestCase):
         """
 
     def test_a_number_is_reported_as_stated(self):
-        r = check(TIE_FACTS + "reset_edges 2 -known read {top.sv: x}\n", MULTIPLE)
+        r = check(TIE_TEXT + "reset_edges 2 -known read {top.sv: x}\n", MULTIPLE)
         self.assertEqual(r.errors, [])
         self.assertEqual(r.status_of("reset_edges", "stated"), "unverified")
         self.assertEqual(r.side("reset_edges", "stated")["reason"], "2 edges, read: top.sv: x")
@@ -1791,10 +1822,8 @@ class ResetEdges(unittest.TestCase):
                     raise ValueError("no PE of 2")
                 return binding["C"], "library", "top.sv: C stages"
         """
-        facts = (
-            TIE_FACTS + "case\tother\t{PE {2}}\t-from base\nreset_edges -rule rule.py {stages}\n"
-        )
-        r = check(facts, MULTIPLE, **{"rule.py": rule})
+        text = TIE_TEXT + "case\tother\t{PE {2}}\t-from base\nreset_edges -rule rule.py {stages}\n"
+        r = check(text, MULTIPLE, **{"rule.py": rule})
         self.assertEqual(r.status_of("reset_edges", "at case base"), "unverified")
         self.assertEqual(r.status_of("reset_edges", "at case other"), "contradicted")
         self.assertEqual(len(r.errors), 1, r.errors)
@@ -1863,9 +1892,12 @@ class Records(unittest.TestCase):
         r = check(PINS + "param\tW\t{int unsigned}\t-min 2 -max 4\ncase\tbase\t{W {2}}\n", PAIR)
         self.assertEqual(r.status, 0)
         self.assertEqual(
-            sorted(k for k in ("top", "facts", "checker", "run") if r.statements.get(k)),
-            ["checker", "facts", "run", "top"],
+            sorted(
+                k for k in ("top", "interface", "cases", "checker", "run") if r.statements.get(k)
+            ),
+            ["cases", "checker", "interface", "run", "top"],
         )
+        self.assertNotEqual(r.statements["interface"], r.statements["cases"])
         self.assertEqual(r.statements["readings"], {"attempted": 3, "read": 3})
 
 
@@ -1873,7 +1905,8 @@ def record(release: str, status: str, top: str = "A", run: str = "", **more) -> 
     """A run's statements.json holding one side."""
     return {
         "top": top,
-        "facts": "f" * 64,
+        "interface": "f" * 64,
+        "cases": "a" * 64,
         "checker": "c" * 64,
         "run": run or f"run-{release}",
         "releases": [release],
@@ -1891,7 +1924,7 @@ def record(release: str, status: str, top: str = "A", run: str = "", **more) -> 
 
 
 class Merge(unittest.TestCase):
-    """Runs of one top, facts file and checker, one release each, joined."""
+    """Runs of one top, interface, cases and checker, one release each, joined."""
 
     def merge(self, *records: dict, strict: bool = False) -> tuple[int, dict, list[str]]:
         with tempfile.TemporaryDirectory() as d:
@@ -1903,7 +1936,7 @@ class Merge(unittest.TestCase):
             out = Path(d) / "merged.json"
             printed = io.StringIO()
             with contextlib.redirect_stdout(printed):
-                status = abc_facts.main(
+                status = abc_interface.main(
                     ["merge", *(["--strict"] if strict else []), str(out), *inputs]
                 )
             return status, json.loads(out.read_text()), printed.getvalue().splitlines()
@@ -1967,8 +2000,19 @@ class Merge(unittest.TestCase):
                 [record("2024.2", "witnessed", run="x"), record("2026.1", "witnessed", run="x")],
             ),
             (
-                "another facts file",
-                [record("2024.2", "witnessed"), record("2026.1", "witnessed", facts="0" * 64)],
+                "another interface",
+                [record("2024.2", "witnessed"), record("2026.1", "witnessed", interface="0" * 64)],
+            ),
+            (
+                "other cases",
+                [record("2024.2", "witnessed"), record("2026.1", "witnessed", cases="0" * 64)],
+            ),
+            (
+                "a record of one digest for both files",
+                [
+                    {k: v for k, v in record(r, "witnessed").items() if k != "cases"}
+                    for r in ("2024.2", "2026.1")
+                ],
             ),
             ("no side", [dict(record("2024.2", "witnessed"), statements=[])]),
         ]:
@@ -1977,7 +2021,7 @@ class Merge(unittest.TestCase):
                 self.assertEqual(status, 1)
                 self.assertEqual(merged["sides"], [])
                 self.assertTrue(merged.get("refused"))
-                self.assertTrue(printed[0].startswith("Error: abc: facts merge refused: "))
+                self.assertTrue(printed[0].startswith("Error: abc: interface merge refused: "))
 
 
 #: a generator that refuses W below 7 before any tool runs
@@ -1993,27 +2037,27 @@ BELOW_SEVEN = """\
 class Preparation(unittest.TestCase):
     """A generator's refusal is no tool's: it witnesses a side scoped to it alone."""
 
-    def facts(self, bound: str) -> str:
+    def text(self, bound: str) -> str:
         return (
             PINS + f"param\tW\t{{int unsigned}}\t-min {bound}\n"
             "case\tbase\t{W {8}}\t-generate {@python@ @src@/gen.py}\n"
         )
 
     def test_an_unscoped_bound(self):
-        r = check(self.facts("7"), accepting(0, 100), **{"gen.py": BELOW_SEVEN})
+        r = check(self.text("7"), accepting(0, 100), **{"gen.py": BELOW_SEVEN})
         self.assertEqual(r.status_or("param W", "-min 7"), "incomplete")
         self.assertIn("preparation refused", r.outcomes("param W", "-min 7"))
         self.assertEqual(r.status, 0)
 
     def test_a_bound_scoped_to_the_generator(self):
-        r = check(self.facts("{7 generator}"), accepting(0, 100), **{"gen.py": BELOW_SEVEN})
+        r = check(self.text("{7 generator}"), accepting(0, 100), **{"gen.py": BELOW_SEVEN})
         self.assertEqual(r.status_or("param W", "-min 7 (generator)"), "witnessed")
         self.assertIn("generator-enforced", r.side("param W", "-min 7 (generator)")["reason"])
 
     def test_a_generator_scope_the_tools_refuse(self):
         # prepared, and refused by the tools: the RTL refuses it, not the generator
         gen = BELOW_SEVEN.replace("< 7", "< 0")
-        r = check(self.facts("{7 generator}"), accepting(7, 100), **{"gen.py": gen})
+        r = check(self.text("{7 generator}"), accepting(7, 100), **{"gen.py": gen})
         self.assertEqual(r.status_or("param W", "-min 7 (generator)"), "incomplete")
 
 
@@ -2040,18 +2084,18 @@ class Products(unittest.TestCase):
             import pathlib
             pathlib.Path("key.sv").write_text("package key;\\n// KEY=2\\nendpackage\\n")
             """
-        facts = (
+        text = (
             PINS + "param\tW\t{int unsigned}\t-min 2 -max 2\n"
             "case\tbase\t{W {2}}\t-generate {@python@ @src@/gen.py}\n"
         )
-        r = check(facts, self.MODEL, **{"gen.py": gen})
+        r = check(text, self.MODEL, **{"gen.py": gen})
         self.assertEqual(r.status_or("param W", "-min 2"), "incomplete")
         self.assertEqual(r.status_or("param W", "-max 2"), "incomplete")
         reason = r.side("case base", "accepted by XSim in synthesis")["reason"]
         self.assertIn("key.sv records no binding and no recording index names it", reason)
 
 
-#: a top that accepts V of 1 to 3, Vivado with a critical warning no fact accounts for
+#: a top that accepts V of 1 to 3, Vivado with a critical warning no line accounts for
 #: at 3 (as the FIFO's RAM_STYLE "shift"): member 3 cannot be decided in synthesis
 UNDECIDED_MEMBER = """\
 PARAMS = {"V": ("int unsigned", None)}
@@ -2087,7 +2131,8 @@ class ExitStatus(unittest.TestCase):
         self.assertEqual(r.errors, [])
         self.assertEqual(len(r.incomplete), 1, r.printed)
         self.assertRegex(
-            r.incomplete[0], r"^Incomplete: .*top\.facts:\d+: top param V: member 3 incomplete: "
+            r.incomplete[0],
+            r"^Incomplete: .*top\.interface:\d+: top param V: member 3 incomplete: ",
         )
         self.assertRegex(r.printed[-1], r", 1 incomplete(,|$)")
         self.assertFalse(r.statements["strict"])
@@ -2104,7 +2149,7 @@ class ExitStatus(unittest.TestCase):
         self.assertEqual(r.incomplete, [])
         self.assertEqual(len(r.errors), 1, r.printed)
         self.assertRegex(
-            r.errors[0], r"^Error: .*top\.facts:\d+: top param V: member 3 incomplete: "
+            r.errors[0], r"^Error: .*top\.interface:\d+: top param V: member 3 incomplete: "
         )
         self.assertTrue(r.statements["strict"])
         self.assertFalse(r.statements["passed"])
@@ -2137,8 +2182,8 @@ class ExitStatus(unittest.TestCase):
                 (HERE.parent / "scripts/run_tests.sh").read_text()
             )
             (root / "rtl/g/top.abc").write_text("read_sv top.sv\n")
-            (root / "rtl/g/top.facts").write_text("clock\tap_clk\n")
-            (root / "rtl/abc_facts.py").write_text(
+            (root / "rtl/g/top.interface").write_text("clock\tap_clk\n")
+            (root / "rtl/abc_interface.py").write_text(
                 "import sys\nfor i in range(255):\n    print(f'Error: side {i}')\nsys.exit(1)\n"
             )
             (root / "bin/vivado").write_text("#!/bin/sh\nexit 0\n")
@@ -2149,7 +2194,7 @@ class ExitStatus(unittest.TestCase):
                 ABC_PYTHON=sys.executable,
             )
             done = subprocess.run(
-                ["bash", str(root / "rtl/run_tests.sh"), "facts", "g/top"],
+                ["bash", str(root / "rtl/run_tests.sh"), "interface", "g/top"],
                 env=env,
                 capture_output=True,
                 text=True,
@@ -2166,15 +2211,16 @@ class ExitStatus(unittest.TestCase):
             (root / "rtl/g").mkdir(parents=True)
             (root / "scripts").mkdir()
             (root / "bin").mkdir()
-            for name in ("run_tests.sh", "abc_facts.py", "abc_reader.py"):
+            for name in ("run_tests.sh", "abc_interface.py", "abc_reader.py"):
                 (root / "rtl" / name).write_text((HERE / name).read_text())
             (root / "scripts/run_tests.sh").write_text(
                 (HERE.parent / "scripts/run_tests.sh").read_text()
             )
             (root / "rtl/g/top.abc").write_text("read_sv top.sv\n")
             (root / "rtl/g/top.sv").write_text("module top;\nendmodule\n")
-            (root / "rtl/g/top.facts").write_text(
-                PINS + "param\tV\t{int unsigned}\t-values {1 2 3}\ncase\tbase\t{V {1}}\n"
+            plant(
+                root / "rtl",
+                PINS + "param\tV\t{int unsigned}\t-values {1 2 3}\ncase\tbase\t{V {1}}\n",
             )
             for tool in ("xvlog", "xvhdl", "xelab", "xsim", "vivado"):
                 path = root / "bin" / tool
@@ -2188,10 +2234,10 @@ class ExitStatus(unittest.TestCase):
                 ABC_PYTHON=sys.executable,
                 ABC_FAKE_MODEL=str(model),
                 ABC_FAKE_RELEASE="2024.2",
-                ABC_FACTS_JOBS="4",
+                ABC_INTERFACE_JOBS="4",
             )
             done = subprocess.run(
-                ["bash", str(root / "rtl/run_tests.sh"), "facts", "g/top"],
+                ["bash", str(root / "rtl/run_tests.sh"), "interface", "g/top"],
                 env=env,
                 capture_output=True,
                 text=True,
@@ -2220,17 +2266,17 @@ class Readings(unittest.TestCase):
     """A side that stands on readings is incomplete where one is missing, apart from a
     mismatch measured."""
 
-    FACTS = PINS + "param\tW\t{int unsigned}\t-default\ncase\tok\t{W {2}}\n"
+    TEXT = PINS + "param\tW\t{int unsigned}\t-default\ncase\tok\t{W {2}}\n"
 
     def test_none_read(self):
-        r = check(self.FACTS, UNREAD)
+        r = check(self.TEXT, UNREAD)
         self.assertEqual(r.status_or("param W", "declaration"), "incomplete")
         self.assertEqual(r.status_or("pin y", "pin shape"), "incomplete")
         self.assertEqual(r.status_or("case ok", "readings"), "incomplete")
         self.assertIn("3 readings attempted of 1 accepted case, 0 read;", r.printed[-1])
 
     def test_no_bench_without_its_reading(self):
-        r = check(self.FACTS + "reset\tap_rst_n\n", UNREAD)
+        r = check(self.TEXT + "reset\tap_rst_n\n", UNREAD)
         self.assertIsNone(r.raised)
         self.assertEqual(r.status_or("reset ap_rst_n", "-active low"), "incomplete")
 
@@ -2252,12 +2298,12 @@ class Readings(unittest.TestCase):
                     ("id", "Common 17-345", "A valid license was not found"),
                 ]
             """
-        facts = (
+        text = (
             PINS + "param\tW\t{int unsigned}\t-default\n"
             "param\tPATH\tuntyped\t-default\t-opens prefix\t-missing ignored\n"
             'case\tok\t{W {2} PATH {"x_"}}\n'
         )
-        r = check(facts, model)
+        r = check(text, model)
         self.assertEqual(r.status_or("param PATH", "-missing ignored"), "incomplete")
 
 
@@ -2266,7 +2312,7 @@ class Phases(unittest.TestCase):
 
     LIMITED = (True, "Vivado Simulator v2024.2")
     CLEAN = (True, "")
-    STEP = (True, "ABC_FACTS_STEP")
+    STEP = (True, "ABC_INTERFACE_STEP")
 
     def test_xsim_phases(self):
         for label, phase, text in [
@@ -2279,7 +2325,7 @@ class Phases(unittest.TestCase):
             with self.subTest(label):
                 phases = [self.LIMITED, self.CLEAN, self.CLEAN, self.STEP]
                 phases[phase] = (True, phases[phase][1] + "\n" + text)
-                got = abc_facts.classify_xsim(*phases, {"/src/top.sv"})
+                got = abc_interface.classify_xsim(*phases, {"/src/top.sv"})
                 self.assertEqual(got.kind, "incomplete", got.reason)
 
     def test_an_event_beside_an_error_of_the_tool(self):
@@ -2288,13 +2334,15 @@ class Phases(unittest.TestCase):
             "Error: W too small\nTime: 0 ps  Iteration: 0  Process: /w/dut/p  File: /src/top.sv"
             " Line: 2\nERROR: [Common 17-345] A valid license was not found",
         )
-        got = abc_facts.classify_xsim(self.LIMITED, self.CLEAN, self.CLEAN, step, {"/src/top.sv"})
+        got = abc_interface.classify_xsim(
+            self.LIMITED, self.CLEAN, self.CLEAN, step, {"/src/top.sv"}
+        )
         self.assertEqual(got.kind, "incomplete")
 
     def test_a_unit_not_named(self):
-        got = abc_facts.classify_vivado(
+        got = abc_interface.classify_vivado(
             True,
-            "Vivado v2024.2\nABC_FACTS_REFUSED",
+            "Vivado v2024.2\nABC_INTERFACE_REFUSED",
             ["ERROR: [Synth 8-439] unit could not be resolved"],
             {"/src/top.sv"},
         )
@@ -2328,11 +2376,11 @@ class Phases(unittest.TestCase):
                     return [("id", "VRFC 10-3617", "parameter 'BIAS' has no actual or default value")]
                 return []
             """
-        facts = (
+        text = (
             PINS + "param\tI\t{int unsigned}\t-default\nparam\tBIAS\t{int unsigned}\n"
             "case\tok\t{I {1} BIAS {2}}\n"
         )
-        r = check(facts, model)
+        r = check(text, model)
         self.assertEqual(r.status_or("param I", "-default"), "incomplete")
 
 
@@ -2345,13 +2393,13 @@ class TypeLimits(unittest.TestCase):
         self.assertEqual(r.status_or("param W", "-min 0"), "contradicted")
 
     def test_a_set_that_covers_its_width(self):
-        facts = PINS + "param\tV\tlogic\t-packed {2}\t-values {0 1 2 3}\ncase\tbase\t{V {1}}\n"
-        with Tree(facts) as root:
-            check_ = abc_facts.Check("g/top", root / "work")
-            inv = abc_facts.Inventory("base", "simulation", "simulation")
-            inv.constants["V"] = abc_facts.Constant("V", ranges=((1, 0),))
+        text = PINS + "param\tV\tlogic\t-packed {2}\t-values {0 1 2 3}\ncase\tbase\t{V {1}}\n"
+        with Tree(text) as root:
+            check_ = abc_interface.Check("g/top", root / "work")
+            inv = abc_interface.Inventory("base", "simulation", "simulation")
+            inv.constants["V"] = abc_interface.Constant("V", ranges=((1, 0),))
             check_.inventories = {"simulation": {"base": inv}}
-            check_.plan_domain(check_.facts.param("V"))
+            check_.plan_domain(check_.interface.param("V"))
             outside = [
                 side
                 for s in check_.statements
@@ -2370,8 +2418,8 @@ class SynthesisMembers(unittest.TestCase):
             def check(p, tool, view, units, sources):
                 return [("error", "W is 0 alone.")] if tool == "vivado" and p["W"] else []
             """
-        facts = PINS + "param\tW\t{int unsigned}\t-synthesis {0 2}\ncase\tok\t{W {0}}\n"
-        r = check(facts, model)
+        text = PINS + "param\tW\t{int unsigned}\t-synthesis {0 2}\ncase\tok\t{W {0}}\n"
+        r = check(text, model)
         self.assertEqual(r.status_or("param W", "-synthesis {0 2}"), "contradicted")
 
 
@@ -2387,13 +2435,13 @@ class RequiredCells(unittest.TestCase):
             def check(p, tool, view, units, sources):
                 return [("error", "W too small.")] if tool == "xsim" and p["W"] < 2 else []
             """
-        facts = PINS + "param\tW\t{int unsigned}\t-min 2\ncase\tok\t{W {2}}\t-views {simulation}\n"
-        r = check(facts, model)
+        text = PINS + "param\tW\t{int unsigned}\t-min 2\ncase\tok\t{W {2}}\t-views {simulation}\n"
+        r = check(text, model, abc="view simulation\nread_sv top.sv\n")
         self.assertEqual(r.status_or("param W", "-min 2"), "incomplete")
 
     def test_a_side_with_no_point(self):
-        facts = PINS + "param\tW\t{int unsigned}\t-pow2 -max 1\ncase\tok\t{W {1}}\n"
-        r = check(facts, accepting(1, 1))
+        text = PINS + "param\tW\t{int unsigned}\t-pow2 -max 1\ncase\tok\t{W {1}}\n"
+        r = check(text, accepting(1, 1))
         side = r.side("param W", "no power of two")
         self.assertEqual(side["status"], "incomplete")
         self.assertTrue(side["reason"])
@@ -2415,11 +2463,11 @@ class Controls(unittest.TestCase):
                 a = p["A"]
                 return [("error", "A has repeated entries")] if len(set(a)) != len(a) else []
             """
-        facts = (
+        text = (
             PINS + "param\tD\t{int unsigned}\t-values {1 2}\n"
             "param\tA\t{int unsigned}\t-dims {D}\ncase\tbase\t{D {2} A {'{1, 2}}}\n"
         )
-        r = check(facts, model)
+        r = check(text, model)
         self.assertEqual(r.status_or("param D", "member 1"), "incomplete")
 
 
@@ -2434,15 +2482,15 @@ class Readback(unittest.TestCase):
 class ResetBench(unittest.TestCase):
     """The bench observes the transmitters' valid alone; the clock is stated wiring."""
 
-    FACTS = (
+    TEXT = (
         "clock\tap_clk\nreset\tap_rst_n\nstream\tm_axis\ttransmitter\n"
         "pin\tidle\tout\nparam\tW\t{int unsigned}\t-default\ncase\tbase\t{W {8}}\n"
     )
 
     def test_a_side_band_output_not_observed(self):
-        with Tree(self.FACTS) as root:
-            check_ = abc_facts.Check("g/top", root / "work")
-            inv = abc_facts.Inventory("base", "simulation", "simulation")
+        with Tree(self.TEXT) as root:
+            check_ = abc_interface.Check("g/top", root / "work")
+            inv = abc_interface.Inventory("base", "simulation", "simulation")
             for name, direction in [
                 ("ap_clk", "in"),
                 ("ap_rst_n", "in"),
@@ -2451,9 +2499,9 @@ class ResetBench(unittest.TestCase):
                 ("m_axis_tready", "in"),
                 ("idle", "out"),
             ]:
-                inv.pins[name] = abc_facts.Pin(name, direction, ())
+                inv.pins[name] = abc_interface.Pin(name, direction, ())
             check_.inventories = {"simulation": {"base": inv}}
-            case = check_.facts.case("base")
+            case = check_.cases.case("base")
             check_.bench_case = {"ap_rst_n": case}
             point = check_.point("xsim", "simulation", case, case.texts, bench="ap_rst_n")
             body = "\n".join(check_.bench(point)[0])
@@ -2463,7 +2511,7 @@ class ResetBench(unittest.TestCase):
         self.assertFalse(any("s_idle" in line for line in observed), observed)
 
     def test_the_clock_unverified(self):
-        r = check(RESET_FACTS.format("high"), RESET_MODEL)
+        r = check(RESET_TEXT.format("high"), RESET_MODEL)
         self.assertEqual(r.status_or("stream s_axis", "clock"), "unverified")
         self.assertEqual(r.status_or("reset ap_rst", "clock"), "unverified")
 
@@ -2488,12 +2536,12 @@ class RemovedFiles(unittest.TestCase):
                     return [("id", "Synth 8-3302", f"unable to open file '{name}' in 'r' mode")]
                 return []
             """
-        facts = (
+        text = (
             PINS
             + "param\tW\t{int unsigned}\nparam\tPATH\tuntyped\t-opens prefix\t-missing refused\n"
             'case\tbase\t{W {2} PATH {"@gen@/pre"}}\t-generate {@python@ @src@/gen.py}\n'
         )
-        r = check(facts, model, **{"gen.py": gen})
+        r = check(text, model, **{"gen.py": gen})
         self.assertEqual(r.status_or("param PATH", "-missing refused"), "witnessed")
 
 
@@ -2506,16 +2554,16 @@ class ListedGuards(unittest.TestCase):
             ("nonlin/thresholding_axi", ("thresholding.sv", 104)),
         ]:
             with self.subTest(module):
-                sites = {s for u in reader.facts(module).unstated for s in u.sites}
+                sites = {s for u in reader.interface(module).unstated for s in u.sites}
                 self.assertIn(site, sites)
 
     def test_a_generator_constraint(self):
-        facts = (
+        text = (
             PINS
             + "param\tW\t{int unsigned}\ncase\tbase\t{W {2}}\t-generate {@python@ @src@/gen.py}\n"
             "unstated\trelation\t{W}\t{gen.py:1}\t{the schedule fits W}\n"
         )
-        r = check(facts, accepting(0, 9), **{"gen.py": "pass\n"})
+        r = check(text, accepting(0, 9), **{"gen.py": "pass\n"})
         side = r.side("unstated relation W", "listed")
         self.assertEqual(side["status"], "unstated")
         self.assertIn("a generator constraint at gen.py:1", side["reason"])
@@ -2531,8 +2579,8 @@ class Scopes(unittest.TestCase):
             def check(p, tool, view, units, sources):
                 return [("vhdl", "error", "W below 3")] if p["W"] < 3 else []
             """
-        facts = PINS + "param\tW\t{int unsigned}\t-min {3 simulation}\ncase\tok\t{W {4}}\n"
-        r = check(facts, model)
+        text = PINS + "param\tW\t{int unsigned}\t-min {3 simulation}\ncase\tok\t{W {4}}\n"
+        r = check(text, model)
         self.assertEqual(r.status_or("param W", "-min 3 (simulation)"), "witnessed")
         verdicts = [w["verdict"] for w in r.side("param W", "-min 3 (simulation)")["witnesses"]]
         self.assertIn("observed", verdicts)
