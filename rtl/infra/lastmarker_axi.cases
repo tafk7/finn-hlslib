@@ -1,0 +1,17 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	lastmarker_axi: the cases at which the tools elaborate the top, by which
+#	lastmarker_axi.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+case	base	{DIRECTION_OUT {1} NUM_ITERS {4} DATA_WIDTH {8}} \
+	-widths {s_axis_tdata {8} m_axis_tdata {8}}
+case	in	{DIRECTION_OUT {0}}	-from base \
+	-widths {s_axis_tdata {8} m_axis_tdata {8}}
+case	iters	{}	-from base	-omit {NUM_ITERS} \
+	-widths {s_axis_tdata {8} m_axis_tdata {8}}
+case	width	{DATA_WIDTH {12}}	-from base \
+	-widths {s_axis_tdata {16} m_axis_tdata {16}}

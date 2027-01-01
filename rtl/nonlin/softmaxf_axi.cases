@@ -1,0 +1,34 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	softmaxf_axi: the cases at which the tools elaborate the top, by which
+#	softmaxf_axi.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+tie N {6} -with {SIMD {2}} -from base
+
+# Automatic maximum probes use the first accepted case when the endpoint
+# has no readable XSim inventory. One lane keeps that fallback divisible
+# by SIMD; this ordering does not state a requirement of the module.
+case minimums {N {1} SIMD {1}} -part xcvc1902-vsva2197-2MP-e-S -widths {s_axis_input_tdata {32} m_axis_output_tdata {32}}
+
+case base {N {8} SIMD {4}} -part xcvc1902-vsva2197-2MP-e-S -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case two_lanes {SIMD {2}} -from base -widths {s_axis_input_tdata {64} m_axis_output_tdata {64}}
+case one_lane {SIMD {1}} -from base -widths {s_axis_input_tdata {32} m_axis_output_tdata {32}}
+case three_lanes {N {12} SIMD {3}} -from base -widths {s_axis_input_tdata {96} m_axis_output_tdata {96}}
+case one_iteration {NR_ITERS {1}} -from base -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case four_iterations {NR_ITERS {4}} -from base -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case integer_signed {FP32_PASSTHROUGH {0} WIDTH {9}} -from base -widths {s_axis_input_tdata {36} m_axis_output_tdata {128}}
+case integer_unsigned {SIGNED {0} WIDTH {4}} -from integer_signed -widths {s_axis_input_tdata {16} m_axis_output_tdata {128}}
+case integer_one_bit {WIDTH {1}} -from integer_unsigned -widths {s_axis_input_tdata {4} m_axis_output_tdata {128}}
+case integer_word {WIDTH {32}} -from integer_signed -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case passthrough_unsigned {SIGNED {0}} -from base -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+# Elaboration accepts this wrong lane mapping; the unguarded comment discloses it.
+case unguarded_width {WIDTH {8}} -from two_lanes -widths {s_axis_input_tdata {16} m_axis_output_tdata {64}}
+# One lane divides the upper endpoint, and the unsigned queue-depth sums
+# wrap to small positive values. Elaboration does not establish useful
+# runtime behavior at that length.
+case maximum_length {N {4294967294} SIMD {1}} -from base -widths {s_axis_input_tdata {32} m_axis_output_tdata {32}}
+case not_divisible {N {7}} -from base -refused

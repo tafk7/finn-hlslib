@@ -1,0 +1,31 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dma: the uses the compiler takes and those it refuses, by which
+#	dma.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Mem2Stream
+	case block -bind {T {ap_uint<64>} numBytes {72}} -calls read {in {ap_uint<64>*} out {hls::stream<ap_uint<64>>}}
+	case streamed_memory -from block -operands {in {hls::stream<ap_uint<64>>}} -refused {the memory is no stream}
+
+class Stream2Mem
+	case block -bind {T {ap_uint<64>} numBytes {72}} -calls write {in {hls::stream<ap_uint<64>>} out {ap_uint<64>*}}
+
+class Mem2StreamBatch
+	case blocks -bind {T {ap_uint<64>} numBytes {72}} -calls read {in {ap_uint<64>*} out {hls::stream<ap_uint<64>>} numReps {unsigned}}
+
+class Stream2MemBatch
+	case blocks -bind {T {ap_uint<64>} numBytes {72}} -calls write {in {hls::stream<ap_uint<64>>} out {ap_uint<64>*} numReps {unsigned}}
+	case swapped -from blocks -operands {out {hls::stream<ap_uint<64>>}} -refused {the memory is no stream}
+
+class Mem2StreamBatchExternalWmem
+	case block -bind {T {ap_uint<64>} numBytes {72}} -calls replay {in {ap_uint<64>*} out {hls::stream<ap_uint<64>>} numReps {unsigned}}
+
+class Qdma2StreamBatch
+	case frames -bind {T {ap_uint<64>} NumTotal {9}} -calls strip {in {hls::stream<qdma_axis<64, 0, 0, 0>>} out {hls::stream<ap_uint<64>>} numReps {unsigned}}
+
+class Stream2QdmaBatch
+	case frames -bind {T {ap_uint<64>} NumTotal {9}} -calls add {in {hls::stream<ap_uint<64>>} out {hls::stream<qdma_axis<64, 0, 0, 0>>} numReps {unsigned}}

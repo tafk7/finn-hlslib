@@ -1,0 +1,36 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dynamic_load_axi: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	PE	{int unsigned}	-min 1
+param	SIMD	{int unsigned}	-min 1
+param	WEIGHT_WIDTH	{int unsigned}
+param	MH	{int unsigned}
+param	MW	{int unsigned}
+param	N_REPS	{int unsigned}
+param	RAM_STYLE	untyped	-default
+# Incomplete check below WSIMD 1: zero-width XSim elaboration exceeds
+# memory and is killed before a reading, in both views. WSIMD 0 is not
+# checked by XSim; Vivado refuses it at the converter's zero-width range.
+param	WSIMD	{int unsigned}	-default	-min 1
+
+# PE, SIMD and N_REPS must be positive for useful operation, but the
+# core has no guard: PE or SIMD 0 divides by zero (dynamic_load.sv:34-35);
+# N_REPS 0 never switches banks (dynamic_load.sv:195,202). MH must be
+# divisible by PE and MW by SIMD; the divisions otherwise truncate silently.
+# Lane 0 occupies the least significant weight bits in each beat.
+# WSIMD need not divide PE*SIMD for elaboration. A non-divisor packs
+# weights across tile boundaries rather than splitting each tile separately.
+# Unlike the core, this wrapper rejects PE or SIMD 0 through its width
+# converter (vpc.sv:57-60). N_REPS 0 still has no guard.
+# The public streams carry unpadded PE and WSIMD weight elements.
+clock	ap_clk
+reset	ap_rst_n
+reset_edges	1	-known read \
+	{infra/dynamic_load.sv: its counters and valid bits are reset; its memory is written again before it is read}
+stream	s_axis_input	receiver
+stream	m_axis_output	transmitter

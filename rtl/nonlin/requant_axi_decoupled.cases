@@ -1,0 +1,36 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	requant_axi_decoupled: the cases at which the tools elaborate the top, by which
+#	requant_axi_decoupled.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+tie PE {3} -with {C {6}}
+tie SHIFT_MAX {19} -with {SHIFT_MIN {18}}
+
+# VERSION names the DSP generation whose multiplier widths the module takes, so the cases
+# state their device.
+case	base	{K {8} N {4} C {4} PE {2} SHIFT_MIN {20} SHIFT_MAX {26}}	-part xczu3eg-sfvc784-2-e	\
+	-widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {128}}
+case	pe	{PE {4}}	-from base	-widths {s_axis_tdata {32} m_axis_tdata {16} s_params_tdata {248}}
+case	k	{K {24}}	-from base	-widths {s_axis_tdata {48} m_axis_tdata {8} s_params_tdata {128}}
+case	n	{N {6}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {16} s_params_tdata {128}}
+case	c	{C {8}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {128}}
+case	version	{VERSION {3} K {20}}	-from base	-widths {s_axis_tdata {40} m_axis_tdata {8} s_params_tdata {152}}
+case	version_k	{K {20}}	-from base	-widths {s_axis_tdata {40} m_axis_tdata {8} s_params_tdata {120}}
+case	shift_min	{SHIFT_MIN {10}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {128}}
+case	shift_max	{SHIFT_MAX {28}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {128}}
+case	signed_out	{SIGNED_OUT {1}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {128}}
+case	signed_in	{SIGNED_IN {0} K {18}}	-from base	-widths {s_axis_tdata {40} m_axis_tdata {8} s_params_tdata {120}}
+case	signed_in_k	{K {18}}	-from base	-widths {s_axis_tdata {40} m_axis_tdata {8} s_params_tdata {144}}
+case	defaults	{}	-from base	-omit {PE}	-widths {s_axis_tdata {8} m_axis_tdata {8} s_params_tdata {64}}
+case	k10	{K {10}}	-from base	-widths {s_axis_tdata {24} m_axis_tdata {8} s_params_tdata {128}}
+case	k10_min	{K {10} SHIFT_MIN {10}}	-from base	-widths {s_axis_tdata {24} m_axis_tdata {8} s_params_tdata {136}}
+case	k10_min_max	{K {10} SHIFT_MIN {10} SHIFT_MAX {20}}	-from base	-widths {s_axis_tdata {24} m_axis_tdata {8} s_params_tdata {128}}
+
+case equal_shift {SHIFT_MIN {20} SHIFT_MAX {20}} -from base -widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {120}}
+case equal_shift_signed {SIGNED_OUT {1}} -from equal_shift -widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {120}}
+
+case n_min {N {1}} -from base -widths {s_axis_tdata {16} m_axis_tdata {8} s_params_tdata {128}}

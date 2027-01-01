@@ -1,0 +1,13 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	checksum: the uses the compiler takes and those it refuses, by which
+#	checksum.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Checksum
+	case words -bind {N {6} K {2} T {ap_uint<16>}} \
+		-calls checksum {src {hls::stream<ap_uint<16>>} dst {hls::stream<ap_uint<16>>} chk {ap_uint<32>} drain {ap_uint<1>}}
+	case checksum_stream -from words -operands {chk {hls::stream<ap_uint<32>>}} -refused {the checksum is no stream}

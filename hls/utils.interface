@@ -1,0 +1,11 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Move: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Move {moves the beats of one stream to another}
+	stateless {a beat passes within the call that reads it}
+	execute move -reads src -writes dst {}

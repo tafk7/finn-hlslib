@@ -1,0 +1,18 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Thresholding: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Thresholding {the number of a channel's thresholds each element reaches, plus BIAS}
+	initialized mem {the thresholds of each search stage, nested by the stages. The initializer stands at the object's definition: copied from another object, Vitis HLS drops the memories' storage binding}
+	reset {the channel fold}
+	execute fixed -reads src -writes dst {thresholds of one set that are never written}
+	execute fixed_sets -reads {src sel} -writes dst {thresholds of several sets that are never written; sel selects one for each beat}
+	execute writable -reads {src cfg} -writes {dst rsp} {thresholds of one set, which cfg writes and reads back to rsp}
+	execute writable_sets -reads {src sel cfg} -writes {dst rsp} {thresholds of several sets, which cfg writes and reads back to rsp}
+
+type thresholding_cfg {a write or a read of a threshold (cfg)}
+type thresholding_set_t {the index of a set (sel)}

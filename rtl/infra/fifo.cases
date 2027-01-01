@@ -1,0 +1,31 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	fifo: the cases at which the tools elaborate the top, by which
+#	fifo.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+case	base	{DEPTH {16} DATA_WIDTH {8}} \
+	-widths {idat {8} odat {8} count {6} maxcount {6}}
+case	depth	{DEPTH {64}}	-from base \
+	-widths {idat {8} odat {8} count {8} maxcount {8}}
+case	width	{DATA_WIDTH {12}}	-from base \
+	-widths {idat {12} odat {12} count {6} maxcount {6}}
+# A block request at shallow depth still uses the shift implementation.
+case	shallow_block	{RAM_STYLE {"block"}}	-from base \
+	-widths {idat {8} odat {8} count {6} maxcount {6}}
+case	distributed	{DEPTH {100} DATA_WIDTH {16} RAM_STYLE {"distributed"}}	-from base \
+	-widths {idat {16} odat {16} count {8} maxcount {8}}
+case	ram	{DEPTH {600} DATA_WIDTH {13} RAM_STYLE {"block"}}	-from base \
+	-widths {idat {13} odat {13} count {11} maxcount {11}}
+case	ultra	{DEPTH {5000} DATA_WIDTH {72} RAM_STYLE {"ultra"}}	-from base \
+	-widths {idat {72} odat {72} count {14} maxcount {14}}
+
+# The capacity guard at fifo.sv:174 never binds at legal DEPTH >= 2;
+# DATA_WIDTH and RAM_STYLE select geometry that the counter can hold.
+case	auto_block	{DEPTH {600} DATA_WIDTH {13} RAM_STYLE {"auto"}} \
+	-widths {idat {13} odat {13} count {11} maxcount {11}}
+case	auto_ultra	{DEPTH {5000} DATA_WIDTH {72} RAM_STYLE {"auto"}} \
+	-widths {idat {72} odat {72} count {14} maxcount {14}}

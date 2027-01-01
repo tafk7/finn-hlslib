@@ -1,0 +1,13 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Split: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Split {gives C beats to each destination in turn}
+	pack C -each {beats} -per dst -require {{beats >= 1}} {the beats given to each destination, in the destinations' order}
+	reset {the destination whose turn it is, and the beats still to give it}
+	execute destinations -reads src -writes dst -where {dst {hls::stream<TO>...}} {destinations of any types the source's converts to}
+	execute array -reads src -writes dst -where {dst {hls::stream<TO>[]}} {destinations of one type}

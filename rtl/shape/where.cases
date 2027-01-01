@@ -1,0 +1,23 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	where: the cases at which the tools elaborate the top, by which
+#	where.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+tie PE {3} -with {OUT_SHAPE {'{2, 6}} COND_SHAPE {'{2, 6}} X_SHAPE {'{2, 6}} Y_SHAPE {'{2, 6}}}
+tie OUT_SHAPE {'{4, 4}} -with {COND_SHAPE {'{4, 4}} X_SHAPE {'{4, 4}} Y_SHAPE {'{4, 4}}}
+
+case	base	{DATA_WIDTH {8} PE {2} NDIMS {2} OUT_SHAPE {'{2, 4}} COND_SHAPE {'{2, 4}} X_SHAPE {'{2, 4}} Y_SHAPE {'{2, 4}}}	-widths {cdat {2} xdat {16} ydat {16} odat {16}}
+case	width	{DATA_WIDTH {12}}	-from base	-widths {cdat {2} xdat {24} ydat {24} odat {24}}
+case	pe	{PE {4}}	-from base	-widths {cdat {4} xdat {32} ydat {32} odat {32}}
+case	ndims	{NDIMS {3} OUT_SHAPE {'{1, 2, 4}} COND_SHAPE {'{1, 2, 4}} X_SHAPE {'{1, 2, 4}} Y_SHAPE {'{1, 2, 4}}}	-from base	-widths {cdat {2} xdat {16} ydat {16} odat {16}}
+case	out	{OUT_SHAPE {'{4, 4}} COND_SHAPE {'{4, 4}} X_SHAPE {'{4, 4}} Y_SHAPE {'{4, 4}}}	-from base	-widths {cdat {2} xdat {16} ydat {16} odat {16}}
+case	out_only	{OUT_SHAPE {'{2, 4}} X_SHAPE {'{1, 4}}}	-from base	-widths {cdat {2} xdat {16} ydat {16} odat {16}}
+case	cond	{COND_SHAPE {'{2, 1}}}	-from base	-widths {cdat {1} xdat {16} ydat {16} odat {16}}
+case	x	{X_SHAPE {'{2, 1}}}	-from base	-widths {cdat {2} xdat {8} ydat {16} odat {16}}
+case	y	{Y_SHAPE {'{2, 1}}}	-from base	-widths {cdat {2} xdat {16} ydat {8} odat {16}}
+case	ram	{RAM_STYLE {"block"}}	-from base	-widths {cdat {2} xdat {16} ydat {16} odat {16}}
+case	defaults	{}	-from base	-omit {PE OUT_SHAPE COND_SHAPE X_SHAPE Y_SHAPE}	-widths {cdat {1} xdat {8} ydat {8} odat {8}}

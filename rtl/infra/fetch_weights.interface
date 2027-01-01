@@ -1,0 +1,99 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	fetch_weights: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	PE	{int unsigned}	-min 1
+param	SIMD	{int unsigned}	-min 1
+param	TH	{int unsigned}	-default	-min 1
+param	MH	{int unsigned}	-min 1
+param	MW	{int unsigned}	-min 1
+param	N_REPS	{int unsigned}	-min 1
+param	WEIGHT_WIDTH	{int unsigned}	-default	-min 1
+param	ADDR_BITS	{int unsigned}	-default
+param	DATA_BITS	{int unsigned}	-min {8 generator}	-pow2
+param	LEN_BITS	{int unsigned}	-default
+param	IDX_BITS	{int unsigned}	-default
+param	N_LAYERS	{int unsigned}
+param	BURST_LEN	{int unsigned}	-default
+param	N_OUTSTANDING	{int unsigned}	-default	-min 2
+param	QDEPTH	{int unsigned}	-default	-min 2
+param	EN_OREG	{int unsigned}	-default
+param	N_DCPL_STGS	{int unsigned}	-default
+# DBG reaches local_weight_buffer, which reads it nowhere (local_weight_buffer.sv:16).
+param	DBG	{int unsigned}	-default
+param	ADDRESS_OFFSET	bit	-packed {{ADDR_BITS}}	-default
+param	IWSIMD	{int unsigned}
+param	OWSIMD	{int unsigned}
+
+unstated	relation	{MH MW IWSIMD}	{fetch_weights.sv:180}	{MH*MW is divisible by IWSIMD; accepted and refused cases witness tuples, not the divisibility predicate}
+unstated	relation	{TH PE SIMD IWSIMD}	{fetch_weights.sv:172 fetch_weights.sv:176}	{when TH > 1, IWSIMD divides PE*SIMD and PE*SIMD/IWSIMD <= TH; accepted and refused cases witness tuples, not the conditional predicates}
+unstated	relation	{EN_OREG N_DCPL_STGS}	{fetch_weights.sv:392 skid.sv:33}	{when EN_OREG != 0, N_DCPL_STGS <= 7; the refusal-only case witnesses the enabled context}
+# Byte-addressed AXI needs DATA_BITS >= 8; the RTL only checks positive
+# powers of two. The case preparation enforces this lower bound.
+# The byte-rounded axis_dwc bus drops upper zero padding at
+# local_weight_buffer.idat (fetch_weights.sv:381) for non-byte groups.
+# The mismatch statement accounts for any width mismatch at this site;
+# its site carries no width or binding scope.
+# DMA_LEN is truncated to LEN_BITS without a guard (fetch_weights.sv:228).
+# The AXI write channel is constant: this engine only reads memory.
+# At TH = 1, IWSIMD must equal SIMD and OWSIMD must equal PE*SIMD
+# (fetch_weights.sv:381-382). At TH > 1, OWSIMD must equal IWSIMD
+# (fetch_weights.sv:388). No RTL guard enforces these datapath relations;
+# a mismatched IWSIMD or OWSIMD elaborates and streams zero-padded weights.
+# The read-channel inputs are responses the engine waits for: at their ties,
+# which state an unconnected bus, it fetches nothing.
+# Accepted tuples require (N_OUTSTANDING-1)*BURST_LEN >= 64: the
+# paced credit value at axi_dma_rd_u.sv:229 must have at least 8 bits
+# for take[7:0] at :234. No RTL guard enforces the product. Vivado
+# fails smaller products in that part-select; no refusal is claimed here.
+clock	aclk
+reset	aresetn	-clock aclk
+pin	m_done	out	-clock aclk
+pin	m_axi_ddr_araddr	out	-clock aclk
+pin	m_axi_ddr_arburst	out	-clock aclk
+pin	m_axi_ddr_arcache	out	-clock aclk
+pin	m_axi_ddr_arid	out	-clock aclk
+pin	m_axi_ddr_arlen	out	-clock aclk
+pin	m_axi_ddr_arlock	out	-clock aclk
+pin	m_axi_ddr_arprot	out	-clock aclk
+pin	m_axi_ddr_arsize	out	-clock aclk
+pin	m_axi_ddr_arready	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_arvalid	out	-clock aclk
+pin	m_axi_ddr_awaddr	out	-clock aclk
+pin	m_axi_ddr_awburst	out	-clock aclk
+pin	m_axi_ddr_awcache	out	-clock aclk
+pin	m_axi_ddr_awid	out	-clock aclk
+pin	m_axi_ddr_awlen	out	-clock aclk
+pin	m_axi_ddr_awlock	out	-clock aclk
+pin	m_axi_ddr_awprot	out	-clock aclk
+pin	m_axi_ddr_awsize	out	-clock aclk
+pin	m_axi_ddr_awready	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_awvalid	out	-clock aclk
+pin	m_axi_ddr_rdata	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_rid	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_rlast	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_rresp	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_rready	out	-clock aclk
+pin	m_axi_ddr_rvalid	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_wdata	out	-clock aclk
+pin	m_axi_ddr_wlast	out	-clock aclk
+pin	m_axi_ddr_wstrb	out	-clock aclk
+pin	m_axi_ddr_wready	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_wvalid	out	-clock aclk
+pin	m_axi_ddr_bid	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_bresp	in	-clock aclk	-tie {0}
+pin	m_axi_ddr_bready	out	-clock aclk
+pin	m_axi_ddr_bvalid	in	-clock aclk	-tie {0}
+stream	s_idx	receiver	-pins {tdata s_idx_tdata tvalid s_idx_tvalid tready s_idx_tready}	-clock aclk
+# Unused inputs: s_idx_tdata = 0, s_idx_tvalid = 0.
+stream	axis_dma	transmitter	-pins {tdata axis_dma_tdata tvalid axis_dma_tvalid tready axis_dma_tready}	-clock aclk
+# Unused inputs: axis_dma_tready = 1.
+stream	axis_dwc	receiver	-pins {tdata axis_dwc_tdata tvalid axis_dwc_tvalid tready axis_dwc_tready}	-clock aclk
+# Unused inputs: axis_dwc_tdata = 0, axis_dwc_tvalid = 0.
+stream	m_axis	transmitter	-pins {tdata m_axis_tdata tvalid m_axis_tvalid tready m_axis_tready}	-clock aclk
+# Unused inputs: m_axis_tready = 1.
+pin	base_address	in	-clock aclk	-tie {0}

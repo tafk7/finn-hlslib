@@ -1,0 +1,11 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Pad: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Pad {adds borders of a value around an H x W x CF frame, and rows and columns between its own}
+	reset {the position in the padded frame}
+	execute pad -reads src -writes dst -takes pad_val {pad_val is zero where it is left out}

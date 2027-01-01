@@ -1,0 +1,15 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	split: the uses the compiler takes and those it refuses, by which
+#	split.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Split
+	case three -bind {C {{3} {1} {2}}} -calls destinations {src {hls::stream<tensor<ap_int<4>, 2>>} \
+		dst {{hls::stream<tensor<ap_int<4>, 2>>} {hls::stream<tensor<ap_int<4>, 2>>} {hls::stream<tensor<ap_int<4>, 2>>}}}
+	case alike -bind {C {{3} {1}}} -calls array {src {hls::stream<ap_uint<8>>} dst {hls::stream<ap_uint<8>>[2]}}
+	case too_few -from three -operands {dst {{hls::stream<tensor<ap_int<4>, 2>>} {hls::stream<tensor<ap_int<4>, 2>>}}} -refused {a destination for each number}
+	case nothing -from three -bind {C {{3} {0} {2}}} -refused {the header's own bound: a turn gives a beat}

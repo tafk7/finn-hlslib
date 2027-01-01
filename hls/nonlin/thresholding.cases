@@ -1,0 +1,22 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	thresholding: the uses the compiler takes and those it refuses, by which
+#	thresholding.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Thresholding
+	case one_set -bind {N {1} C {2} PE {1} TT {ap_int<8>} WR {false}} -init {{ { {{ { {-3, 5} } }} } }} \
+		-calls fixed {src {hls::stream<tensor<ap_int<8>, 1>>} dst {hls::stream<tensor<ap_uint<1>, 1>>}}
+	case two_sets -bind {N {1} C {2} PE {1} TT {ap_int<8>} WR {false} BIAS {0} SETS {2}} -init {{ { {{ { {-3, 5, 0, 1} } }} } }} \
+		-calls fixed_sets {src {hls::stream<tensor<ap_int<8>, 1>>} sel {hls::stream<finn::thresholding_set_t<2>>} dst {hls::stream<tensor<ap_uint<1>, 1>>}}
+	case written -bind {N {1} C {2} PE {1} TT {ap_int<8>} WR {true}} -init {{ { {{ { {-3, 5} } }} } }} \
+		-calls writable {src {hls::stream<tensor<ap_int<8>, 1>>} dst {hls::stream<tensor<ap_uint<1>, 1>>} \
+			cfg {hls::stream<finn::thresholding_cfg<1, 2, 1, ap_int<8>>>} rsp {hls::stream<ap_int<8>>}}
+	case written_sets -bind {N {1} C {2} PE {1} TT {ap_int<8>} WR {true} BIAS {0} SETS {2}} -init {{ { {{ { {-3, 5, 0, 1} } }} } }} \
+		-calls writable_sets {src {hls::stream<tensor<ap_int<8>, 1>>} sel {hls::stream<finn::thresholding_set_t<2>>} dst {hls::stream<tensor<ap_uint<1>, 1>>} \
+			cfg {hls::stream<finn::thresholding_cfg<1, 2, 1, ap_int<8>, 2>>} rsp {hls::stream<ap_int<8>>}}
+	case fixed_configured -from written -bind {WR {false}} -refused {the header's own bound: fixed thresholds take no configuration}
+	case threshold_kind -from one_set -bind {TT {8}} -refused {TT is a type}

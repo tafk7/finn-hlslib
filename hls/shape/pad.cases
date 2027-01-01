@@ -1,0 +1,15 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	pad: the uses the compiler takes and those it refuses, by which
+#	pad.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Pad
+	case borders -bind {T {tensor<ap_int<8>, 2>} H {4} W {5} CF {3} PAD_N {1} PAD_E {2} PAD_S {0} PAD_W {1} SY {1} SX {1} EAGER {true}} \
+		-calls pad {src {hls::stream<tensor<ap_int<8>, 2>>} dst {hls::stream<tensor<ap_int<8>, 2>>}}
+	case value -bind {T {ap_uint<16>} H {4} W {5} CF {3} PAD_N {1}} \
+		-calls pad {src {hls::stream<ap_uint<16>>} dst {hls::stream<ap_uint<16>>} pad_val {ap_uint<16>}}
+	case value_stream -from value -operands {pad_val {hls::stream<ap_uint<16>>}} -refused {the value is no stream}

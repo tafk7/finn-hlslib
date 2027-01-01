@@ -1,0 +1,17 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dwc_axi: the cases at which the tools elaborate the top, by which
+#	dwc_axi.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+# The first case, where the reset's level is attested, converts: at equal widths
+# the valid follows the input in reset.
+case	base	{IBITS {8} OBITS {16}}	-widths {s_axis_tdata {8} m_axis_tdata {16}}
+case	obits	{OBITS {32}}	-from base	-widths {s_axis_tdata {8} m_axis_tdata {32}}
+
+case general {IBITS {24} OBITS {16}} -from base -widths {s_axis_tdata {24} m_axis_tdata {16}}
+case nonbyte {IBITS {3} OBITS {5}} -from base -widths {s_axis_tdata {8} m_axis_tdata {8}}
+case equal {IBITS {16} OBITS {16}} -from base -widths {s_axis_tdata {16} m_axis_tdata {16}}

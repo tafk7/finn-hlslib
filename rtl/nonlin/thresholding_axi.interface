@@ -1,0 +1,46 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	thresholding_axi: the parameters an instantiator binds and every pin,
+#	held to the tools' elaboration by ./run_tests.sh interface nonlin/thresholding_axi.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	WI	{int unsigned}
+# the kernel's threshold precision KT is WT, which thresholding's check requires
+# within [1, K] (K, the larger of WI and WT, holds it whatever WT); at WT 0 both
+# tools stop on a limit of their own in the AXI-lite fold before that check, so no
+# bound is stated and the guard is listed below
+param	WT	{int unsigned}
+param	N	{int unsigned}
+# thresholding refuses a channel count C that is not a multiple of PE
+param	C	{int unsigned}	-default
+param	PE	{int unsigned}	-default
+param	CMP	string	-values {"cmp_ufixed_t" "cmp_sfixed_t" "cmp_float_t"}
+param	BIAS	int	-default
+param	SETS	{int unsigned}	-default
+# <THRESHOLDS_PATH>threshs_<pe>_<stage>.dat initialize the thresholds
+param	THRESHOLDS_PATH	untyped	-default	-opens prefix	-missing ignored
+param	USE_AXILITE	bit
+param	DEPTH_TRIGGER_URAM	{int unsigned}	-default
+param	DEPTH_TRIGGER_BRAM	{int unsigned}	-default
+param	DEEP_PIPELINE	bit	-default
+param	O_BITS	{int unsigned}	-default
+
+clock	ap_clk
+reset	ap_rst_n
+reset_edges	1	-known measured \
+	{nonlin/thresholding.sv: its valid chain is reset, and its data is read only behind it}
+# the thresholds over AXI-Lite; its pins are there whatever USE_AXILITE
+axilite	-absent {AWPROT ARPROT}
+# the threshold set of each input, ignored where SETS < 2
+stream	s_axis_set	receiver
+stream	s_axis	receiver
+stream	m_axis	transmitter
+
+# Guards the format cannot state, each with the lines that enforce it
+unstated	relation	{C PE}	{thresholding.sv:100}	{C is a multiple of PE}
+unstated	relation	{O_BITS N BIAS}	{thresholding.sv:108}	{O_BITS holds N + BIAS + 1 values, signed where BIAS is negative}
+unstated	relation	{WT WI}	{thresholding_axi.sv:181 thresholding.sv:104}	{the threshold precision KT, which is WT, lies within 1 and K, the larger of WI and WT}
+unstated	relation	{WI WT CMP}	{thresholding.sv:141}	{the comparison precision of the policy CMP at the larger of WI and WT is at most that width}

@@ -1,0 +1,27 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	memstream_axi: the cases at which the tools elaborate the top, by which
+#	memstream_axi.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+case	base	{SETS {3} DEPTH {16} WIDTH {32}} \
+	-widths {m_axis_0_tdata {32} s_axis_0_tdata {8} awaddr {8} araddr {8} wdata {32} rdata {32}}
+case	sets	{SETS {1}}	-from base \
+	-widths {m_axis_0_tdata {32} s_axis_0_tdata {8} awaddr {6} araddr {6} wdata {32} rdata {32}}
+case	depth	{DEPTH {64}}	-from base \
+	-widths {m_axis_0_tdata {32} s_axis_0_tdata {8} awaddr {10} araddr {10} wdata {32} rdata {32}}
+case	width	{WIDTH {48}}	-from base \
+	-widths {m_axis_0_tdata {48} s_axis_0_tdata {8} awaddr {9} araddr {9} wdata {32} rdata {32}}
+case	init	{INIT_FILE {"m.dat"}}	-from base \
+	-widths {m_axis_0_tdata {32} s_axis_0_tdata {8} awaddr {8} araddr {8} wdata {32} rdata {32}}
+case	ram	{RAM_STYLE {"block"}}	-from base \
+	-widths {m_axis_0_tdata {32} s_axis_0_tdata {8} awaddr {8} araddr {8} wdata {32} rdata {32}}
+case	pumped	{PUMPED_MEMORY {1}}	-from base \
+	-widths {m_axis_0_tdata {32} s_axis_0_tdata {8} awaddr {8} araddr {8} wdata {32} rdata {32}}
+case	fast	{HIGH_PERFORMANCE {1}}	-from base \
+	-widths {m_axis_0_tdata {32} s_axis_0_tdata {8} awaddr {8} araddr {8} wdata {32} rdata {32}}
+
+mismatch	memstream	config_address	{memstream_axi.sv:142 memstream_axi.sv:265}	{The backend truncates the upper bits of the 32-bit address.}

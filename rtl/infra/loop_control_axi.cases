@@ -1,0 +1,24 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	loop_control_axi: the cases at which the tools elaborate the top, by which
+#	loop_control_axi.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+# No refused case claims the DMA's credit relation, (N_OUTSTANDING_DMAS-1)*2048/
+# (DATA_BITS/8) >= 64: Vivado alone refuses it, with Synth 8-524, which the check
+# does not classify.
+
+case base {FM_ELEMS {8} N_LAYERS {2} ELEM_BITS {8} ILEN_BITS {16} OLEN_BITS {16} DATA_BITS {256} N_OUTSTANDING_DMAS {2}} -widths {m_axis_core_in_tdata {16} m_axis_core_in_fw_idx_tdata {16} s_axis_core_out_tdata {16} s_axis_core_out_fw_idx_tdata {16} s_axis_input_tdata {16} m_axis_output_tdata {16} base_address {64} m_axi_intermediate_frame_ARADDR {64} m_axi_intermediate_frame_AWADDR {64} m_axi_intermediate_frame_RDATA {256} m_axi_intermediate_frame_WDATA {256} m_axi_intermediate_frame_ARID {2} m_axi_intermediate_frame_AWID {2} m_axi_intermediate_frame_RID {2} m_axi_intermediate_frame_BID {2}}
+case with_base {HAS_BASE_ADDRESS {1} ADDRESS_OFFSET {64'h1_0000_1000}} -from base -widths {m_axis_core_in_tdata {16} m_axis_core_in_fw_idx_tdata {16} s_axis_core_out_tdata {16} s_axis_core_out_fw_idx_tdata {16} s_axis_input_tdata {16} m_axis_output_tdata {16} base_address {64} m_axi_intermediate_frame_ARADDR {64} m_axi_intermediate_frame_AWADDR {64} m_axi_intermediate_frame_RDATA {256} m_axi_intermediate_frame_WDATA {256}}
+case minimums {FM_ELEMS {1} N_LAYERS {1} ELEM_BITS {1} ILEN_BITS {1} OLEN_BITS {1}} -from base -widths {m_axis_core_in_tdata {1} m_axis_core_in_fw_idx_tdata {16} s_axis_core_out_tdata {1} s_axis_core_out_fw_idx_tdata {16} s_axis_input_tdata {1} m_axis_output_tdata {1} base_address {64} m_axi_intermediate_frame_ARADDR {64} m_axi_intermediate_frame_AWADDR {64} m_axi_intermediate_frame_RDATA {256} m_axi_intermediate_frame_WDATA {256}}
+case asymmetric {ILEN_BITS {32} OLEN_BITS {8}} -from base -widths {m_axis_core_in_tdata {32} m_axis_core_in_fw_idx_tdata {16} s_axis_core_out_tdata {8} s_axis_core_out_fw_idx_tdata {16} s_axis_input_tdata {32} m_axis_output_tdata {8} base_address {64} m_axi_intermediate_frame_ARADDR {64} m_axi_intermediate_frame_AWADDR {64} m_axi_intermediate_frame_RDATA {256} m_axi_intermediate_frame_WDATA {256}}
+case widths {IDX_BITS {8} ADDR_BITS {32} LEN_BITS {16} DATA_BITS {128} N_OUTSTANDING_DMAS {3}} -from base -widths {m_axis_core_in_tdata {16} m_axis_core_in_fw_idx_tdata {8} s_axis_core_out_tdata {16} s_axis_core_out_fw_idx_tdata {8} s_axis_input_tdata {16} m_axis_output_tdata {16} base_address {32} m_axi_intermediate_frame_ARADDR {32} m_axi_intermediate_frame_AWADDR {32} m_axi_intermediate_frame_RDATA {128} m_axi_intermediate_frame_WDATA {128}}
+case residual_bits {ELEM_BITS {3} ILEN_BITS {6} OLEN_BITS {6}} -from base -widths {m_axis_core_in_tdata {6} m_axis_core_in_fw_idx_tdata {16} s_axis_core_out_tdata {6} s_axis_core_out_fw_idx_tdata {16} s_axis_input_tdata {6} m_axis_output_tdata {6} base_address {64} m_axi_intermediate_frame_ARADDR {64} m_axi_intermediate_frame_AWADDR {64} m_axi_intermediate_frame_RDATA {256} m_axi_intermediate_frame_WDATA {256}}
+case multibeat {FM_ELEMS {40}} -from base -widths {m_axis_core_in_tdata {16} m_axis_core_in_fw_idx_tdata {16} s_axis_core_out_tdata {16} s_axis_core_out_fw_idx_tdata {16} s_axis_input_tdata {16} m_axis_output_tdata {16} base_address {64} m_axi_intermediate_frame_ARADDR {64} m_axi_intermediate_frame_AWADDR {64} m_axi_intermediate_frame_RDATA {256} m_axi_intermediate_frame_WDATA {256}}
+case frame_not_divisible {FM_ELEMS {7}} -from base -refused
+case input_not_divisible {ILEN_BITS {15}} -from base -refused
+case output_not_divisible {OLEN_BITS {15}} -from base -refused
+case dma_too_narrow {DATA_BITS {8}} -from base -refused

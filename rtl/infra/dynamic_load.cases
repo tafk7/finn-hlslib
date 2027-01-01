@@ -1,0 +1,25 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dynamic_load: the cases at which the tools elaborate the top, by which
+#	dynamic_load.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+case	base	{PE {2} SIMD {4} WEIGHT_WIDTH {8} MH {4} MW {8} N_REPS {1}} \
+	-widths {idat {16} odat {64}}
+case	pe	{PE {4}}	-from base \
+	-widths {idat {32} odat {128}}
+case	simd	{SIMD {2}}	-from base \
+	-widths {idat {16} odat {32}}
+case	ww	{WEIGHT_WIDTH {4}}	-from base \
+	-widths {idat {8} odat {32}}
+case	mh	{MH {8}}	-from base \
+	-widths {idat {16} odat {64}}
+case	mw	{MW {16}}	-from base \
+	-widths {idat {16} odat {64}}
+case	reps	{N_REPS {2}}	-from base \
+	-widths {idat {16} odat {64}}
+case	ram	{RAM_STYLE {"block"}}	-from base \
+	-widths {idat {16} odat {64}}

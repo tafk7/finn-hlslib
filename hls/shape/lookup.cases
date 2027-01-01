@@ -1,0 +1,18 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	lookup: the uses the compiler takes and those it refuses, by which
+#	lookup.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Lookup
+	case table -bind {NumEmbeddings {4} EmbeddingDim {2} InputType {ap_uint<2>} EmbeddingType {ap_int<8>}} \
+		-calls embedded {in {hls::stream<tensor<ap_uint<2>, 1>>} out {hls::stream<tensor<ap_int<8>, 2>>} embeddings {tensor<ap_int<8>, 2> const[4]}}
+	case streamed_table -from table -operands {embeddings {hls::stream<tensor<ap_int<8>, 2>>}} -refused {the table is no stream}
+
+class LookupExt
+	case table -bind {EmbeddingSize {4} EmbeddingAlign {2} T_SRC {ap_uint<8>} T_DST {ap_uint<32>}} \
+		-calls external {in0 {hls::stream<ap_uint<8>>} out {hls::stream<ap_uint<32>>} mem {ap_uint<32> const*} size {unsigned} oob_count {unsigned} oob_irq {bool}}
+	case streamed_table -from table -operands {mem {hls::stream<ap_uint<32>>}} -refused {the memory is no stream}

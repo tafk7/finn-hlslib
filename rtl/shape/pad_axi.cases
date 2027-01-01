@@ -1,0 +1,28 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	pad_axi: the cases at which the tools elaborate the top, by which
+#	pad_axi.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+tie C {5} -with {PE {5}}
+tie PE {3} -with {C {6}}
+tie TOKENS {1} -with {PAD_N {0} PAD_S {0}}
+
+case base {C {4} PE {2} W {7} IH {2} IW {3} PAD_N {1} PAD_S {1} PAD_W {1} PAD_E {1}} -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case lazy {EAGER {0}} -from base -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case value {PAD_VALUE {7'h55}} -from base -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case width {W {9}} -from base -widths {s_axis_input_tdata {18} m_axis_output_tdata {18}}
+case parallel {PE {4}} -from base -widths {s_axis_input_tdata {28} m_axis_output_tdata {28}}
+case three_lanes {C {6} PE {3}} -from base -widths {s_axis_input_tdata {21} m_axis_output_tdata {21}}
+case minimums {C {1} PE {1} W {1} IH {1} IW {1}} -from base -widths {s_axis_input_tdata {1} m_axis_output_tdata {1}}
+case tokens {TOKENS {1} PAD_N {0} PAD_S {0} PAD_W {2} TOKENS_W {56'h123456789abcde} TOKENS_E {28'h1234567}} -from base -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case tokens_lazy {EAGER {0}} -from tokens -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case tokens_1d {IH {1}} -from tokens -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case west_only {PAD_E {0}} -from tokens -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case east_only {PAD_W {0} TOKENS_W {28'h0}} -from tokens -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case rows_only {PAD_W {0} PAD_E {0}} -from base -widths {s_axis_input_tdata {14} m_axis_output_tdata {14}}
+case bad_folding {PE {3}} -from base -refused
+case token_rows {PAD_N {1}} -from tokens -refused

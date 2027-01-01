@@ -1,0 +1,16 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	crop: the uses the compiler takes and those it refuses, by which
+#	crop.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Crop
+	case borders -bind {T {tensor<ap_int<8>, 4>} H {5} W {7} CF {2} CROP_N {1} CROP_E {2} CROP_S {1} CROP_W {3}} \
+		-calls crop {src {hls::stream<tensor<ap_int<8>, 4>>} dst {hls::stream<tensor<ap_int<8>, 4>>}}
+	case beat_kind -from borders -bind {T {4}} -refused {T is a type}
+	case extent_kind -from borders -bind {H {ap_uint<5>}} -refused {H is a number}
+	case too_small -from borders -bind {CROP_N {4}} -refused {the header's own bound: nothing of the height is left}
+	case beat -from borders -operands {src {hls::stream<tensor<ap_int<8>, 2>>}} -refused {the streams carry T}

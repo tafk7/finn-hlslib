@@ -1,0 +1,13 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dup: the uses the compiler takes and those it refuses, by which
+#	dup.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Dup
+	case three -calls destinations {src {hls::stream<ap_uint<8>>} dst {{hls::stream<ap_uint<8>>} {hls::stream<ap_uint<8>>} {hls::stream<ap_uint<8>>}}}
+	case alike -calls array {src {hls::stream<ap_uint<8>>} dst {hls::stream<ap_uint<8>>[2]}}
+	case source -from three -operands {src {ap_uint<8>}} -refused {the source is a stream}

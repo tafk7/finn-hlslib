@@ -1,0 +1,11 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Crop: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Crop {drops the beats of an H x W x CF frame outside its borders}
+	reset {the position in the frame}
+	execute crop -reads src -writes dst {}

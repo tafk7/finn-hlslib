@@ -1,0 +1,24 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	crop: the cases at which the tools elaborate the top, by which
+#	crop.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+tie CROP_N {3} -with {H {5}}
+tie CROP_W {3} -with {W {5}}
+
+case	base	{H {4} W {4} CF {1} DATA_WIDTH {8} CROP_N {1}}	-widths {idat {8} odat {8}}
+case	h	{H {6}}	-from base	-widths {idat {8} odat {8}}
+case	w	{W {6}}	-from base	-widths {idat {8} odat {8}}
+case	cf	{CF {2}}	-from base	-widths {idat {8} odat {8}}
+case	width	{DATA_WIDTH {12}}	-from base	-widths {idat {12} odat {12}}
+case	n	{CROP_N {0} CROP_E {1} CROP_S {1} CROP_W {1}}	-from base	-widths {idat {8} odat {8}}
+case	e	{CROP_E {0}}	-from base	-widths {idat {8} odat {8}}
+case	s	{CROP_S {0}}	-from base	-widths {idat {8} odat {8}}
+case	w_crop	{CROP_W {0}}	-from base	-widths {idat {8} odat {8}}
+
+case h_min {H {1} CROP_N {0} CROP_S {0} CROP_E {0} CROP_W {0}} -from base	-widths {idat {8} odat {8}}
+case w_min {W {1} CROP_N {0} CROP_S {0} CROP_E {0} CROP_W {0}} -from base	-widths {idat {8} odat {8}}

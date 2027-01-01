@@ -1,0 +1,14 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	utils: the uses the compiler takes and those it refuses, by which
+#	utils.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Move
+	case beats -calls move {src {hls::stream<ap_uint<8>>} dst {hls::stream<ap_uint<8>>}}
+	case defaults -calls move {src {hls::stream<ap_fixed<8, 4>>} dst {hls::stream<ap_fixed<8, 4, AP_TRN, AP_WRAP, 0>>}}
+	case rounding -from defaults -operands {dst {hls::stream<ap_fixed<8, 4, AP_RND>>}} -refused {a rounding mode of its own makes a type of its own}
+	case types -from beats -operands {dst {hls::stream<ap_uint<9>>}} -refused {both streams carry one type}

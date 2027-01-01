@@ -1,0 +1,13 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Requant: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Requant {scales, shifts, rounds and saturates each channel}
+	reset {the channel fold}
+	execute requant -reads in -writes out -takes params {}
+
+type RequantParams {the scales, then the biases, each indexed by the channel in the beat and then by the fold (params)}

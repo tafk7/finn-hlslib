@@ -1,0 +1,23 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dwc_axi: parameters and pins, held to the tools
+#	by ./run_tests.sh interface shape/dwc_axi.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+# vpc checks PI=IBITS, PO=OBITS and N=IBITS*OBITS for nonzero values.
+param	IBITS	{int unsigned}	-min 1
+param	OBITS	{int unsigned}	-min 1
+
+unstated relation {IBITS OBITS} {dwc_axi.sv:30 vpc.sv:57} {vpc requires its N = IBITS*OBITS unsigned product to be nonzero}
+
+clock	ap_clk
+# At IBITS = OBITS, vpc is combinational and reset does not clear
+# m_axis_tvalid (dwc_axi.sv:30, vpc.sv:92-99).
+reset	ap_rst_n
+reset_edges	1	-known measured \
+	{shape/dwc.sv: its counters and valid bits are reset}
+stream	s_axis	receiver
+stream	m_axis	transmitter

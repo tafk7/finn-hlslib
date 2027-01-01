@@ -1,0 +1,19 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	axilite_stream_axi: the cases at which the tools elaborate the top, by which
+#	axilite_stream_axi.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+tie	IP_ADDR_WIDTH	{11}	-with {ADDR_WIDTH {16}}	-from base
+
+case	base	{ADDR_WIDTH {12} IP_DATA_WIDTH {32}} \
+	-widths {s_axilite_AWADDR {12} m_axis_req_tdata {48} s_axis_rsp_tdata {32} s_axilite_ARADDR {12} s_axilite_WDATA {32} s_axilite_RDATA {32}}
+case	addr	{ADDR_WIDTH {16} IP_ADDR_WIDTH {10}}	-from base \
+	-widths {s_axilite_AWADDR {16} s_axilite_ARADDR {16} s_axilite_WDATA {32} s_axilite_RDATA {32} m_axis_req_tdata {48} s_axis_rsp_tdata {32}}
+case	data	{IP_DATA_WIDTH {8}}	-from base \
+	-widths {s_axilite_AWADDR {12} s_axilite_ARADDR {12} s_axilite_WDATA {32} s_axilite_RDATA {32} m_axis_req_tdata {24} s_axis_rsp_tdata {8}}
+case	ip_addr	{IP_ADDR_WIDTH {4}}	-from base \
+	-widths {s_axilite_AWADDR {12} s_axilite_ARADDR {12} s_axilite_WDATA {32} s_axilite_RDATA {32} m_axis_req_tdata {40} s_axis_rsp_tdata {32}}

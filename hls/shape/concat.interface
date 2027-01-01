@@ -1,0 +1,13 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Concat: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Concat {takes C beats of each source in turn}
+	pack C -each {beats} -per src -require {{beats >= 1}} {the beats taken of each source, in the sources' order}
+	reset {the source whose turn it is, and the beats still to take of it}
+	execute sources -reads src -writes dst -where {src {hls::stream<TI>...}} {sources of any types that convert to the destination's}
+	execute array -reads src -writes dst -where {src {hls::stream<TI>[]}} {sources of one type}

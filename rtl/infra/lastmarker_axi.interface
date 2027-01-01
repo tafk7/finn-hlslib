@@ -1,0 +1,30 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	lastmarker_axi: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	DIRECTION_OUT	bit
+param	NUM_ITERS	{int unsigned}	-default
+param	DATA_WIDTH	{int unsigned}
+
+# Unused inputs: s_axis_tdata, s_axis_tvalid and s_axis_tlast = 0;
+# m_axis_tready = 1. Stream lines have no per-input tie option.
+clock	ap_clk
+# Interim pin form: active-low synchronous reset restores only the
+# TLAST counter when DIRECTION_OUT != 0 and NUM_ITERS > 1 (:41-46).
+# m_axis_tvalid follows s_axis_tvalid combinationally and is not cleared
+# by this reset (lastmarker_axi.sv:35). The reset form cannot scope a
+# reset to named state, so it cannot state this counter-only behavior.
+# A consumer connects ap_rst_n to its reset net and never ties it; the
+# inactive tie below is only for an unused pin in standalone checking.
+pin	ap_rst_n	in	-clock ap_clk	-tie {1}
+reset_edges	1	-known measured \
+	{infra/lastmarker_axi.sv: its one beat counter is reset}
+# s_axis_tlast is never read at any binding. At DIRECTION_OUT = 0,
+# m_axis_tlast is driven unknown; otherwise it marks every NUM_ITERS beat.
+# Both data buses are rounded up to whole bytes.
+stream	s_axis	receiver	-with {tlast}
+stream	m_axis	transmitter	-with {tlast}

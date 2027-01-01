@@ -1,0 +1,21 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dotp: the uses the compiler takes and those it refuses, by which
+#	dotp.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Dotp
+	case streamed -bind {PE {2} SIMD {3} WMEM {4} TA {ap_int<16>}} -calls streamed_dense {wgt {hls::stream<tensor<ap_int<4>, 2, 3>>} \
+		src {hls::stream<flit_t<tensor<ap_int<8>, 3>>>} dst {hls::stream<tensor<ap_int<16>, 2>>}}
+	case streamed_lanes -bind {PE {2} SIMD {3} WMEM {4} TA {ap_int<16>}} -calls streamed_depthwise {wgt {hls::stream<tensor<ap_int<4>, 2, 3>>} \
+		src {hls::stream<flit_t<tensor<ap_int<8>, 3, 2>>>} dst {hls::stream<tensor<ap_int<16>, 2>>}}
+	case embedded -bind {PE {2} SIMD {3} WMEM {4} TA {ap_int<16>} TR {ap_resource_lut}} -calls embedded_dense {wgt {ap_int<4> const[4][2][3]} \
+		src {hls::stream<flit_t<tensor<ap_int<8>, 3>>>} dst {hls::stream<tensor<ap_int<16>, 2>>}}
+	case embedded_lanes -bind {PE {2} SIMD {3} WMEM {4} TA {ap_int<16>} TR {ap_resource_dsp}} -calls embedded_depthwise {wgt {ap_int<4> const[4][2][3]} \
+		src {hls::stream<flit_t<tensor<ap_int<8>, 3, 2>>>} dst {hls::stream<tensor<ap_int<16>, 2>>}}
+	case resource -from streamed -bind {TR {ap_int<8>}} -refused {a resource is one of three classes}
+	case lanes -from streamed -operands {src {hls::stream<flit_t<tensor<ap_int<8>, 3, 3>>>}} -refused {a beat has PE lanes or none}
+	case unmarked -from streamed -operands {src {hls::stream<tensor<ap_int<8>, 3>>}} -refused {the activations' beats are flits}

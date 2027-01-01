@@ -1,0 +1,12 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	InputGen: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class InputGen {buffers a frame and replays it by a loop nest}
+	pack V -lead {words} -each {count stride} -require {{count >= 1}} {the beats of a frame, then of each loop, the outermost first, how often it runs and how many beats further each run starts}
+	reset {the loops' counters, the buffer's pointers and the beats read ahead}
+	execute replay -reads src -writes dst {dst carries flit_t<T> where M names a loop, whose last run its beats mark, and T where M is negative}

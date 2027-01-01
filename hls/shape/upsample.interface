@@ -1,0 +1,12 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	UpsampleNN: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class UpsampleNN {repeats the elements of a frame of any number of dimensions, nearest neighbour}
+	pack V -each {in out} -require {{in >= 1} {out >= in}} {each dimension's size in the input and in the output, the slowest first}
+	reset {the loops' counters and the buffer's pointers}
+	execute upsample -reads src -writes dst {}

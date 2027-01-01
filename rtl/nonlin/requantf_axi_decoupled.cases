@@ -1,0 +1,18 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	requantf_axi_decoupled: the cases at which the tools elaborate the top, by which
+#	requantf_axi_decoupled.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+tie PE {3} -with {C {6}}
+
+case	base	{N {8} C {4} PE {2}}	-part xcvc1902-vsva2197-2MP-e-S	-widths {s_axis_tdata {64} s_params_tdata {128} m_axis_tdata {16}}
+case	pe	{PE {4}}	-from base	-widths {s_axis_tdata {128} s_params_tdata {256} m_axis_tdata {32}}
+case	n	{N {12}}	-from base	-widths {s_axis_tdata {64} s_params_tdata {128} m_axis_tdata {24}}
+case	c	{C {8}}	-from base	-widths {s_axis_tdata {64} s_params_tdata {128} m_axis_tdata {16}}
+case	signed_out	{SIGNED_OUT {1}}	-from base	-widths {s_axis_tdata {64} s_params_tdata {128} m_axis_tdata {16}}
+case	behavioral	{FORCE_BEHAVIORAL {1}}	-from base	-views {simulation}	-widths {s_axis_tdata {64} s_params_tdata {128} m_axis_tdata {16}}
+case	defaults	{}	-from base	-omit {PE}	-widths {s_axis_tdata {32} s_params_tdata {64} m_axis_tdata {8}}

@@ -1,0 +1,12 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	int_to_fp32: the cases at which the tools elaborate the top, by which
+#	int_to_fp32.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+case	base	{WIDTH {8} SIGNED {1}}	-widths {ival {8} fval {32}}
+case	width	{WIDTH {12}}	-from base	-widths {ival {12} fval {32}}
+case	unsigned	{SIGNED {0}}	-from base

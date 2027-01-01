@@ -1,0 +1,11 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	LayerNorm: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class LayerNorm {gives vectors of N elements a mean of 0 and a variance of 1}
+	reset {each stage's counters, sums and valid flags}
+	execute vectors -reads src -writes dst -takes eps {a dataflow region of its own; eps is added to the variance, 1e-5 where it is left out}

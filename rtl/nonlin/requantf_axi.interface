@@ -1,0 +1,33 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	requantf_axi: parameters and pins, held to the tools
+#	by ./run_tests.sh interface nonlin/requantf_axi.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	N	{int unsigned}	-min 1
+param	C	{int unsigned}
+param	PE	{int unsigned}	-default	-min 1
+param	SCALES	shortreal	-dims {PE C/PE}
+param	BIASES	shortreal	-dims {PE C/PE}
+param	SIGNED_OUT	bit	-default
+param	FORCE_BEHAVIORAL	bit	-default	-synthesis {0}
+
+unstated relation {C PE} {requantf_axi.sv:43 requantf.sv:73} {CF = C/PE must satisfy CF*PE == C}
+
+# Synthesis requires a device with DSPFP32, as in the Versal case parts.
+
+# The floating-point clip is exact only for N <= 24; larger widths have
+# no guard and exceed the single-precision significand.
+
+# Data lane 0 occupies the least significant bits of each stream word.
+# SCALES and BIASES are indexed by lane, then the channel fold C/PE.
+
+clock	ap_clk
+reset	ap_rst_n
+reset_edges	1	-known measured \
+	{nonlin/requantf.sv: its valid chain is reset, and its data is read only behind it}
+stream	s_axis	receiver
+stream	m_axis	transmitter

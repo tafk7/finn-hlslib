@@ -1,0 +1,15 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	concat: the uses the compiler takes and those it refuses, by which
+#	concat.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Concat
+	case three -bind {C {{3} {1} {2}}} -calls sources {dst {hls::stream<tensor<ap_int<6>, 2>>} \
+		src {{hls::stream<tensor<ap_int<4>, 2>>} {hls::stream<tensor<ap_int<6>, 2>>} {hls::stream<tensor<ap_uint<3>, 2>>}}}
+	case alike -bind {C {{3} {1}}} -calls array {dst {hls::stream<ap_uint<8>>} src {hls::stream<ap_uint<8>>[2]}}
+	case too_few -from three -operands {src {{hls::stream<tensor<ap_int<4>, 2>>} {hls::stream<tensor<ap_int<6>, 2>>}}} -refused {a source for each number}
+	case nothing -from three -bind {C {{3} {0} {2}}} -refused {the header's own bound: a turn takes a beat}

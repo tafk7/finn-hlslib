@@ -1,0 +1,13 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	layernorm: the uses the compiler takes and those it refuses, by which
+#	layernorm.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class LayerNorm
+	case floats -bind {N {8} TI {float} TO {float} SIMD {2}} \
+		-calls vectors {src {hls::stream<tensor<float, 2>>} dst {hls::stream<tensor<float, 2>>} eps {float}}
+	case uneven -from floats -bind {N {7}} -refused {the header's own bound: SIMD divides N}

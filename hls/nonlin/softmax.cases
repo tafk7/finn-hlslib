@@ -1,0 +1,13 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	softmax: the uses the compiler takes and those it refuses, by which
+#	softmax.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class SoftMax
+	case bytes -bind {TI {ap_int<8>} TO {float} N {12} SIMD {2}} \
+		-calls vectors {src {hls::stream<tensor<ap_int<8>, 2>>} dst {hls::stream<tensor<float, 2>>}}
+	case integers -from bytes -bind {TO {ap_int<8>}} -refused {the header's own bound: the result is a floating-point number}

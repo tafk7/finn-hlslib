@@ -1,0 +1,36 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	the DMA kernels: what a user of the classes binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+# numReps repetitions of numBytes: a memory's words are beats of T.
+class Mem2Stream {reads numBytes of a memory}
+	stateless {a call moves the whole block}
+	execute read -reads in -writes out {}
+
+class Stream2Mem {writes numBytes to a memory}
+	stateless {a call moves the whole block}
+	execute write -reads in -writes out {}
+
+class Mem2StreamBatch {reads numReps blocks that follow each other in a memory}
+	stateless {a call moves every block}
+	execute read -reads in -writes out -takes numReps {}
+
+class Stream2MemBatch {writes numReps blocks that follow each other in a memory}
+	stateless {a call moves every block}
+	execute write -reads in -writes out -takes numReps {}
+
+class Mem2StreamBatchExternalWmem {reads one block of a memory numReps times}
+	stateless {a call moves every repetition}
+	execute replay -reads in -writes out -takes numReps {}
+
+class Qdma2StreamBatch {takes numReps frames of NumTotal words from a QDMA stream}
+	stateless {a call moves every frame}
+	execute strip -reads in -writes out -takes numReps {}
+
+class Stream2QdmaBatch {gives numReps frames of NumTotal words to a QDMA stream, the last word of each marked}
+	stateless {a call moves every frame}
+	execute add -reads in -writes out -takes numReps {}

@@ -1,0 +1,11 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	SoftMax: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class SoftMax {the softmax of vectors of N elements}
+	reset {each stage's counters and the largest element so far}
+	execute vectors -reads src -writes dst {a dataflow region of its own}

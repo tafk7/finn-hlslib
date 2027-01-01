@@ -1,0 +1,26 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	softmaxf: parameters and pins, held to the tools
+#	by ./run_tests.sh interface nonlin/softmaxf.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	N	{int unsigned}	-min 1	-max 4294967294
+param	SIMD	{int unsigned}	-min 1
+param	NR_ITERS	{int unsigned}	-default	-min 1	-max 4
+param	TI_WIDTH	{int unsigned}	-default	-values {32}
+
+unstated relation {N SIMD} {softmaxf.sv:60} {SIMD must divide N}
+
+# Synthesis requires a device with DSPFP32, as in the Versal case parts.
+
+# Data lane 0 occupies the least significant bits of each stream word.
+
+clock	clk
+reset	rst	-clock clk	-active high
+stream	i	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock clk
+stream	o	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
+
+# Unused inputs: idat = 0, ivld = 0, ordy = 1.

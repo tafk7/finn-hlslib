@@ -1,0 +1,199 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dotprod: the cases at which the tools elaborate the top, by which
+#	dotprod.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+# The compressor trees (COMPRESSOR) and the fabric dot products (FABRIC) are
+# options of the closure: the plain cases take neither, the compressor and
+# fabric cases take theirs and stage the schedule cache they name
+# (dotprod_cache.py), and each withheld case is the same binding without its
+# option, refused for want of the option's unit beside its accepted parent.
+
+# Plain: the DSP dot products, neither option
+case	fc	{VERSION {1} DEPTHWISE {0} PE {2} SIMD {4} LANES {1} TH {1} WSIMD {8} SEGMENTLEN {0}
+		ACTIVATION_WIDTH {4} WEIGHT_WIDTH {4} ACCU_WIDTH {16} NARROW_WEIGHTS {0}
+		SIGNED_ACTIVATIONS {1} PUMPED_COMPUTE {0} C {12} E {4} IH {1} IW {1}
+		CROP_N {0} CROP_E {0} CROP_S {0} CROP_W {0} PAD_N {0} PAD_E {0} PAD_S {0} PAD_W {0}
+		PAD_VALUE {0} FM_SIZE {3} D {2} DIMS {'{3, 3}} COEFS {'{0, 1}} LAST_MASK {2}}	\
+	-part xc7z020clg400-1	-options {}	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+case	fc_narrow	{NARROW_WEIGHTS {1}}	-from fc	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+# the read nest at its defaults: one level of one element, tlast on every beat (D
+# omitted alone leaves fc's LAST_MASK 2 selecting a level beyond D 1)
+case	fc_nest_defaults	{}	-from fc	-omit {FM_SIZE D DIMS COEFS LAST_MASK}	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+case	dw_lanes	{VERSION {1} DEPTHWISE {1} PE {2} SIMD {1} LANES {2} TH {1} WSIMD {2} SEGMENTLEN {0}
+		ACTIVATION_WIDTH {3} WEIGHT_WIDTH {4} ACCU_WIDTH {10} NARROW_WEIGHTS {0}
+		SIGNED_ACTIVATIONS {0} PUMPED_COMPUTE {0} C {4} E {2} IH {6} IW {8}
+		CROP_N {0} CROP_E {0} CROP_S {0} CROP_W {0} PAD_N {0} PAD_E {1} PAD_S {0} PAD_W {1}
+		PAD_VALUE {0} FM_SIZE {120} D {5} DIMS {'{4, 2, 2, 3, 3}} COEFS {'{20, 8, 1, 20, 2}}
+		LAST_MASK {24} LANE_COEF {4} NB {2} K {4} SKEW {0} Q {1} G {2} PHASE {2} ROW_OR {0}
+		ADDR_REG {0} CAP {92} REORDER {1} R_FM_SIZE {4} R_D {2} R_DIMS {'{2, 2}}
+		R_COEFS {'{1, 2}} R_I {2} R_NB {2} R_K {1} R_SKEW {0} R_Q {1} R_G {2} R_PHASE {2}
+		R_ROW_OR {1} R_ADDR_REG {0} R_CAP {5}}	\
+	-part xc7z020clg400-1	-options {}	\
+	-widths {s_axis_weights_tdata {8} s_axis_input_tdata {8} m_axis_output_tdata {24}}
+case	dw_lanes_dsp58	{VERSION {3} SEGMENTLEN {1}}	-from dw_lanes	-part xcvc1902-vsva2197-2MP-e-S	\
+	-widths {s_axis_weights_tdata {8} s_axis_input_tdata {8} m_axis_output_tdata {24}}
+case	conv	{VERSION {2} DEPTHWISE {0} PE {3} SIMD {2} LANES {1} TH {1} WSIMD {6} SEGMENTLEN {0}
+		ACTIVATION_WIDTH {3} WEIGHT_WIDTH {4} ACCU_WIDTH {11} NARROW_WEIGHTS {0}
+		SIGNED_ACTIVATIONS {1} PUMPED_COMPUTE {0} C {4} E {2} IH {7} IW {6}
+		CROP_N {0} CROP_E {0} CROP_S {0} CROP_W {0} PAD_N {1} PAD_E {2} PAD_S {1} PAD_W {0}
+		PAD_VALUE {0} FM_SIZE {144} D {6} DIMS {'{4, 6, 2, 3, 3, 2}}
+		COEFS {'{32, 2, 0, 16, 2, 1}} LAST_MASK {56}}	\
+	-part xczu7ev-ffvc1156-2-e	-options {}	\
+	-widths {s_axis_weights_tdata {24} s_axis_input_tdata {8} m_axis_output_tdata {40}}
+case	conv_pad_value	{PAD_VALUE {5}}	-from conv	\
+	-widths {s_axis_weights_tdata {24} s_axis_input_tdata {8} m_axis_output_tdata {40}}
+case	conv_dil21	{VERSION {2} DEPTHWISE {0} PE {2} SIMD {12} LANES {1} TH {1} WSIMD {24} SEGMENTLEN {0}
+		ACTIVATION_WIDTH {4} WEIGHT_WIDTH {3} ACCU_WIDTH {11} NARROW_WEIGHTS {0}
+		SIGNED_ACTIVATIONS {1} PUMPED_COMPUTE {0} C {4} E {4} IH {9} IW {9}
+		CROP_N {0} CROP_E {0} CROP_S {0} CROP_W {0} PAD_N {0} PAD_E {0} PAD_S {0} PAD_W {0}
+		PAD_VALUE {0} FM_SIZE {1} D {1} DIMS {'{1}} COEFS {'{0}} LAST_MASK {0}
+		WINDOW {1} KH {3} KW {3} SH {1} SW {1} DH {2} DW {1} WIN_G {1} WIN_NF {2} WIN_R {1}
+		WIN_FOLD {1} WIN_COLBUF {0}}	\
+	-part xczu7ev-ffvc1156-2-e	-options {}	\
+	-widths {s_axis_weights_tdata {72} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+case	conv_dil2d_window	{DW {2} WIN_FOLD {0}}	-from conv_dil21	\
+	-widths {s_axis_weights_tdata {72} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+# Both crop stages keep the stream's element width while removing positions.
+case	conv_input_crop	{CROP_N {1} CROP_W {1}}	-from conv_dil21	\
+	-widths {s_axis_weights_tdata {72} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+case	conv_output_crop	{OH {5} OW {7} OCF {2} OCROP_N {1} OCROP_E {1}}	-from conv_dil21	\
+	-widths {s_axis_weights_tdata {72} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+# Three slices of a 12-element window beat, four products per dot-product beat.
+case	conv_split	{WIN_R {3} SIMD {4} WSIMD {8}}	-from conv_dil21	\
+	-widths {s_axis_weights_tdata {24} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+# Per-channel windows: the 12-element window beat serves PE 2 times SIMD 6.
+case	dw_window	{DEPTHWISE {1} SIMD {6} WSIMD {12} WIN_FOLD {0}}	-from conv_dil21	\
+	-widths {s_axis_weights_tdata {40} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+case	fc_su_dsp	{VERSION {2} DEPTHWISE {0} PE {2} SIMD {4} LANES {1} TH {1} WSIMD {8} SEGMENTLEN {0}
+		ACTIVATION_WIDTH {3} WEIGHT_WIDTH {3} ACCU_WIDTH {8} NARROW_WEIGHTS {0}
+		SIGNED_ACTIVATIONS {0} PUMPED_COMPUTE {0} C {12} E {4} IH {1} IW {1}
+		CROP_N {0} CROP_E {0} CROP_S {0} CROP_W {0} PAD_N {0} PAD_E {0} PAD_S {0} PAD_W {0}
+		PAD_VALUE {0} FM_SIZE {3} D {2} DIMS {'{4, 3}} COEFS {'{0, 1}} LAST_MASK {2}}	\
+	-part xczu7ev-ffvc1156-2-e	-options {}	\
+	-widths {s_axis_weights_tdata {24} s_axis_input_tdata {16} m_axis_output_tdata {16}}
+case	segment_simd18	{VERSION {3} DEPTHWISE {0} PE {4} SIMD {18} LANES {1} TH {1} WSIMD {72}
+		SEGMENTLEN {6} ACTIVATION_WIDTH {8} WEIGHT_WIDTH {8} ACCU_WIDTH {24} NARROW_WEIGHTS {0}
+		SIGNED_ACTIVATIONS {1} PUMPED_COMPUTE {0} C {72} E {18} IH {1} IW {1}
+		CROP_N {0} CROP_E {0} CROP_S {0} CROP_W {0} PAD_N {0} PAD_E {0} PAD_S {0} PAD_W {0}
+		PAD_VALUE {0} FM_SIZE {4} D {1} DIMS {'{4}} COEFS {'{1}} LAST_MASK {1}}	\
+	-part xcvc1902-vsva2197-2MP-e-S	-options {}	\
+	-widths {s_axis_weights_tdata {576} s_axis_input_tdata {144} m_axis_output_tdata {96}}
+case	segment_simd18_pumped	{SEGMENTLEN {3} PUMPED_COMPUTE {1}}	-from segment_simd18	\
+	-widths {s_axis_weights_tdata {576} s_axis_input_tdata {144} m_axis_output_tdata {96}}
+# Per-channel beats contain PE*SIMD input channels, for one or two pixel lanes.
+case	dw_simd	{DEPTHWISE {1} C {24} E {8} ACTIVATION_WIDTH {3} SIGNED_ACTIVATIONS {0}}	-from fc	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {24} m_axis_output_tdata {32}}
+case	dw_lanes_simd	{SIMD {2} WSIMD {4} C {8} E {4}}	-from dw_lanes	\
+	-widths {s_axis_weights_tdata {16} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+# Wide operands select the DSP58 INT8 core for per-channel dot products.
+case	dw_int8	{DEPTHWISE {1} PE {2} SIMD {2} WSIMD {4} SEGMENTLEN {1} ACCU_WIDTH {16}
+		C {4} E {4} FM_SIZE {1} DIMS {'{1}} COEFS {'{0}} LAST_MASK {0}}	-from segment_simd18	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {32} m_axis_output_tdata {32}}
+# A dense reorder replays the output nest, with one PE-result element per beat.
+case	fc_reorder	{REORDER {1} R_FM_SIZE {3} R_D {1} R_DIMS {'{3}} R_COEFS {'{1}}}	-from fc	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+case	fc_behavioral	{FORCE_BEHAVIORAL {1}}	-from fc	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+
+# The lane-sliced core's additions on compressor trees, from the cache it names
+case	compressor	{COMPRESSOR {1} CACHE {"@gen@/add_multi.idx"}}	-from fc	\
+	-options {compressor}	-generate {@python@ @src@/dotprod_cache.py}	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+case	compressor_literals	{VERSION {32'h1} COMPRESSOR {1'b1}}	-from compressor	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+case	compressor_withheld	{}	-from compressor	-options {}	-lacks {add_multi_comp}
+case	compressor_dsp48e2	{VERSION {2}}	-from compressor	-part xczu7ev-ffvc1156-2-e	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+case	compressor_dsp58	{VERSION {3}}	-from compressor	-part xcvc1902-vsva2197-2MP-e-S	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+case	compressor_behavioral	{COMPRESSOR_BEHAVIORAL {1}}	-from compressor	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+case	compressor_dw	{COMPRESSOR {1} CACHE {"@gen@/add_multi.idx"}}	-from dw_simd	\
+	-options {compressor}	-generate {@python@ @src@/dotprod_cache.py}	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {24} m_axis_output_tdata {32}}
+
+# The fabric dot products in place of the DSP slices, from the cache they name
+case	fabric	{FABRIC {1} FABRIC_FAMILY {2} FABRIC_DEPTH {4} FABRIC_COMB_DEPTH {1}
+		FABRIC_ACC_KIND {0} FABRIC_BOOTH {0} FABRIC_BIPOLAR {0} FABRIC_PRELOAD {176}
+		FABRIC_CACHE {"@gen@/dotp.idx"}}	-from fc_su_dsp	\
+	-options {fabric}	-generate {@python@ @src@/dotprod_cache.py}	\
+	-widths {s_axis_weights_tdata {24} s_axis_input_tdata {16} m_axis_output_tdata {16}}
+case	fabric_behavioral	{COMPRESSOR_BEHAVIORAL {1}}	-from fabric	\
+	-widths {s_axis_weights_tdata {24} s_axis_input_tdata {16} m_axis_output_tdata {16}}
+case	fabric_dw	{FABRIC {1} FABRIC_FAMILY {0} FABRIC_DEPTH {16} FABRIC_COMB_DEPTH {1}
+		FABRIC_CACHE {"@gen@/dotp.idx"}}	-from dw_simd	\
+	-options {fabric}	-generate {@python@ @src@/dotprod_cache.py}	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {24} m_axis_output_tdata {32}}
+case	fabric_withheld	{}	-from fabric	-options {}	-lacks {compress_dotp}
+# The bipolar mode's signed-activation guard is enforced by the RTL. The
+# generator separately excludes Booth from an XNOR schedule.
+case	fabric_bipolar	{FABRIC_BIPOLAR {1} WEIGHT_WIDTH {1} ACTIVATION_WIDTH {1}}	-from fabric	\
+	-widths {s_axis_weights_tdata {8} s_axis_input_tdata {8} m_axis_output_tdata {16}}
+case	fabric_bipolar_signed	{SIGNED_ACTIVATIONS {1}}	-from fabric_bipolar	-refused	-mentions FABRIC_BIPOLAR
+case	fabric_bipolar_booth	{FABRIC_BOOTH {1 generator}}	-from fabric_bipolar	-refused
+
+# Tiling: the weight tile of PE*SIMD/WSIMD beats is refilled within TH beats
+case	fc_tiled	{TH {2}}	-from fc	\
+	-widths {s_axis_weights_tdata {32} s_axis_input_tdata {16} m_axis_output_tdata {32}}
+
+# The column buffer's depth: colbuf_window refuses one below its least,
+# KW/WIN_G + (SW+WIN_G-1)/WIN_G, 4 here; WIN_D 0 takes the least. Its message
+# names its own D, not WIN_D, so the refusal claims no mention.
+case	conv_colbuf	{WIN_COLBUF {1} DH {1} WIN_D {4}}	-from conv_dil21	\
+	-widths {s_axis_weights_tdata {72} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+case	conv_colbuf_least	{WIN_D {0}}	-from conv_colbuf	\
+	-widths {s_axis_weights_tdata {72} s_axis_input_tdata {16} m_axis_output_tdata {24}}
+case	conv_colbuf_short	{WIN_D {3}}	-from conv_colbuf	-refused
+
+# No result fits in no bits: the top's own check refuses ACCU_WIDTH 0, with and
+# without the compressor, and on the DSP58's INT8 core
+case	accu_zero	{ACCU_WIDTH {0}}	-from fc	-refused	-mentions ACCU_WIDTH
+case	accu_zero_compressor	{ACCU_WIDTH {0}}	-from compressor	-refused	-mentions ACCU_WIDTH
+case	accu_zero_int8	{ACCU_WIDTH {0}}	-from segment_simd18	-refused	-mentions ACCU_WIDTH
+
+# Modes that exclude one another, each from a case in the mode: a tie where one
+# partner lifts the guard, else a refusal-only case naming the parameter
+# an XNOR popcount takes 1-bit operands on the fabric: the cache's generator
+# refuses a bipolar key of wider operands before any tool runs, ahead of
+# dotp_axi's own check (dotp_axi.sv:164), so the refusals are the generator's
+tie	FABRIC_BIPOLAR	{1 generator}	-with {WEIGHT_WIDTH {1} ACTIVATION_WIDTH {1}}	-from fabric
+# the fabric schedule fits FABRIC_DEPTH, which sizes dotp_axi's output queue: the
+# cache's generator refuses a deeper schedule before any tool runs (the fabric
+# case's schedule has 4 pipeline stages). RTL accepts a shallower depth and
+# sizes its output queue from it; backpressure can overflow that queue, caught
+# only by a run-time simulation assertion (dotp_axi.sv:557-559).
+case	fabric_shallow	{FABRIC_DEPTH {3 generator}}	-from fabric	-refused
+# the fabric dot product neither tiles nor pumps (dotp_axi.sv:168)
+tie	TH	{2}	-with {FABRIC {0}}	-from fabric
+tie	PUMPED_COMPUTE	{1}	-with {FABRIC {0}}	-from fabric
+# pumping an input of SIMD 1 (dotp_axi.sv:156)
+case	dw_lanes_pumped	{PUMPED_COMPUTE {1}}	-from dw_lanes	-refused	-mentions SIMD
+# tiling needs broadcast activations and no pumping (dotp_axi.sv:173, :177)
+case	dw_lanes_tiled	{TH {2}}	-from dw_lanes	-refused	-mentions TH
+case	fc_tiled_pumped	{PUMPED_COMPUTE {1}}	-from fc_tiled	-refused	-mentions TH
+# WSIMD divides PE*SIMD, and the tile is refilled within TH beats (dotp_axi.sv:181, :185)
+case	fc_tiled_wsimd	{WSIMD {3}}	-from fc_tiled	-refused	-mentions WSIMD
+tie	WSIMD	{2}	-with {TH {4}}	-from fc_tiled
+# LAST_MASK selects levels of the read nest's D (dotprod.sv:195)
+case	fc_last_mask	{LAST_MASK {4}}	-from fc	-refused	-mentions LAST_MASK
+# pixel lanes need the output reorder, which takes LANES results per beat
+# (dotprod.sv:199, :203)
+case	dw_lanes_unordered	{REORDER {0}}	-from dw_lanes	-refused	-mentions LANES
+case	dw_lanes_r_i	{R_I {1}}	-from dw_lanes	-refused	-mentions R_I
+# the window: WIN_G divides KW; folding and the column buffer serve dense windows
+# without dilation; the column buffer needs DH 1; WIN_R splits the window's beat
+# (dotprod.sv:179, :183, :187, :191).
+# XSim reports window.sv:113's message naming G; Vivado reports the top's
+# dotprod.sv:180 message naming WIN_G. A mention must hold in both tools.
+case	conv_win_g	{WIN_G {2}}	-from conv_dil21	-refused
+tie	DW	{2}	-with {WIN_FOLD {0}}	-from conv_dil21
+tie	DH	{2}	-with {WIN_COLBUF {0}}	-from conv_colbuf
+case	conv_win_r	{WIN_R {5}}	-from conv_dil21	-refused	-mentions WIN_R

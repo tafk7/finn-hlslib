@@ -1,0 +1,19 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	layernorm: the cases at which the tools elaborate the top, by which
+#	layernorm.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+tie N {6} -with {SIMD {2}}
+
+case	base	{N {8} SIMD {4}}	-part xcvc1902-vsva2197-2MP-e-S	-widths {xdat {128} ydat {128}}
+case	n	{N {16}}	-from base	-widths {xdat {128} ydat {128}}
+case	simd	{SIMD {2}}	-from base	-widths {xdat {64} ydat {64}}
+case	refine	{NUM_RSQRT_REFINEMENTS {2}}	-from base	-widths {xdat {128} ydat {128}}
+case	behavioral	{FORCE_BEHAVIORAL {1}}	-from base	-views {simulation}	-widths {xdat {128} ydat {128}}
+
+case one_beat {N {4}} -from base -widths {xdat {128} ydat {128}}
+case n_min {N {1} SIMD {1}} -from base -widths {xdat {32} ydat {32}}

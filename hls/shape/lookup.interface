@@ -1,0 +1,16 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Lookup and LookupExt: what a user of the classes binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Lookup {the table entry of each index, from a table in the design}
+	stateless {an index is answered within the call that reads it}
+	execute embedded -reads in -writes out -takes embeddings {}
+
+class LookupExt {the table entry of each index, from a table in memory, an index beyond it counted}
+	needs {T_SRC T_DST} {their default is void, of which there is no stream}
+	reset {the indices counted and the last count acknowledged}
+	execute external -reads {in0 mem oob_count} -writes {out oob_count oob_irq} -takes size {a value written to oob_count is subtracted from the count, which it then reads}

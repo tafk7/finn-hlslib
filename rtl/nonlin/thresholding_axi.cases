@@ -1,0 +1,57 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	thresholding_axi: the cases at which the tools elaborate the top, by which
+#	thresholding_axi.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+case	base	{WI {8} WT {8} N {3} C {8} PE {4} CMP {"cmp_ufixed_t"} USE_AXILITE {1}}	\
+	-widths {s_axis_tdata {32} m_axis_tdata {8} s_axis_set_tdata {8} s_axilite_AWADDR {7}}
+case	signed	{WI {12} WT {6} N {15} CMP {"cmp_sfixed_t"} BIAS {-8} SETS {3} O_BITS {6} USE_AXILITE {0}}	-from base \
+	-widths {s_axis_tdata {48} m_axis_tdata {24} s_axis_set_tdata {8}}
+case	float	{WI {32} WT {32} N {7} CMP {"cmp_float_t"}}	-from base	-widths {s_axilite_AWADDR {8}}
+case	file	{THRESHOLDS_PATH {"missing_"} USE_AXILITE {0}}	-from base
+case	deep	{N {15} C {64} DEEP_PIPELINE {1} DEPTH_TRIGGER_URAM {8} DEPTH_TRIGGER_BRAM {4}}	-from base
+case	defaults	{}	-from base	-omit {C PE}
+# An O_BITS above the default's, as an instantiator that types its output binds it:
+# each parameter moved alone from there, with the threshold wider than a data word at o3_wt
+case	o3	{O_BITS {3}}	-from base \
+	-widths {s_axis_tdata {32} m_axis_tdata {16} s_axis_set_tdata {8} s_axilite_AWADDR {7}}
+case	o3_wi	{WI {16}}	-from o3 \
+	-widths {s_axis_tdata {64} m_axis_tdata {16} s_axis_set_tdata {8} s_axilite_AWADDR {7}}
+case	o3_wt	{WT {40}}	-from o3 \
+	-widths {s_axis_tdata {32} m_axis_tdata {16} s_axis_set_tdata {8} s_axilite_AWADDR {8}}
+case	o3_n	{N {7}}	-from o3 \
+	-widths {s_axis_tdata {32} m_axis_tdata {16} s_axis_set_tdata {8} s_axilite_AWADDR {8}}
+case	o3_c	{C {16}}	-from o3 \
+	-widths {s_axis_tdata {32} m_axis_tdata {16} s_axis_set_tdata {8} s_axilite_AWADDR {8}}
+case	o3_pe	{PE {8}}	-from o3 \
+	-widths {s_axis_tdata {64} m_axis_tdata {24} s_axis_set_tdata {8} s_axilite_AWADDR {7}}
+case	o3_one_row	{C {4}}	-from o3 \
+	-widths {s_axis_tdata {32} m_axis_tdata {16} s_axis_set_tdata {8} s_axilite_AWADDR {6}}
+case	o3_signed	{CMP {"cmp_sfixed_t"}}	-from o3 \
+	-widths {s_axis_tdata {32} m_axis_tdata {16} s_axis_set_tdata {8} s_axilite_AWADDR {7}}
+case	o3_bias	{BIAS {-1}}	-from o3 \
+	-widths {s_axis_tdata {32} m_axis_tdata {16} s_axis_set_tdata {8} s_axilite_AWADDR {7}}
+case	o3_sets	{SETS {3}}	-from o3 \
+	-widths {s_axis_tdata {32} m_axis_tdata {16} s_axis_set_tdata {8} s_axilite_AWADDR {9}}
+case	o3_file	{THRESHOLDS_PATH {"missing_"} USE_AXILITE {0}}	-from o3 \
+	-widths {s_axis_tdata {32} m_axis_tdata {16} s_axis_set_tdata {8} s_axilite_AWADDR {7}}
+case	o3_no_axilite	{USE_AXILITE {0}}	-from o3 \
+	-widths {s_axis_tdata {32} m_axis_tdata {16} s_axis_set_tdata {8} s_axilite_AWADDR {7}}
+case	o3_uram	{DEPTH_TRIGGER_URAM {64}}	-from o3 \
+	-widths {s_axis_tdata {32} m_axis_tdata {16} s_axis_set_tdata {8} s_axilite_AWADDR {7}}
+case	o3_bram	{DEPTH_TRIGGER_BRAM {64}}	-from o3 \
+	-widths {s_axis_tdata {32} m_axis_tdata {16} s_axis_set_tdata {8} s_axilite_AWADDR {7}}
+case	o3_deep	{DEEP_PIPELINE {1}}	-from o3 \
+	-widths {s_axis_tdata {32} m_axis_tdata {16} s_axis_set_tdata {8} s_axilite_AWADDR {7}}
+case	o3_defaults	{}	-from o3	-omit {C PE} \
+	-widths {s_axis_tdata {8} m_axis_tdata {8} s_axis_set_tdata {8} s_axilite_AWADDR {4}}
+
+# C a multiple of PE: 6 with PE 3 from base's 8 and 4, both ways
+tie	C	{6}	-with {PE {3}}	-from base
+tie	PE	{3}	-with {C {6}}	-from base
+# O_BITS holds N thresholds offset by BIAS: 1 bit holds N 1 at BIAS 0, not base's N 3
+tie	O_BITS	{1}	-with {N {1}}	-from base

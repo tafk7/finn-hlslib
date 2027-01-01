@@ -1,0 +1,19 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Dotp: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Dotp {the dot products of PE rows of weights with activations, SIMD products a row and beat}
+	one_of TR {ap_resource_dflt ap_resource_lut ap_resource_dsp} {what the multiply-accumulate is built of}
+	reset {whether the next beat begins a dot product, and the tile of embedded weights}
+	execute streamed_dense -reads {wgt src} -writes dst -where {wgt {hls::stream<tensor<TW, PE, SIMD>>} src {hls::stream<flit_t<tensor<TI, SIMD>>>}} \
+		{streamed weights, every row the same activations}
+	execute streamed_depthwise -reads {wgt src} -writes dst -where {wgt {hls::stream<tensor<TW, PE, SIMD>>} src {hls::stream<flit_t<tensor<TI, SIMD, PE>>>}} \
+		{streamed weights, activations of its own for each row}
+	execute embedded_dense -reads src -writes dst -takes wgt -where {src {hls::stream<flit_t<tensor<TI, SIMD>>>} wgt {TW_arr}} \
+		{WMEM tiles of weights, wgt[tile][row][column], every row the same activations}
+	execute embedded_depthwise -reads src -writes dst -takes wgt -where {src {hls::stream<flit_t<tensor<TI, SIMD, PE>>>} wgt {TW_arr}} \
+		{WMEM tiles of weights, wgt[tile][row][column], activations of its own for each row}

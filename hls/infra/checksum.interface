@@ -1,0 +1,13 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Checksum: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Checksum {forwards a frame of N words of K subwords and gives its checksum}
+	reset {the running checksum, the position in the frame and the frame count}
+	execute checksum -reads src -writes {dst chk} -takes {drain f} {chk is written at the end of a frame; dst gets nothing where drain is 1; f takes a word's subwords apart}
+
+type DefaultSubwordSlicer {the subwords of a word from its lowest bits up (F)}

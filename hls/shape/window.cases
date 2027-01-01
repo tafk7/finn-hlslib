@@ -1,0 +1,17 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	window: the uses the compiler takes and those it refuses, by which
+#	window.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Window
+	case three_by_three -bind {T {ap_int<8>} SIMD {2} H {6} W {7} CF {2} KH {3} KW {3}} \
+		-calls windows {src {hls::stream<tensor<ap_int<8>, 2>>} dst {hls::stream<tensor<ap_int<8>, 1, 3, 3, 2>>}}
+	case styled -bind {T {ap_int<8>} SIMD {1} H {6} W {7} CF {2} KH {3} KW {2} SH {1} SW {1} DH {1} DW {1} L {2} G {1} NF {1} \
+		SELECT {finn::window_select_e::SHIFT} RAM_STYLE {finn::window_ram_e::BLOCK}} \
+		-calls windows {src {hls::stream<tensor<ap_int<8>, 1>>} dst {hls::stream<tensor<ap_int<8>, 2, 1, 3, 1>>}}
+	case lanes -from three_by_three -operands {dst {hls::stream<tensor<ap_int<8>, 3, 3, 2>>}} -refused {a beat has a dimension for the lanes}
+	case style_kind -from styled -bind {RAM_STYLE {finn::window_select_e::AUTO}} -refused {a style of another enumeration}

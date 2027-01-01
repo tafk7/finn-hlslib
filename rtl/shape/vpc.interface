@@ -1,0 +1,24 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	vpc: parameters and pins, held to the tools
+#	by ./run_tests.sh interface shape/vpc.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	W	{int unsigned}	-min 1
+param	N	{int unsigned}	-min 1
+param	PI	{int unsigned}	-min 1
+param	PO	{int unsigned}	-min 1
+param	PAD_ZEROS	bit	-default
+param	RELAX_THROUGHPUT	bit	-default
+
+clock	clk
+# At PI0 = PO0 = 1 (PI0 = PI/gcd(PI,PO), PO0 = PO/gcd(PI,PO)),
+# genWire is combinational: reset does not clear ovld (vpc.sv:92-99).
+reset	rst	-clock clk	-active high
+stream	i	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock clk
+stream	o	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock clk
+
+# Unused inputs: idat = 0, ivld = 0, ordy = 1.

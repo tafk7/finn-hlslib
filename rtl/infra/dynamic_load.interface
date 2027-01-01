@@ -1,0 +1,27 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dynamic_load: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	PE	{int unsigned}
+param	SIMD	{int unsigned}
+param	WEIGHT_WIDTH	{int unsigned}
+param	MH	{int unsigned}
+param	MW	{int unsigned}
+param	N_REPS	{int unsigned}
+param	RAM_STYLE	untyped	-default
+
+# PE, SIMD and N_REPS must be positive for useful operation, but the
+# core has no guard: PE or SIMD 0 divides by zero (dynamic_load.sv:34-35);
+# N_REPS 0 never switches banks (dynamic_load.sv:195,202). MH must be
+# divisible by PE and MW by SIMD; the divisions otherwise truncate silently.
+# Lane 0 occupies the least significant weight bits in each beat.
+clock	ap_clk
+reset	ap_rst_n	-clock ap_clk
+stream	input	receiver	-pins {tdata idat tvalid ivld tready irdy}	-clock ap_clk
+# Unused inputs: idat = 0, ivld = 0.
+stream	output	transmitter	-pins {tdata odat tvalid ovld tready ordy}	-clock ap_clk
+# Unused inputs: ordy = 1.

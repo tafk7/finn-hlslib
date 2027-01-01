@@ -1,0 +1,24 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	layernorm_axi: the cases at which the tools elaborate the top, by which
+#	layernorm_axi.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+tie N {6} -with {SIMD {2}}
+
+case base {N {8} SIMD {4}} -part xcvc1902-vsva2197-2MP-e-S -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case one_beat {N {4}} -from base -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case minimums {N {1} SIMD {1}} -from base -widths {s_axis_input_tdata {32} m_axis_output_tdata {32}}
+case two_lanes {SIMD {2}} -from base -widths {s_axis_input_tdata {64} m_axis_output_tdata {64}}
+case three_lanes {N {12} SIMD {3}} -from base -widths {s_axis_input_tdata {96} m_axis_output_tdata {96}}
+case rings {N {12}} -from base -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case overlapped {N {36}} -from base -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case exclusive {N {48}} -from base -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case refine_two {NUM_RSQRT_REFINEMENTS {2}} -from base -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case refine_overlapped {N {84}} -from refine_two -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case refine_exclusive {N {96}} -from refine_two -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case behavioral {FORCE_BEHAVIORAL {1}} -from base -views {simulation} -widths {s_axis_input_tdata {128} m_axis_output_tdata {128}}
+case not_divisible {N {7}} -from base -refused

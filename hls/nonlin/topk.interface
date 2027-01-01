@@ -1,0 +1,11 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	TopK: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class TopK {the indices of the K largest of N elements}
+	reset {the position in the vector and whether its result is being given}
+	execute vectors -reads src -writes dst {}

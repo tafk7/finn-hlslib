@@ -1,0 +1,22 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Pool, PoolGlobal and their functors: what a user of the classes binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Pool {reduces the beats of each window, which a marked beat ends}
+	one_of F {MaxPool SumPool AvgPool QuantAvgPool} {how two beats combine, and what of the result is given}
+	reset {whether the next beat begins a window}
+	execute windows -reads src -writes dst {dst carries the functor's output type}
+
+class PoolGlobal {reduces the PIXELS beats of each of CF channel folds}
+	one_of F {MaxPool SumPool AvgPool QuantAvgPool} {how two beats combine, and what of the result is given}
+	reset {the fold, the pixel and whether it is the first}
+	execute frames -reads src -writes dst {dst carries the functor's output type}
+
+type MaxPool {the largest element}
+type SumPool {the sum, whose type T must hold it}
+type AvgPool {the sum, of type TA, divided by N}
+type QuantAvgPool {the sum, of type TA, shifted right by SHIFT}

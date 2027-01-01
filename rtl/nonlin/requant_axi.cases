@@ -1,0 +1,27 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	requant_axi: the cases at which the tools elaborate the top, by which
+#	requant_axi.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+tie C {5} -with {PE {5}}
+tie PE {3} -with {C {6}}
+
+# VERSION names the DSP generation whose multiplier widths the module takes, so the cases
+# state their device.
+case	base	{K {8} N {4} C {4} PE {2} SCALES {'{'{0.5, 0.375}, '{0.25, 1.0}}} BIASES {'{'{0.0, 0.5}, '{1.0, 2.0}}}}	-part xczu3eg-sfvc784-2-e	\
+	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+case	pe1	{SCALES {'{'{0.5, 0.375, 0.25, 1.0}}} BIASES {'{'{0.0, 0.5, 1.0, 2.0}}}}	-from base	-omit {PE}	-widths {s_axis_tdata {8} m_axis_tdata {8}}
+case	k	{K {12}}	-from base	-widths {s_axis_tdata {24} m_axis_tdata {8}}
+case	n	{N {5}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {16}}
+case	c	{C {8} SCALES {'{'{0.5, 0.375, 0.25, 1.0}, '{0.5, 0.375, 0.25, 1.0}}} BIASES {'{'{0.0, 0.5, 1.0, 2.0}, '{0.0, 0.5, 1.0, 2.0}}}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+case	version	{VERSION {2}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+case	scales	{SCALES {'{'{1.5, 0.375}, '{0.25, 1.0}}}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+case	biases	{BIASES {'{'{0.0, 0.5}, '{1.0, 3.0}}}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+case	signed_out	{SIGNED_OUT {1}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+case	signed_in	{SIGNED_IN {0}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {8}}
+
+case n_min {N {1}} -from base -widths {s_axis_tdata {16} m_axis_tdata {8}}

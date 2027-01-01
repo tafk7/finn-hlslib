@@ -1,0 +1,14 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Window: what a user of the class binds that C++ does not say (hbc_reader.py).
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Window {the kernel positions of a sliding window over an H x W x CF frame, L windows a beat}
+	reset {the position in the frame, the window being served and the row buffers' pointer}
+	execute windows -reads src -writes dst {src carries tensor<T, SIMD>, dst tensor<T, L, G, KH, SIMD>}
+
+type window_select_e {how a window's parts are selected (SELECT)}
+type window_ram_e {where the row buffers are stored (RAM_STYLE)}

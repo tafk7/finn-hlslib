@@ -1,0 +1,14 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	requant: the uses the compiler takes and those it refuses, by which
+#	requant.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class Requant
+	case folds -bind {NumChannels {8} PE {2} MIN {-8} MAX {7} TI {ap_int<16>} TO {ap_int<4>}} \
+		-calls requant {in {hls::stream<tensor<ap_int<16>, 2>>} out {hls::stream<tensor<ap_int<4>, 2>>} params {finn::RequantParams<4, 2> const}}
+	case other_folds -from folds -operands {params {finn::RequantParams<2, 4> const}} -refused {the parameters are of NF = NumChannels/PE folds of PE channels}
+	case streamed_params -from folds -operands {params {hls::stream<tensor<float, 2>>}} -refused {the parameters are no stream}

@@ -1,0 +1,55 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	fetch_weights_axi: parameters and pins held to the tools' elaboration.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+param	PE	{int unsigned}	-min 1
+param	SIMD	{int unsigned}	-min 1
+param	TH	{int unsigned}	-default	-min 1
+param	MH	{int unsigned}	-min 1
+param	MW	{int unsigned}	-min 1
+param	N_REPS	{int unsigned}	-min 1
+# WEIGHT_WIDTH 1 builds in both tools. At 0, XSim fails in the converter
+# range before a named guard (VRFC 10-1301 or VRFC 10-10077 at
+# fetch_weights_axi.sv:133); Vivado refuses the converter's nonzero guard.
+# The smallest jointly built value is 1, shown by minimum_weight. A
+# checker that requires a named design error cannot attribute the raw
+# XSim zero-range failure, so no formal lower-refusal claim is stated.
+param	WEIGHT_WIDTH	{int unsigned}
+param	ADDR_BITS	{int unsigned}	-default
+param	DATA_BITS	{int unsigned}	-min {8 generator}	-pow2
+param	LEN_BITS	{int unsigned}	-default
+param	IDX_BITS	{int unsigned}	-default
+param	N_LAYERS	{int unsigned}
+param	ADDRESS_OFFSET	bit	-packed {{ADDR_BITS}}	-default
+param	WSIMD	{int unsigned}	-default
+param	EN_MLO	bit	-default
+param	HAS_BASE_ADDRESS	bit	-default
+
+unstated	relation	{DATA_BITS WEIGHT_WIDTH}	{fetch_weights_axi.sv:130 vpc.sv:57}	{DATA_BITS/WEIGHT_WIDTH >= 1; the tie witnesses one tuple, not the order predicate}
+unstated	relation	{TH PE SIMD WSIMD MH MW}	{fetch_weights_axi.sv:112 fetch_weights.sv:172 fetch_weights.sv:176 fetch_weights.sv:180 vpc.sv:59}	{when TH > 1, WSIMD > 0, WSIMD divides MH*MW and PE*SIMD, and PE*SIMD/WSIMD <= TH; the ties witness tuples, not the conditional predicates}
+# Byte-addressed AXI needs DATA_BITS >= 8; the RTL only checks positive
+# powers of two. The case preparation enforces this lower bound.
+# The byte-rounded axis_dwc bus drops upper zero padding at
+# local_weight_buffer.idat (fetch_weights.sv:381) for non-byte groups.
+# The mismatch statement accounts for any width mismatch at this site;
+# its site carries no width or binding scope.
+# DMA_LEN is truncated to LEN_BITS without a guard (fetch_weights.sv:228).
+# The AXI write channel is constant: this engine only reads memory.
+# At TH = 1, SIMD divides MH*MW (fetch_weights.sv:180); the
+# wrapper sets IWSIMD = SIMD (fetch_weights_axi.sv:112).
+# At EN_MLO = 0, s_axis_idx is ignored and never ready. At
+# HAS_BASE_ADDRESS = 0, base_address is ignored. The output has no byte
+# padding and carries WSIMD weights at TH > 1, PE*SIMD otherwise.
+clock	ap_clk
+reset	ap_rst_n
+reset_edges	1	-known read \
+	{infra/fetch_weights.sv: its state, its queues and its read DMA are reset}
+aximm	weights
+stream	s_axis_idx	receiver
+stream	m_axis_output	transmitter
+pin	base_address	in	-tie {0}
+pin	done	out

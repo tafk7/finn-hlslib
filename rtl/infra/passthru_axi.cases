@@ -1,0 +1,11 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	passthru_axi: the cases at which the tools elaborate the top, by which
+#	passthru_axi.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+case	base	{DATA_WIDTH {8}}	-widths {s_axis_tdata {8} m_axis_tdata {8}}
+case	width	{DATA_WIDTH {16}}	-from base	-widths {s_axis_tdata {16} m_axis_tdata {16}}

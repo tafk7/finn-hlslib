@@ -1,0 +1,17 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	fifo_gauge: the cases at which the tools elaborate the top, by which
+#	fifo_gauge.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+case	base	{WIDTH {8}}	-views {simulation} \
+	-widths {idat {8} odat {8} count {32}}
+case	width	{WIDTH {16}}	-from base	-views {simulation} \
+	-widths {idat {16} odat {16} count {32}}
+case	logfile	{DATA_LOGFILE {"g.log"}}	-from base	-views {simulation}
+case	verbose	{LOG_VERBOSE {1}}	-from base	-views {simulation}
+case	flush	{LOG_FLUSH_CYCLES {100}}	-from base	-views {simulation}
+case	space	{DATA_LOGFILE {" "}}	-from base	-views {simulation}

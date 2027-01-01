@@ -1,0 +1,14 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	topk: the uses the compiler takes and those it refuses, by which
+#	topk.interface is checked.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+class TopK
+	case three -bind {N {12} K {3} TI {ap_int<8>} PE {2} TO {ap_uint<4>}} \
+		-calls vectors {src {hls::stream<tensor<ap_int<8>, 2>>} dst {hls::stream<tensor<ap_uint<4>, 1>>}}
+	case narrow -from three -bind {TO {ap_uint<3>}} -refused {the header's own bound: TO holds an index}
+	case wide -from three -operands {dst {hls::stream<tensor<ap_uint<4>, 2>>}} -refused {an index a beat}
